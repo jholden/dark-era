@@ -78,11 +78,11 @@ export const DRILL_SECONDS = 0.7; // to go from marching to ready, and from read
 
 // Distances are in map units (a man is about 1.8 tall), speeds in units per second.
 export const STATS = {
-  infantry: { men: 24, hp: 1, speed: 4.2, range: 28, minRange: 0, reload: RELOAD_SECONDS, spacing: 0.95, reach: 1.7, strike: 1.4 },
-  sabers: { men: 12, hp: 2, speed: 10, range: 0, minRange: 0, reload: 0, spacing: 2.1, reach: 2.4, strike: 0.9 },
-  lancers: { men: 12, hp: 2, speed: 10.4, range: 0, minRange: 0, reload: 0, spacing: 2.1, reach: 3.4, strike: 1.5 },
-  artillery: { men: 8, hp: 1, speed: 3, range: 65, minRange: 8, reload: 6, spacing: 1, reach: 1.5, strike: 1.4 },
-  general: { men: 8, hp: 4, speed: 10.5, range: 0, minRange: 0, reload: 0, spacing: 2.2, reach: 2.4, strike: 0.8 },
+  infantry: { men: 24, hp: 1, speed: 2.4, range: 28, minRange: 0, reload: RELOAD_SECONDS, spacing: 0.95, reach: 1.7, strike: 1.4 },
+  sabers: { men: 12, hp: 2, speed: 6.5, range: 0, minRange: 0, reload: 0, spacing: 2.1, reach: 2.4, strike: 0.9 },
+  lancers: { men: 12, hp: 2, speed: 6.8, range: 0, minRange: 0, reload: 0, spacing: 2.1, reach: 3.4, strike: 1.5 },
+  artillery: { men: 8, hp: 1, speed: 1.9, range: 65, minRange: 8, reload: 6, spacing: 1, reach: 1.5, strike: 1.4 },
+  general: { men: 8, hp: 4, speed: 6.8, range: 0, minRange: 0, reload: 0, spacing: 2.2, reach: 2.4, strike: 0.8 },
 } satisfies Record<UnitType, object>;
 export const isMounted = (type: UnitType) => type === 'sabers' || type === 'lancers' || type === 'general';
 
@@ -93,7 +93,8 @@ const POINT_BLANK_HIT = 0.32;
 const FORMATION_SPEED: Record<Formation, number> = { line: 1, column: 1.2, square: 0.45 };
 const RALLY_MORALE = 45;
 const RALLY_DISTANCE = 30;
-const CHARGE_SPEED = { foot: 1.55, horse: 1.2 };
+const CHARGE_SPEED = { foot: 2.3, horse: 1.75 };
+const FLEEING_SPEED = 1.9;
 const FULL_TILT = 0.7; // seconds of running before a charge hits at full force
 const GUARD_ZONE = 11; // bodyguards take on anyone this close to their general
 const LINE_WIDTH = 104; // a longer line than this wouldn't fit on the map, so it folds into another rank
@@ -419,7 +420,7 @@ export function step(battle: Battle, dt: number): Events {
     s.strikeLeft = Math.max(0, s.strikeLeft - dt);
     s.striking = Math.max(0, s.striking - dt);
     if (isRouting(battle, s)) {
-      if (s.role !== 'gun') walk(battle, s, { x: homeEdge(s.side), z: s.z }, dt, 1.25);
+      if (s.role !== 'gun') walk(battle, s, { x: homeEdge(s.side), z: s.z }, dt, FLEEING_SPEED);
       continue;
     }
     if (melee(battle, s, grid, wound, events)) {
@@ -593,7 +594,7 @@ function guardGeneral(battle: Battle, s: Soldier, grid: Grid, dt: number): boole
   if (!leader) return false;
   const threat = closest(leader, grid.within(leader, GUARD_ZONE).filter((e) => e.side !== s.side && e.role !== 'gun'));
   if (!threat) return false;
-  if (distance(s, threat) > STATS.general.reach * 0.8) walk(battle, s, threat, dt, 1.1);
+  if (distance(s, threat) > STATS.general.reach * 0.8) walk(battle, s, threat, dt, 1.6);
   return true;
 }
 

@@ -1,7 +1,7 @@
 // Sculpts the soldiers, horses and guns. Figures face +z, stand on y = 0 and are about 1.8 tall.
-import type * as THREE from 'three';
+import * as THREE from 'three';
 import type { Nation } from './protocol';
-import { BLADE, BRASS, BRONZE, HAIR, SKIN, STEEL, ball, bend, hoop, limb, merge, pad, posable, turned, vec, type V3 } from './shapes';
+import { BLADE, BRASS, BRONZE, EYE, HAIR, LIPS, SKIN, STEEL, asHide, ball, bend, fewer, hoop, isDetailed, limb, merge, pad, paint, posable, turned, vec, type V3 } from './shapes';
 
 /** Every figure has these poses, in this order. The first is the base; the rest are blended in. */
 export const FIGURE_POSES = ['march', 'ready', 'aim', 'reload', 'strike', 'charge', 'kick', 'strideLeft', 'strideRight', 'sprawled', 'crumpled', 'spread', 'twisted'] as const;
@@ -69,7 +69,7 @@ function limp(weapon: Pick<Hold, 'butt' | 'along'>): Record<(typeof DEATH_POSES)
   };
 }
 const MUSKET: Record<FigurePose, Hold> = (() => {
-  const march: Hold = { butt: [0.2, 0.93, 0.13], along: [0.02, 1, -0.16], left: 0.03, right: [-0.31, 0.87, 0.04] };
+  const march: Hold = { butt: [0.2, 0.93, 0.13], along: [0.02, 1, -0.16], left: 0.03, right: [-0.255, 0.83, 0.06] };
   return {
     march, strideLeft: march, strideRight: march,
     ready: { butt: [0.03, 0.86, 0.27], along: [-0.06, 1, 0.12], right: 0.3, left: 0.68 },
@@ -165,8 +165,9 @@ function rammer(hold: Hold): THREE.BufferGeometry[] {
 function upperBody(u: Outfit, hold: Hold, nation: Nation, pack: boolean, streaming: boolean): THREE.BufferGeometry[] {
   const lean = hold.lean ?? 0;
   const tilt = hold.tilt ?? [0, 0, 0];
+  const fine = isDetailed();
   const torso = [
-    turned([[0.02, 0.87], [0.186, 0.835], [0.183, 0.87], [0.168, 0.95], [0.146, 1.05], [0.165, 1.2], [0.19, 1.33], [0.178, 1.43], [0.09, 1.5], [0.065, 1.54]], u.coat, { depth: 0.74, steps: 22 }),
+    turned([[0.02, 0.87], [0.178, 0.835], [0.176, 0.87], [0.164, 0.95], [0.14, 1.06], [0.155, 1.17], [0.183, 1.3], [0.186, 1.37], [0.15, 1.445], [0.075, 1.49], [0.056, 1.54]], u.coat, { depth: 0.74, steps: 22 }),
     ...(u.front === u.coat ? [] : [ball([0, 1.25, 0.052], [0.118, 0.205, 0.104], u.front, 14)]),
     // White cross belts, a waist belt and a high collar.
     hoop([0, 1.2, 0], 0.252, 0.017, LEATHER, [0, 0, 0.86], [1, 1.6, 0.6]),
@@ -189,17 +190,20 @@ function upperBody(u: Outfit, hold: Hold, nation: Nation, pack: boolean, streami
       ball([s * 0.215, 1.435, 0], u.fringed ? [0.092, 0.042, 0.084] : [0.078, 0.034, 0.07], u.trim, 8),
       ...(u.fringed ? [turned([[0.1, 1.355], [0.098, 1.41], [0.08, 1.43]], u.trim, { sides: 10 }).translate(s * 0.215, 0, 0)] : []),
     ]),
-    pad([-0.19, 0.88, -0.07], [0.1, 0.13, 0.17], DARK),
+    pad([-0.175, 0.87, -0.09], [0.085, 0.13, 0.17], DARK), // cartridge box
+    // White haversack, wooden canteen and bayonet scabbard on the left hip.
+    ...(pack ? [
+      pad([0.185, 0.87, -0.05], [0.06, 0.17, 0.17], 0xcfc6ae), turned([[0.001, -0.03], [0.062, -0.03], [0.066, 0], [0.062, 0.03], [0.001, 0.03]], 0x8a6238, { sides: 14 }).rotateZ(Math.PI / 2).translate(0.235, 0.86, -0.07),
+      limb([[0.17, 0.86, -0.13], [0.185, 0.62, -0.18], [0.19, 0.42, -0.21]], [0.02, 0.015, 0.008], DARK, { sides: 6, rings: 4 }),
+    ] : []),
+    ...(fine && !u.armor ? buttons(u) : []),
     ...(pack ? [
       pad([0, 1.23, -0.205], [0.29, 0.29, 0.13], 0x6b4a33),
       limb([[-0.16, 1.41, -0.2], [0.16, 1.41, -0.2]], [0.058, 0.058], 0xa8a294, { rings: 4 }),
     ] : []),
   ];
   const head = [
-    ball([0, 1.655, 0.005], [0.094, 0.122, 0.106], SKIN, 13),
-    ball([0, 1.63, 0.105], [0.018, 0.026, 0.026], SKIN, 6),
-    ball([0, 1.565, 0.05], [0.052, 0.034, 0.048], SKIN, 7),
-    ...[-1, 1].map((s) => ball([s * 0.036, 1.665, 0.095], [0.013, 0.01, 0.01], DARK, 5)),
+    ...face(),
     ...hair(u.hair),
     ...hatOf(u, nation),
   ];
@@ -208,16 +212,85 @@ function upperBody(u: Outfit, hold: Hold, nation: Nation, pack: boolean, streami
 
   const arm = (side: 1 | -1, hand: V3) => {
     const shoulder: V3 = [side * 0.205, 1.41, lean * 0.7];
-    const elbow = bend(shoulder, hand, 0.31, 0.3, [side * 0.7, -0.8, -0.25]);
+    const elbow = bend(shoulder, hand, 0.31, 0.3, [side * 0.32, -0.45, -0.85]);
     const wrist = vec(elbow).lerp(vec(hand), 0.86).toArray() as V3;
     const cuff = vec(elbow).lerp(vec(hand), 0.68).toArray() as V3;
     return [
-      limb([shoulder, vec(shoulder).lerp(vec(elbow), 0.5).toArray() as V3, elbow, wrist], [0.074, 0.066, 0.056, 0.046], u.coat, { rings: 12 }),
-      limb([cuff, wrist], [0.055, 0.057], u.trim, { rings: 2 }),
-      ball(hand, [0.042, 0.05, 0.046], SKIN, 7),
+      limb([shoulder, vec(shoulder).lerp(vec(elbow), 0.5).toArray() as V3, elbow, wrist], [0.069, 0.064, 0.055, 0.049, 0.052, 0.045, 0.037], u.coat, { sides: 11, rings: 16 }),
+      limb([cuff, wrist], [0.047, 0.05], u.trim, { sides: 11, rings: 2 }),
+      ...handAt(hand, vec(hand).sub(vec(elbow)), vec(hold.along), side),
     ];
   };
   return [...torso, ...head, ...arm(-1, grip(hold, hold.right)), ...arm(1, grip(hold, hold.left))];
+}
+
+/** How far the front of the coat stands out at a given height, for sewing buttons onto. */
+function chest(y: number): number {
+  const line: [number, number][] = [[1, 0.112], [1.08, 0.108], [1.17, 0.13], [1.25, 0.154], [1.33, 0.148], [1.4, 0.128], [1.46, 0.09]];
+  const i = Math.max(1, line.findIndex(([at]) => at >= y));
+  const [[y0, z0], [y1, z1]] = [line[i - 1], line[i]];
+  return z0 + ((z1 - z0) * (y - y0)) / (y1 - y0);
+}
+function buttons(u: Outfit): THREE.BufferGeometry[] {
+  const lapels = u.front !== u.coat;
+  return Array.from({ length: 7 }, (_, i) => 1.1 + i * 0.05).flatMap((y) =>
+    (lapels ? [-0.078, 0.078] : [-0.032, 0.032]).map((x) => ball([x, y, chest(y) - (lapels ? 0.012 : 0.001)], [0.0095, 0.0095, 0.006], BRASS, 4)));
+}
+
+/** A head with brow, eye sockets, cheekbones, jaw and chin, and the features that sit on it. */
+function face(): THREE.BufferGeometry[] {
+  const fine = isDetailed();
+  const skull = paint(new THREE.SphereGeometry(1, fewer(34, 12), fewer(28, 9)), SKIN);
+  const position = skull.attributes.position, color = skull.attributes.color;
+  const bell = (v: number, at: number, width: number) => Math.exp(-(((v - at) / width) ** 2));
+  for (let i = 0; i < position.count; i++) {
+    const x = position.getX(i), y = position.getY(i), z = position.getZ(i);
+    const front = Math.max(0, z), low = Math.max(0, -y), side = Math.abs(x);
+    const socket = front * bell(side, 0.4, 0.17) * bell(y, 0.1, 0.15);
+    const cheek = front * bell(side, 0.6, 0.2) * bell(y, -0.16, 0.18);
+    let px = x * (0.084 - 0.03 * low ** 1.5), pz = z * 0.102;
+    pz += front * (0.008 * bell(y, 0.3, 0.13) - 0.017 * socket + 0.006 * bell(side, 0, 0.3) * bell(y, -0.82, 0.16)) - low ** 2 * 0.018 * (z < 0 ? -1 : 0.4);
+    px += Math.sign(x) * 0.006 * cheek;
+    position.setXYZ(i, px, 1.655 + y * 0.12, pz + 0.004 + cheek * 0.004);
+    // Shaded sockets, ruddy cheeks and a shadow of beard along the jaw.
+    const shade = 1 - 0.34 * socket - 0.22 * bell(y, -0.98, 0.2), jaw = front * Math.max(0, Math.min(1, (-y - 0.3) * 3));
+    color.setXYZ(i, color.getX(i) * shade * (1 + 0.05 * cheek - 0.16 * jaw), color.getY(i) * shade * (1 - 0.16 * cheek - 0.17 * jaw), color.getZ(i) * shade * (1 - 0.18 * cheek - 0.1 * jaw));
+  }
+  skull.computeVertexNormals();
+  const both = (make: (s: 1 | -1) => THREE.BufferGeometry[]) => [...make(-1), ...make(1)];
+  return [
+    skull,
+    limb([[0, 1.678, 0.098], [0, 1.652, 0.112], [0, 1.627, 0.122]], [0.0085, 0.0095, 0.0145], SKIN, { sides: 7, rings: 5 }),
+    limb([[0, 1.55, 0], [0, 1.47, -0.012]], [0.05, 0.054], SKIN, { rings: 3 }),
+    ...both((s) => [ball([s * 0.0125, 1.623, 0.112], [0.0085, 0.0075, 0.011], SKIN, 5), ball([s * 0.086, 1.648, -0.004], [0.011, 0.029, 0.018], SKIN, 6)]),
+    ...(fine ? [
+      limb([[-0.021, 1.59, 0.092], [0, 1.592, 0.104], [0.021, 1.59, 0.092]], [0.0025, 0.0055, 0.0025], LIPS, { sides: 6, rings: 6 }),
+      limb([[-0.018, 1.583, 0.092], [0, 1.581, 0.103], [0.018, 1.583, 0.092]], [0.0025, 0.0062, 0.0025], LIPS, { sides: 6, rings: 6 }),
+      ...both((s) => [
+        ball([s * 0.0335, 1.666, 0.081], [0.0135, 0.0088, 0.0105], EYE, 7),
+        ball([s * 0.0325, 1.666, 0.0885], [0.0056, 0.006, 0.0042], 0x2b2119, 6),
+        limb([[s * 0.0185, 1.669, 0.089], [s * 0.034, 1.676, 0.0915], [s * 0.049, 1.668, 0.082]], [0.003, 0.0044, 0.003], SKIN, { sides: 5, rings: 5 }),
+        limb([[s * 0.0155, 1.687, 0.099], [s * 0.034, 1.693, 0.0965], [s * 0.054, 1.687, 0.082]], [0.004, 0.0052, 0.0025], HAIR, { sides: 5, rings: 5 }),
+      ]),
+    ] : both((s) => [ball([s * 0.034, 1.666, 0.087], [0.011, 0.007, 0.007], 0x2b2119, 5)])),
+  ];
+}
+
+/** A hand closed around whatever runs along `axis`, at the end of a forearm pointing along `reach`. */
+function handAt(at: V3, reach: THREE.Vector3, axis: THREE.Vector3, side: 1 | -1): THREE.BufferGeometry[] {
+  if (!isDetailed()) return [ball(at, [0.036, 0.044, 0.04], SKIN, 6)];
+  const u = axis.normalize();
+  const w = reach.addScaledVector(u, -reach.dot(u));
+  if (w.lengthSq() < 1e-4) w.set(0, 0, 1).addScaledVector(u, -u.z);
+  w.normalize();
+  const v = u.clone().cross(w).multiplyScalar(side);
+  const place = (a: number, b: number, c: number): V3 => vec(at).addScaledVector(u, a).addScaledVector(w, b).addScaledVector(v, c).toArray() as V3;
+  const palm = limb([place(0, -0.052, 0.012), place(0, -0.022, 0.022), place(0, 0.012, 0.026)], [0.027, 0.037, 0.03], SKIN, { sides: 8, rings: 5, flatten: 0.72 });
+  const fingers = [-0.029, -0.01, 0.009, 0.027].map((offset, i) => limb(
+    [place(offset, 0.012, 0.03), place(offset * 0.96, 0.037, 0.016), place(offset * 0.92, 0.035, -0.013), place(offset * 0.9, 0.012, -0.024)],
+    [0.0108, 0.0105, 0.0094, 0.0072 + (i === 0 ? -0.001 : 0)], SKIN, { sides: 6, rings: 6 }));
+  const thumb = limb([place(0.02, -0.03, 0.006), place(0.036, -0.012, -0.018), place(0.038, 0.012, -0.027)], [0.014, 0.0118, 0.0082], SKIN, { sides: 6, rings: 5 });
+  return [palm, ...fingers, thumb];
 }
 
 /** Six ways to wear hair and whiskers. */
@@ -310,6 +383,14 @@ function paintSquare(color: number) {
   return pad([0, 1.925, 0], [0.24, 0.11, 0.24], color).translate(0, -1.925, 0).rotateY(Math.PI / 4).translate(0, 1.925, 0);
 }
 
+/** A square-toed leather shoe with a heel. */
+function shoe([x, y, z]: V3, color: number): THREE.BufferGeometry[] {
+  return [
+    limb([[x, y - 0.035, z - 0.045], [x, y - 0.03, z + 0.02], [x, y - 0.05, z + 0.1], [x, y - 0.056, z + 0.165]], [0.036, 0.043, 0.041, 0.028], color, { sides: 10, rings: 9, flatten: 0.8 }),
+    pad([x, y - 0.075, z - 0.035], [0.062, 0.03, 0.06], 0x15100d),
+  ];
+}
+
 const FEET: Record<FigurePose, { left: V3; right: V3 }> = (() => {
   const stand = { left: [0.095, 0.09, 0.02] as V3, right: [-0.095, 0.09, 0] as V3 };
   const braced = { left: [0.11, 0.09, 0.2] as V3, right: [-0.12, 0.09, -0.18] as V3 };
@@ -332,9 +413,9 @@ function legs(u: Outfit, feet: { left: V3; right: V3 }): THREE.BufferGeometry[] 
     const knee = bend(hip, ankle, 0.42, 0.42, [0, 0, 1]);
     const calf = vec(knee).lerp(vec(ankle), 0.35).toArray() as V3;
     return [
-      limb([hip, vec(hip).lerp(vec(knee), 0.5).toArray() as V3, knee, calf], [0.092, 0.084, 0.062, 0.062], u.legs, { rings: 10 }),
-      limb([vec(knee).lerp(vec(ankle), 0.18).toArray() as V3, calf, ankle], [0.078, 0.072, 0.046], u.boots, { rings: 8 }),
-      limb([[ankle[0], ankle[1] - 0.03, ankle[2] - 0.04], [ankle[0], ankle[1] - 0.045, ankle[2] + 0.15]], [0.046, 0.036], u.boots, { rings: 5, flatten: 1 }),
+      limb([hip, vec(hip).lerp(vec(knee), 0.5).toArray() as V3, knee, calf], [0.092, 0.089, 0.076, 0.058, 0.056], u.legs, { sides: 11, rings: 13 }),
+      limb([vec(knee).lerp(vec(ankle), 0.18).toArray() as V3, calf, ankle], [0.063, 0.066, 0.056, 0.042, 0.038], u.boots, { sides: 11, rings: 11 }),
+      ...shoe(ankle, u.boots),
     ];
   });
 }
@@ -391,9 +472,9 @@ function riderLegs(u: Outfit, pose: FigurePose): THREE.BufferGeometry[] {
     }
     const [hip, thigh, knee, calf, ankle] = joints;
     return [
-      limb([hip, thigh, knee], [0.1, 0.094, 0.07], u.legs, { rings: 9 }),
-      limb([knee, calf, ankle], [0.074, 0.072, 0.05], u.boots, { rings: 8 }),
-      limb([[ankle[0], ankle[1] - 0.03, ankle[2] - 0.03], [ankle[0], ankle[1] - 0.04, ankle[2] + 0.16]], [0.046, 0.035], u.boots, { rings: 4 }),
+      limb([hip, thigh, knee], [0.098, 0.096, 0.083, 0.066], u.legs, { sides: 11, rings: 11 }),
+      limb([knee, calf, ankle], [0.078, 0.068, 0.068, 0.056, 0.044], u.boots, { sides: 11, rings: 10 }),
+      ...shoe(ankle, u.boots),
     ];
   });
 }
@@ -417,7 +498,7 @@ export function sculptHorse(nation: Nation, kind: FigureKind, look = 0): THREE.B
   const u = outfitFor(nation, kind, look);
   return posable(FIGURE_POSES.map((pose) => {
     const stance = pose === 'strideLeft' ? 'reach' : pose === 'strideRight' || isDead(pose) ? 'gather' : 'stand';
-    return merge(horse(u, STANCES[stance]));
+    return asHide(merge(horse(u, STANCES[stance])));
   }));
 }
 

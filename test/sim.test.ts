@@ -66,7 +66,7 @@ describe('individual command', () => {
     const [man, ...rest] = regiment;
     const before = rest.map((s) => s.x);
     order(battle, 'west', [man], { kind: 'move', x: -30, z: 5 });
-    run(battle, 5);
+    run(battle, 10);
     expect(distance(man, { x: -30, z: 5 })).toBeLessThan(0.1);
     rest.forEach((s, i) => expect(Math.abs(s.x - before[i])).toBeLessThan(0.5));
   });
@@ -124,14 +124,14 @@ describe('formations', () => {
     const { battle, men } = setup(['west', 'infantry', -30, -14], ['west', 'infantry', -22, 3], ['west', 'infantry', -34, 12]);
     const everyone = men.flat();
     order(battle, 'west', everyone, { kind: 'form', formation: 'line' });
-    run(battle, 20);
+    run(battle, 40);
     const line = everyone.filter((s) => s.role === 'soldier').sort((a, b) => a.z - b.z);
     expect(Math.max(...line.map((s) => s.x)) - Math.min(...line.map((s) => s.x))).toBeLessThan(1);
     line.slice(1).forEach((s, i) => expect(Math.abs(s.z - line[i].z - 0.95)).toBeLessThan(0.3));
     // Regiments stay side by side rather than mixing.
     expect(line.filter((s, i) => i > 0 && s.regiment !== line[i - 1].regiment)).toHaveLength(2);
     order(battle, 'west', everyone, { kind: 'move', x: 0, z: 0 });
-    run(battle, 25);
+    run(battle, 50);
     expect(Math.max(...line.map((s) => s.x)) - Math.min(...line.map((s) => s.x))).toBeLessThan(1);
   });
   it('have a place for everyone', () => {
@@ -144,7 +144,7 @@ describe('formations', () => {
   const chargeAgainst = (formation: 'line' | 'square') => {
     const { battle, men: [foot, horse] } = setup(['west', 'infantry', -20, 0], ['east', 'sabers', 20, 0]);
     order(battle, 'west', foot, { kind: 'form', formation });
-    run(battle, 4);
+    run(battle, 9);
     order(battle, 'east', horse, { kind: 'attack', regiment: foot[0].regiment });
     run(battle, 25);
     return { foot: isRouting(battle, foot[0]) ? 0 : alive(battle, foot), horse: isRouting(battle, horse[0]) ? 0 : alive(battle, horse) };
@@ -162,7 +162,7 @@ describe('artillery', () => {
     const losses = (formation: 'line' | 'column') => {
       const { battle, men: [guns, foot] } = setup(['west', 'artillery', -30, 0], ['east', 'infantry', 8, 0]);
       order(battle, 'east', foot, { kind: 'form', formation });
-      run(battle, 5);
+      run(battle, 9);
       order(battle, 'west', guns, { kind: 'atWill', on: true });
       run(battle, 20);
       return 25 - alive(battle, foot);
@@ -174,7 +174,7 @@ describe('artillery', () => {
     const { battle, men: [battery] } = setup(['west', 'artillery', -30, 0], ['east', 'infantry', 8, 0]);
     order(battle, 'west', battery, { kind: 'atWill', on: true });
     order(battle, 'west', battery.filter((s) => s.role === 'crew'), { kind: 'move', x: -50, z: 0 });
-    run(battle, 3);
+    run(battle, 6);
     expect(run(battle, 10).shots).toHaveLength(0);
   });
 });
@@ -192,7 +192,7 @@ describe('sight', () => {
     expect(groundOf('forest').trees.length).toBeGreaterThan(200);
     const { battle, men: [regiment] } = setup(['west', 'infantry', -60, 48]);
     order(battle, 'west', regiment, { kind: 'move', x: 40, z: 50 });
-    run(battle, 45);
+    run(battle, 90);
     expect(distance(middle(regiment), { x: 40, z: 50 })).toBeLessThan(2);
     expect(regiment.every((s) => !s.goal)).toBe(true);
   });

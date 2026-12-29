@@ -13,7 +13,7 @@ import { Sound } from './sound';
 
 const FIELD_OF_VIEW = 40;
 const NEAREST = 8, FARTHEST = 85;
-const CLOSE_UP = 24; // nearer than this, figures are drawn in full detail
+const CLOSE_UP = 19; // nearer than this, figures are drawn in full detail
 const EDGE = 12;
 /** On automatic, these are tried in order until the game runs smoothly on this computer. */
 const QUALITY = [

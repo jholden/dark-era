@@ -10,14 +10,16 @@ export function withDetail<T>(share: number, build: () => T): T {
   detail = share;
   try { return build(); } finally { detail = 1; }
 }
-const fewer = (n: number, least: number) => Math.max(least, Math.round(n * detail));
+/** Whether small things such as buttons and fingers are worth sculpting. */
+export const isDetailed = () => detail > 0.7;
+export const fewer = (n: number, least: number) => Math.max(least, Math.round(n * detail));
 
 export const vec = (v: V3) => new THREE.Vector3(...v);
 
 /** Hair and skin are painted in these colors, then tinted for each man. Metals are polished. */
-export const HAIR = 0x4a3020, SKIN = 0xd6a07c;
+export const HAIR = 0x4a3020, SKIN = 0xd6a07c, LIPS = 0xa8604e, EYE = 0xe6dfd2;
 export const BRASS = 0xd8a93c, STEEL = 0xb9bec6, BLADE = 0xdfe4ea, BRONZE = 0xc08f3a;
-const finishOf = (color: number) => (color === HAIR ? 1 : [BRASS, STEEL, BLADE, BRONZE].includes(color) ? 2 : color === SKIN ? 3 : 0);
+const finishOf = (color: number) => (color === HAIR ? 1 : [BRASS, STEEL, BLADE, BRONZE].includes(color) ? 2 : [SKIN, LIPS, EYE].includes(color) ? 3 : 0);
 
 export function paint(geometry: THREE.BufferGeometry, color: number): THREE.BufferGeometry {
   let g = geometry;
@@ -112,6 +114,13 @@ export function bend(from: V3, to: V3, upper: number, lower: number, pole: V3): 
   const side = vec(pole);
   side.addScaledVector(dir, -side.dot(dir)).normalize();
   return a.addScaledVector(dir, along).addScaledVector(side, out).toArray() as V3;
+}
+
+/** Marks a whole shape as animal hide, which shines softly and has no cloth folds. */
+export function asHide(geometry: THREE.BufferGeometry): THREE.BufferGeometry {
+  const finish = geometry.attributes.finish;
+  for (let i = 0; i < finish.count; i++) if (finish.getX(i) === 0) finish.setX(i, 4);
+  return geometry;
 }
 
 export const merge = (parts: THREE.BufferGeometry[]) => mergeGeometries(parts)!;

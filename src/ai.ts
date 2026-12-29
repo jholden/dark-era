@@ -31,8 +31,8 @@ interface Skill {
 /** Harder computers think faster and use better tactics. None of them sees or does anything a player can't. */
 const SKILLS: Record<Exclude<Difficulty, 'idle'>, Skill> = {
   easy: { thinkEvery: 3, legions: 5, bayonets: false, squareAt: 0, preysOn: 8, rushesReloaders: false, huntsAfter: Infinity },
-  medium: { thinkEvery: 1, legions: 8, bayonets: true, squareAt: 26, preysOn: 13, rushesReloaders: false, huntsAfter: 75 },
-  hard: { thinkEvery: 0.5, legions: 8, bayonets: true, squareAt: 32, preysOn: 16, rushesReloaders: true, huntsAfter: 40 },
+  medium: { thinkEvery: 1, legions: 8, bayonets: true, squareAt: 26, preysOn: 13, rushesReloaders: false, huntsAfter: 110 },
+  hard: { thinkEvery: 0.5, legions: 8, bayonets: true, squareAt: 32, preysOn: 16, rushesReloaders: true, huntsAfter: 70 },
 };
 
 export function pickArmy(difficulty: Difficulty): Loadout {
@@ -135,7 +135,7 @@ function advancePoint(battle: Battle, side: Side, group: Group, army: Group[], i
   const peers = army.filter((g) => g.type === group.type);
   const place = (peers.indexOf(group) - (peers.length - 1) / 2) * 20;
   // First the middle of the map, then the enemy's corner, then the other two.
-  const [x, z] = [[0, 0], [0.7, 0.7], [0.75, -0.6], [-0.75, 0.6], [0.8, 0.8]][Math.floor(battle.time / 40) % 5];
+  const [x, z] = [[0, 0], [0.7, 0.7], [0.75, -0.6], [-0.75, 0.6], [0.8, 0.8]][Math.floor(battle.time / 65) % 5];
   return clampToMap({ x: ahead * MAP.halfWidth * x - (group.type === 'artillery' ? ahead * 14 : 0), z: ahead * MAP.halfDepth * z + place });
 }
 

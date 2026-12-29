@@ -294,7 +294,7 @@ export class Army {
       f.x += dx;
       f.z += dz;
       f.speed += ((dt > 0 ? Math.hypot(dx, dz) / dt : 0) - f.speed) * Math.min(1, dt * 8);
-      f.stride += f.speed * dt * (isMounted(f.recruit.type) ? 1.5 : 3.1 / f.recruit.height);
+      f.stride += f.speed * dt * (isMounted(f.recruit.type) ? 1.7 : 4.3 / f.recruit.height);
       const off = f.toHeading - f.heading;
       f.heading += Math.atan2(Math.sin(off), Math.cos(off)) * blend;
     }
@@ -302,7 +302,7 @@ export class Army {
     f.recoil *= Math.exp(-dt * 1.5); // the crew rolls it slowly back into place
     f.kick = Math.max(0, f.kick - dt);
 
-    const moving = f.deadFor === null ? Math.min(1, f.speed / 1.5) : 0;
+    const moving = f.deadFor === null ? Math.min(1, f.speed / 1.1) : 0;
     const swing = Math.sin(f.stride) * moving;
     // He holds his aim for a moment after firing, while the kick passes, before he starts to reload.
     const pose = f.kick > 0 ? AIM : poseSlot(f.pose);
