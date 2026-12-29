@@ -33,6 +33,7 @@ export interface Soldier extends Point {
   charging: boolean; // running at the enemy with bayonet, lance or sword
   route: { to: Point; next: Point; until: number } | null; // the way he is taking around something, so he needn't look again at every step
   arriving: boolean; // still marching in out of the mist, from beyond the edge of the map
+  through: (Point & { until: number }) | null; // a horseman breaking through the enemy: the spot behind them where he pulls up and turns
   momentum: number; // seconds spent charging, which makes the first blow count
   task: 'haul' | 'lift' | 'wheel' | 'trail' | 'ram' | null; // what a crewman's hands are doing at his gun
   serves: number | null; // the gun a crewman works, or the general a guard protects
@@ -155,6 +156,15 @@ const RALLY_DISTANCE = 30;
 const CHARGE_SPEED = { foot: 1.6, horse: 1.35 };
 const FLEEING_SPEED = 1.9;
 const FULL_TILT = 0.7; // seconds of running before a charge hits at full force
+/** Horsemen don't stop to fight. They ride through the enemy, pull up some way behind him, turn and come again. */
+const SHOCK = {
+  from: 6, beyond: 13, spread: 7, // where a rider commits himself, and how far past the enemy he goes
+  strike: 0.48, impact: 1, lance: 1.05, // seconds between blows on the way through, and how much harder they land
+  trample: 0.75, // how close a man has to be to be knocked off his feet
+  dread: 0.5, // morale each man knocked down costs his legion
+  saberOnHorse: 1.35, lanceOnHorse: 0.95, // against other horsemen, where a long lance is clumsy
+  slowest: 0.45, // speed when he has just turned, before he is at a gallop again
+};
 const GUARD_ZONE = 11; // bodyguards take on anyone this close to their general
 /** Survival: how near an enemy comes before men with no other orders fight him on their own. */
 const SURVIVAL = { foot: 8, horse: 16 };
@@ -253,7 +263,7 @@ export function addRegiment(
     side, type, role, regiment: id, x, z, heading,
     height: role === 'gun' ? 1 : 0.91 + battle.random() * 0.18,
     pace: role === 'gun' ? 1 : 0.88 + battle.random() * 0.24,
-    hp: role === 'leader' ? LEADER_HP : STATS[type].hp, formation: 'line', rank: 0, goal: null, chase: null, attacking: false, charging: false, route: null, arriving: false, momentum: 0, serves: null, task: null,
+    hp: role === 'leader' ? LEADER_HP : STATS[type].hp, formation: 'line', rank: 0, goal: null, chase: null, attacking: false, charging: false, route: null, arriving: false, through: null, momentum: 0, serves: null, task: null,
     drill: 'march', wanted: 'march', stageLeft: 0, fireIn: null, atWill: false,
     loaded: true, reloadLeft: 0, strikeLeft: 0, striking: 0, stumble: 0, fatigue: 0, heard: null,
   }));
@@ -322,7 +332,7 @@ export function command(battle: Battle, side: Side, ids: number[], order: Comman
 }
 
 /** What an order can change about a man. */
-const ORDERED = ['goal', 'chase', 'attacking', 'charging', 'momentum', 'serves', 'heading', 'formation', 'rank', 'drill', 'wanted', 'fireIn', 'atWill', 'reloadLeft'] as const;
+const ORDERED = ['goal', 'chase', 'attacking', 'charging', 'through', 'momentum', 'serves', 'heading', 'formation', 'rank', 'drill', 'wanted', 'fireIn', 'atWill', 'reloadLeft'] as const;
 /** Seconds until men act on an order: it spreads outward from the flag, everyone has his own reflexes, and a few are half asleep. */
 const REACTION = { least: 0.05, perMeter: 0.025, farthest: 0.5, reflexes: 0.4, dozing: 0.07, dozes: 0.6 };
 
@@ -394,7 +404,7 @@ const offsetFrom = (target: Point, s: Point, center: Point) => ({ x: target.x + 
 
 function release(men: Soldier[]) {
   for (const s of men) {
-    s.goal = null; s.chase = null; s.attacking = false; s.charging = false; s.momentum = 0; s.wanted = 'march'; s.drill = 'march'; s.fireIn = null;
+    s.goal = null; s.chase = null; s.attacking = false; s.charging = false; s.through = null; s.momentum = 0; s.wanted = 'march'; s.drill = 'march'; s.fireIn = null;
   }
 }
 
@@ -582,9 +592,11 @@ export function step(battle: Battle, dt: number): Events {
       if (s.role !== 'gun') walk(battle, s, { x: homeEdge(s.side), z: s.z }, dt, FLEEING_SPEED);
       continue;
     }
+    if (isDown(s) && !s.chase && !s.goal) continue; // flat on his back
     if (melee(battle, s, grid, wound, events)) {
       if (!isMounted(s.type)) continue; // foot soldiers stand and fight
     }
+    if (s.through) { breakThrough(battle, s, s.through, grid, dt); continue; }
     if (guardGeneral(battle, s, grid, dt)) continue;
     const flag = flagSeekers.get(s);
     if (flag) fetchFlag(battle, s, flag, dt, events);
@@ -766,16 +778,17 @@ function melee(battle: Battle, s: Soldier, grid: Grid, wound: (s: Soldier) => vo
   const [enemy, next] = grid.near(s, reach).filter((e) => e.side !== s.side && e.role !== 'gun');
   if (!enemy) return false;
   if (s.strikeLeft > 0) return true;
-  s.heading = headingTo(s, enemy);
-  s.strikeLeft = strike * (0.85 + battle.random() * 0.3);
+  if (!s.through) s.heading = headingTo(s, enemy);
+  s.strikeLeft = (s.through ? SHOCK.strike : strike) * (0.85 + battle.random() * 0.3);
   s.striking = 0.5;
   events.clashes.push({ x: s.x, z: s.z });
   // The first blow of a charge lands with the weight of the run behind it, above all a lance.
-  const impact = s.charging && s.momentum >= FULL_TILT ? (s.type === 'lancers' ? 2.6 : 1.8) : 1;
+  const lance = s.type === 'lancers';
+  const impact = s.through ? (isMounted(enemy.type) ? (lance ? SHOCK.lanceOnHorse : SHOCK.saberOnHorse) : lance ? SHOCK.lance : SHOCK.impact) : s.charging && s.momentum >= FULL_TILT ? (lance ? 2.6 : 1.8) : 1;
   if (battle.random() < meleeChance(battle, s, enemy) * impact * fromAbove(battle, s, enemy, HIGH_BLOW)) wound(enemy);
   // A lance at full tilt carries on into the man behind.
-  if (impact > 1 && s.type === 'lancers' && next && battle.random() < meleeChance(battle, s, next) * impact) wound(next);
-  s.momentum = 0;
+  if (impact > 1 && lance && next && !isMounted(next.type) && battle.random() < meleeChance(battle, s, next) * impact) wound(next);
+  if (!s.through) s.momentum = 0;
   return true;
 }
 
@@ -787,7 +800,7 @@ function meleeChance(battle: Battle, s: Soldier, enemy: Soldier): number {
   if (s.role === 'leader' || s.role === 'guard') return holdsSquare(enemy) ? 0.15 : 0.6;
   if (isMounted(s.type)) {
     if (isRouting(battle, enemy)) return 0.95;
-    if (holdsSquare(enemy)) return s.type === 'lancers' ? 0.1 : 0.08;
+    if (holdsSquare(enemy)) return s.type === 'lancers' ? 0.045 : 0.08;
     const skill = s.type === 'sabers' ? 1 : 0.8;
     const exposed = isMusketeer(enemy.type) && enemy.formation === 'skirmish' ? RIDDEN_DOWN : 1;
     return skill * exposed * (isMounted(enemy.type) ? 0.25 : enemy.type === 'artillery' ? 0.8 : 0.45);
@@ -816,7 +829,12 @@ function charge(battle: Battle, s: Soldier, grid: Grid, targets: Map<number, Sol
   const inTheThick = !target || !isMounted(s.type) || distance(s, target) <= SURVIVAL.horse;
   const foe = (inTheThick && threatTo(battle, s, grid)) || target;
   if (foe) runAt(battle, s, foe, dt);
-  else release([s]);
+  else {
+    release([s]);
+    // The last rider to find nobody left calls the others together.
+    const mates = battle.soldiers.filter((m) => m.regiment === s.regiment);
+    if (isMounted(s.type) && mates.every((m) => m.chase === null && !m.through)) arrange(mates, middle(mates), s.heading, 'line');
+  }
 }
 
 /** With no orders to follow, a man fights any enemy who comes close. Returns whether he did. */
@@ -838,9 +856,33 @@ function threatTo(battle: Battle, s: Soldier, grid: Grid): Soldier | null {
 }
 
 function runAt(battle: Battle, s: Soldier, target: Soldier, dt: number) {
-  if (distance(s, target) <= STATS[s.type].reach * 0.8) return;
+  const mounted = isMounted(s.type), away = distance(s, target);
+  if (mounted && away < SHOCK.from && !holdsSquare(target) && !isRouting(battle, target)) {
+    const past = (SHOCK.beyond + battle.random() * SHOCK.spread) / (away || 1);
+    s.through = { ...clampToMap({ x: target.x + (target.x - s.x) * past, z: target.z + (target.z - s.z) * past }), until: battle.time + 4 };
+    return breakThrough(battle, s, s.through, null, dt);
+  }
+  if (away <= STATS[s.type].reach * 0.8) return;
   s.momentum += dt;
-  walk(battle, s, target, dt, isMounted(s.type) ? CHARGE_SPEED.horse : CHARGE_SPEED.foot);
+  walk(battle, s, target, dt, mounted ? CHARGE_SPEED.horse * gallop(s) : CHARGE_SPEED.foot);
+}
+/** A horse takes a moment to get up to speed. */
+const gallop = (s: Soldier) => SHOCK.slowest + (1 - SHOCK.slowest) * Math.min(1, s.momentum / FULL_TILT);
+
+/** Rides on to the far side of the enemy, knocking down whoever is in the way. Only a square makes the horse shy away. */
+function breakThrough(battle: Battle, s: Soldier, to: NonNullable<Soldier['through']>, grid: Grid | null, dt: number) {
+  s.charging = true;
+  s.momentum += dt;
+  for (const e of grid?.within(s, SHOCK.trample) ?? []) {
+    if (e.side === s.side || e.role === 'gun' || isMounted(e.type) || e.stumble > 0) continue;
+    if (holdsSquare(e)) { s.through = null; s.momentum = 0; return; }
+    e.stumble = STUMBLE.down + STUMBLE.catchUp;
+    battle.regiments.get(e.regiment)!.morale -= SHOCK.dread;
+  }
+  if (walk(battle, s, to, dt, CHARGE_SPEED.horse * gallop(s)) || battle.time > to.until) {
+    s.through = null;
+    s.momentum = 0; // he has to turn and gather speed again
+  }
 }
 
 /** Bodyguards ride at anyone who threatens their general. Returns whether this man did. */
@@ -952,6 +994,8 @@ function walk(battle: Battle, s: Soldier, place: Point, dt: number, multiplier: 
 const keptOnMap = (s: Soldier, p: Point) => (s.arriving ? p : clampToMap(p));
 /** Nobody shoves a cannon aside, or a flag bearer who has taken his place. */
 const standsFast = (s: Soldier) => s.role === 'gun' || (s.role === 'flag' && !s.goal && s.chase === null);
+/** A horse at a gallop isn't held up by men on foot, unless they stand in a square. */
+const ridesOver = (rider: Soldier, man: Soldier) => rider.through !== null && rider.side !== man.side && !isMounted(man.type) && man.role !== 'gun' && !holdsSquare(man);
 /** Keeps bodies from overlapping. */
 function separate(battle: Battle, grid: Grid) {
   const size = (s: Soldier) => (s.role === 'gun' ? 1 : isMounted(s.type) ? 0.8 : 0.38);
@@ -963,6 +1007,7 @@ function separate(battle: Battle, grid: Grid) {
       const room = size(a) + size(b);
       const gap = distance(a, b);
       if (gap >= room) continue;
+      if (ridesOver(a, b) || ridesOver(b, a)) continue;
       const push = Math.min(0.15, (room - gap) / 2);
       const dx = gap > 0 ? (a.x - b.x) / gap : 1;
       const dz = gap > 0 ? (a.z - b.z) / gap : 0;
