@@ -4,7 +4,7 @@ import { formationSlots, type Formation, type Slot } from './formation';
 import { MAP, clampToMap, distance, groundOf, lookouts, randomFrom, type Ground, type MapId, type Point } from './map';
 
 export type Side = 'west' | 'east';
-export const SLOT_TYPES = ['infantry', 'sabers', 'lancers', 'artillery', 'band'] as const;
+export const SLOT_TYPES = ['infantry', 'mercenaries', 'sabers', 'lancers', 'artillery', 'band'] as const;
 export type SlotType = (typeof SLOT_TYPES)[number];
 export type UnitType = SlotType | 'general'; // the general's own party: himself, his bodyguard and his banner
 export const MUSICIANS = ['drummer', 'bugler', 'hornist', 'trumpeter'] as const;
@@ -36,7 +36,8 @@ export interface Soldier extends Point {
   stageLeft: number;
   fireIn: number | null; // seconds until he pulls the trigger, once ordered to fire
   atWill: boolean;
-  reloadLeft: number;
+  loaded: boolean;
+  reloadLeft: number; // seconds until he has finished loading, once he has begun
   strikeLeft: number;
   striking: number; // seconds left of the strike animation
 }
@@ -48,7 +49,7 @@ export type Command =
   | { kind: 'attack'; regiment: number }
   | { kind: 'form'; formation: Formation }
   | { kind: 'atWill'; on: boolean }
-  | { kind: 'stop' | 'ready' | 'aim' | 'fire' | 'charge' };
+  | { kind: 'stop' | 'ready' | 'aim' | 'fire' | 'reload' | 'charge' };
 
 export interface Shot { from: number; kind: 'musket' | 'cannon'; x: number; z: number; heading: number; reach: number }
 export interface Events { shots: Shot[]; deaths: number[]; clashes: Point[] }
@@ -81,12 +82,15 @@ export const DRILL_SECONDS = 0.7; // to go from marching to ready, and from read
 // Distances are in map units (a man is about 1.8 tall), speeds in units per second.
 export const STATS = {
   infantry: { men: 24, hp: 1, speed: 2.4, range: 28, minRange: 0, reload: RELOAD_SECONDS, spacing: 0.95, reach: 1.7, strike: 1.4 },
+  mercenaries: { men: 12, hp: 2, speed: 3.3, range: 28, minRange: 0, reload: 3, spacing: 1.05, reach: 1.8, strike: 1.1 },
   sabers: { men: 12, hp: 2, speed: 6.5, range: 0, minRange: 0, reload: 0, spacing: 2.1, reach: 2.4, strike: 0.9 },
   lancers: { men: 12, hp: 2, speed: 6.8, range: 0, minRange: 0, reload: 0, spacing: 2.1, reach: 3.4, strike: 1.5 },
   artillery: { men: 8, hp: 1, speed: 1.9, range: 65, minRange: 8, reload: 6, spacing: 1, reach: 1.5, strike: 1.4 },
   band: { men: 8, hp: 1, speed: 2.4, range: 0, minRange: 0, reload: 0, spacing: 1.3, reach: 1.5, strike: 1.4 },
   general: { men: 8, hp: 4, speed: 6.8, range: 0, minRange: 0, reload: 0, spacing: 2.2, reach: 2.4, strike: 0.8 },
 } satisfies Record<UnitType, object>;
+/** Men on foot with muskets, who can drill, fire and form square. */
+export const isMusketeer = (type: UnitType) => type === 'infantry' || type === 'mercenaries';
 export const isMounted = (type: UnitType) => type === 'sabers' || type === 'lancers' || type === 'general';
 
 /** A band lifts everyone on its side within earshot. Two bands don't add up. */
@@ -98,7 +102,8 @@ const BAND_RECOVERY = 2; // how much faster morale returns
 const GUNS_PER_BATTERY = 2;
 const GUN_SPACING = 6;
 const FIRING_ARC = Math.PI / 3; // to each side of straight ahead
-const POINT_BLANK_HIT = 0.32;
+const POINT_BLANK_HIT = { infantry: 0.32, mercenaries: 0.42 };
+const BAYONET = { infantry: { onFoot: 0.25, mounted: 0.2 }, mercenaries: { onFoot: 0.45, mounted: 0.36 } };
 const FORMATION_SPEED: Record<Formation, number> = { line: 1, column: 1.2, square: 0.45 };
 /** High ground: how much each unit of height above the enemy helps, and the limits. */
 const HIGH_SHOT = { perRise: 0.08, least: 0.65, most: 1.45 };
@@ -118,7 +123,7 @@ const LINE_WIDTH = 104; // a longer line than this wouldn't fit on the map, so i
 const DRILL_ORDER: Drill[] = ['march', 'ready', 'aim'];
 
 export const otherSide = (side: Side): Side => (side === 'west' ? 'east' : 'west');
-export const hasGun = (s: Soldier) => s.role === 'gun' || (s.type === 'infantry' && s.role === 'soldier');
+export const hasGun = (s: Soldier) => s.role === 'gun' || (isMusketeer(s.type) && s.role === 'soldier');
 
 export function isValidLoadout(value: unknown): value is Loadout {
   return Array.isArray(value) && value.length === SLOTS
@@ -130,7 +135,7 @@ export function isValidLoadout(value: unknown): value is Loadout {
 // --- Setting up
 
 const DEPLOYMENT: { types: SlotType[]; abreast: number; width: number; depth: number }[] = [
-  { types: ['infantry'], abreast: 5, width: 5.6, depth: 8.5 },
+  { types: ['infantry', 'mercenaries'], abreast: 5, width: 5.6, depth: 8.5 },
   { types: ['sabers', 'lancers'], abreast: 3, width: 10.5, depth: 9.5 },
   { types: ['artillery', 'band'], abreast: 3, width: 13, depth: 5 },
 ];
@@ -192,7 +197,7 @@ export function addRegiment(
     pace: role === 'gun' ? 1 : 0.88 + battle.random() * 0.24,
     hp: role === 'leader' ? LEADER_HP : STATS[type].hp, formation: 'line', rank: 0, goal: null, chase: null, attacking: false, charging: false, momentum: 0, serves: null,
     drill: 'march', wanted: 'march', stageLeft: 0, fireIn: null, atWill: false,
-    reloadLeft: 0, strikeLeft: 0, striking: 0,
+    loaded: true, reloadLeft: 0, strikeLeft: 0, striking: 0,
   }));
   men.forEach((s, i) => { s.id += i; });
   const guns = men.filter((s) => s.role === 'gun');
@@ -260,8 +265,8 @@ function withoutGeneral(men: Soldier[]): Soldier[] {
   return army.length ? army : men;
 }
 
-/** The musket drill: ready, then aim, then fire. Steps can't be skipped. */
-function drill(battle: Battle, men: Soldier[], step: 'ready' | 'aim' | 'fire') {
+/** The musket drill: ready, aim, fire, reload. Steps can't be skipped. */
+function drill(battle: Battle, men: Soldier[], step: 'ready' | 'aim' | 'fire' | 'reload') {
   if (step === 'ready') {
     for (const group of byRegiment(men)) {
       const enemy = nearestSeen(battle, group[0].side, middle(group));
@@ -273,6 +278,13 @@ function drill(battle: Battle, men: Soldier[], step: 'ready' | 'aim' | 'fire') {
         // Turn toward the enemy, except in a square, where each man guards his own side.
         if (enemy && s.formation !== 'square') s.heading = headingTo(s, s.role === 'gun' ? enemy : offsetFrom(enemy, s, middle(group)));
       }
+    }
+  } else if (step === 'reload') {
+    for (const s of men) {
+      if (s.loaded || s.reloadLeft > 0) continue;
+      s.goal = null;
+      s.wanted = 'ready';
+      s.reloadLeft = STATS[s.type].reload;
     }
   } else if (step === 'aim') {
     for (const s of men) if (s.wanted === 'ready') s.wanted = 'aim';
@@ -309,7 +321,7 @@ function march(men: Soldier[], to: Point) {
 function attack(men: Soldier[], regiment: number, target: Point) {
   const riders = men.filter((s) => isMounted(s.type));
   startCharge(riders, regiment);
-  for (const type of ['infantry', 'artillery'] as const) {
+  for (const type of ['infantry', 'mercenaries', 'artillery'] as const) {
     const group = men.filter((s) => s.type === type);
     if (!group.length) continue;
     const center = middle(group);
@@ -410,7 +422,7 @@ function sendTo(s: Soldier, center: Point, heading: number, slot: Slot, formatio
 /** Sends a group from one regiment to its places in a formation centered on `center`. */
 function arrange(men: Soldier[], center: Point, heading: number, formation: Formation) {
   // Only foot soldiers form squares and columns of men; horses and guns line up instead.
-  if (formation === 'line' || men[0].type === 'artillery' || men[0].type === 'general' || (formation === 'square' && men[0].type !== 'infantry')) {
+  if (formation === 'line' || men[0].type === 'artillery' || men[0].type === 'general' || (formation === 'square' && !isMusketeer(men[0].type))) {
     return formLine(men, center, heading);
   }
   const { spacing } = STATS[men[0].type];
@@ -463,7 +475,7 @@ export function step(battle: Battle, dt: number): Events {
     if (s.chase !== null) charge(battle, s, grid, targets, dt);
     else if ((!s.goal || s.attacking) && survive(battle, s, grid, dt)) continue;
     else if (s.goal) {
-      const shape = s.type === 'infantry' ? FORMATION_SPEED[s.formation] : 1;
+      const shape = isMusketeer(s.type) ? FORMATION_SPEED[s.formation] : 1;
       const pull = s.role === 'gun' ? Math.max(0.2, crewOf(battle, s).length / 4) : 1;
       const music = !isMounted(s.type) && hearsBand(s, bands) ? BAND_MARCH : 1;
       if (walk(battle, s, s.goal, dt, shape * pull * music)) {
@@ -503,6 +515,11 @@ function workGun(battle: Battle, s: Soldier, dt: number, wound: (s: Soldier) => 
   }
   if (s.reloadLeft > 0) {
     s.reloadLeft = Math.max(0, s.reloadLeft - dt);
+    s.loaded = s.reloadLeft === 0;
+    return;
+  }
+  if (!s.loaded) {
+    if (s.atWill) s.reloadLeft = STATS[s.type].reload; // otherwise he waits for the order
     return;
   }
   const now = DRILL_ORDER.indexOf(s.drill);
@@ -520,14 +537,14 @@ function workGun(battle: Battle, s: Soldier, dt: number, wound: (s: Soldier) => 
   if (target) s.heading = headingTo(s, target);
   if (s.role === 'gun') fireCannon(battle, s, target, wound, events);
   else {
-    const d = target ? distance(s, target) : STATS.infantry.range;
-    if (target && battle.random() < POINT_BLANK_HIT * (1 - 0.72 * (d / STATS.infantry.range)) * aimAt(battle, s, target)) wound(target);
+    const d = target ? distance(s, target) : STATS[s.type].range;
+    if (target && battle.random() < POINT_BLANK_HIT[s.type === 'mercenaries' ? 'mercenaries' : 'infantry'] * (1 - 0.72 * (d / STATS[s.type].range)) * aimAt(battle, s, target)) wound(target);
     events.shots.push({ from: s.id, kind: 'musket', x: s.x, z: s.z, heading: s.heading, reach: d });
   }
   s.fireIn = null;
   s.drill = 'ready';
   s.wanted = 'ready';
-  s.reloadLeft = STATS[s.type].reload;
+  s.loaded = false;
 }
 
 /** How the ground changes a shot: better from above, worse at a man among the trees. */
@@ -556,7 +573,7 @@ function fireCannon(battle: Battle, gun: Soldier, target: Soldier | null, wound:
 }
 
 function findTarget(battle: Battle, s: Soldier): Soldier | null {
-  if (s.type === 'infantry' && s.rank > 1) return null; // men behind the second rank have no clear shot
+  if (isMusketeer(s.type) && s.rank > 1) return null; // men behind the second rank have no clear shot
   const { range, minRange } = STATS[s.type];
   let best: Soldier | null = null;
   let bestDistance = range;
@@ -593,7 +610,7 @@ function melee(battle: Battle, s: Soldier, grid: Grid, wound: (s: Soldier) => vo
   return true;
 }
 
-const holdsSquare = (m: Soldier) => m.type === 'infantry' && m.formation === 'square' && !m.goal && !m.charging;
+const holdsSquare = (m: Soldier) => isMusketeer(m.type) && m.formation === 'square' && !m.goal && !m.charging;
 function meleeChance(battle: Battle, s: Soldier, enemy: Soldier): number {
   if (s.role === 'crew' || s.role === 'flag' || s.type === 'band') return 0.1;
   if (s.role === 'leader' || s.role === 'guard') return holdsSquare(enemy) ? 0.15 : 0.6;
@@ -603,8 +620,9 @@ function meleeChance(battle: Battle, s: Soldier, enemy: Soldier): number {
     const skill = s.type === 'sabers' ? 1 : 0.8;
     return skill * (isMounted(enemy.type) ? 0.25 : enemy.type === 'artillery' ? 0.8 : 0.45);
   }
-  if (isMounted(enemy.type)) return holdsSquare(s) ? 0.55 : 0.2;
-  return 0.25;
+  const skill = BAYONET[s.type === 'mercenaries' ? 'mercenaries' : 'infantry'];
+  if (isMounted(enemy.type)) return holdsSquare(s) ? 0.55 : skill.mounted;
+  return skill.onFoot;
 }
 
 /** The enemies each side can see, sorted by regiment, so chargers can find theirs quickly. */
@@ -675,6 +693,7 @@ function attend(battle: Battle, instantly: boolean) {
         x: post.x + Math.sin(post.heading) * ahead + Math.cos(post.heading) * side,
         z: post.z + Math.cos(post.heading) * ahead - Math.sin(post.heading) * side,
       };
+      if (post.role === 'gun') s.reloadLeft = post.reloadLeft; // the crew loads it together
       if (instantly) Object.assign(s, place, { heading: post.heading });
       else s.goal = distance(s, place) > (post.role === 'gun' ? 0.3 : 0.8) ? { ...place, heading: post.heading } : null;
     });

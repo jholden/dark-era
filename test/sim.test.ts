@@ -103,6 +103,9 @@ describe('the firing drill', () => {
   it('reloads for 4 seconds', () => {
     expect(RELOAD_SECONDS).toBe(4);
     const [man] = muskets;
+    run(battle, 5);
+    expect(man.loaded).toBe(false); // waits for the order
+    order(battle, 'west', shooters, { kind: 'reload' });
     order(battle, 'west', shooters, { kind: 'aim' });
     run(battle, 3.4);
     expect(man.reloadLeft).toBeGreaterThan(0);

@@ -8,13 +8,14 @@ import { buildLandscape, groundHeight, setGround, type Landscape } from './lands
 import { buildMist } from './mist';
 import { MAP, groundOf, type MapId, type Point } from './map';
 import type { BattleView, Nation } from './protocol';
-import { isMounted, type Side } from './sim';
+import { isMounted, isMusketeer, type Side } from './sim';
 import { Smoke } from './smoke';
 import { Sound } from './sound';
 
 const FIELD_OF_VIEW = 40;
 const NEAREST = 8, FARTHEST = 85;
 const CLOSE_UP = 19; // nearer than this, figures are drawn in full detail
+const NOBODY = new Set<number>();
 const EDGE = 12;
 const FANFARE_SECONDS = 10; // the bands wait for it to end
 const SALUTE = { from: 3.5, until: 15 }; // when the victors fire into the air
@@ -42,6 +43,7 @@ export class Field {
   private side: Side = 'west';
   private orbit = 0; // turns the camera on the title screen
   private scenic = false;
+  private snowy = false;
   private finale: { seconds: number; nextShot: number; winner: Side } | null = null;
   private nextSculpt = 0;
   private readonly dawn = dawnSky();
@@ -87,11 +89,9 @@ export class Field {
     this.landscape = landscape;
     for (const each of this.landscapes.values()) each.group.visible = each === landscape;
     const { snowy } = ground.spec;
-    this.sun.color.set(snowy ? 0xfff0dc : 0xffdfae);
-    this.sun.intensity = snowy ? 2.3 : 3.3;
+    this.snowy = snowy;
     this.sky.color.set(snowy ? 0xbfd4f2 : 0xcfe0ff);
     this.sky.groundColor.set(snowy ? 0x8f9db0 : 0x5d5a38);
-    this.sky.intensity = snowy ? 0.95 : 1.05;
     this.mist = new THREE.Color(snowy ? 0xb4c0cd : 0x929c8f);
     this.showSky();
     this.applyQuality();
@@ -156,7 +156,7 @@ export class Field {
     finale.seconds += dt;
     if (finale.seconds < finale.nextShot || finale.seconds > SALUTE.until) return;
     finale.nextShot = finale.seconds + 0.12 + Math.random() * 0.4;
-    const armed = this.living().filter((f) => f.recruit.side === finale.winner && (f.recruit.role === 'gun' || (f.recruit.type === 'infantry' && f.recruit.role === 'soldier')));
+    const armed = this.living().filter((f) => f.recruit.side === finale.winner && (f.recruit.role === 'gun' || (isMusketeer(f.recruit.type) && f.recruit.role === 'soldier')));
     const f = armed[Math.floor(Math.random() * armed.length)];
     if (!f) return;
     const cannon = f.recruit.role === 'gun';
@@ -164,6 +164,10 @@ export class Field {
     if (cannon) { this.army.fired(f.recruit.id); this.sound.cannon(f.x, f.z); } else this.sound.musket(f.x, f.z);
   }
   private showSky() {
+    const { snowy } = this;
+    this.sun.color.set(this.scenic ? 0xff9a4a : snowy ? 0xfff0dc : 0xffdfae);
+    this.sun.intensity = this.scenic ? 4.2 : snowy ? 2.3 : 3.3;
+    this.sky.intensity = this.scenic ? 0.5 : snowy ? 0.95 : 1.05;
     this.scene.background = this.scenic ? this.dawn : this.mist;
     this.fog.setMist(this.scenic ? new THREE.Color(DAWN_HORIZON) : this.mist);
   }
@@ -238,10 +242,10 @@ export class Field {
     // Lower the camera as it comes closer, to look along the ranks rather than down on hats.
     const tilt = THREE.MathUtils.degToRad(THREE.MathUtils.mapLinear(Math.sqrt(this.zoom), Math.sqrt(NEAREST), Math.sqrt(FARTHEST), 24, 60));
     const height = groundHeight(this.focus.x, this.focus.z) + 1;
-    if (this.scenic) this.orbit += dt * 0.035;
+    if (this.scenic) this.orbit += dt;
     const settled = this.finale ? 1 - Math.exp(-this.finale.seconds * 0.8) : 0; // eases into the closing shot
-    const level = this.scenic ? 0.2 : tilt + (0.42 - tilt) * settled;
-    const turn = this.scenic ? 0.75 + Math.sin(this.orbit) * 0.5 : this.finale ? this.finale.seconds * 0.14 * settled : 0;
+    const level = this.scenic ? 0.05 + 0.03 * Math.sin(this.orbit * 0.05) : tilt + (0.42 - tilt) * settled;
+    const turn = this.scenic ? 0.85 + Math.sin(this.orbit * 0.045) * 0.28 : this.finale ? this.finale.seconds * 0.14 * settled : 0;
     this.camera.position.set(
       this.focus.x + Math.sin(turn) * Math.cos(level) * this.zoom, height + Math.sin(level) * this.zoom, this.focus.z + Math.cos(turn) * Math.cos(level) * this.zoom,
     );
@@ -257,7 +261,7 @@ export class Field {
       this.army.prepareOne();
       this.nextSculpt = time + 0.25;
     }
-    this.army.animate(dt, selected, this.zoom < CLOSE_UP, this.side);
+    this.army.animate(dt, this.scenic ? NOBODY : selected, this.zoom < CLOSE_UP, this.scenic ? null : this.side);
     if (this.landscape.snowfall) {
       const { focus, box, pixels } = (this.landscape.snowfall.material as THREE.ShaderMaterial).uniforms;
       focus.value.set(this.focus.x, height + this.zoom * 0.25, this.focus.z + this.zoom * 0.35);
@@ -288,7 +292,9 @@ export class Field {
     const reach = Math.min(95, 14 + this.zoom * 1.05);
     const step = (reach * 2) / 2048 * 8; // move in steps so shadow edges don't shimmer
     const x = Math.round(this.focus.x / step) * step, z = Math.round((this.focus.z - this.zoom * 0.12) / step) * step;
-    this.sun.position.set(x - 48, 62, z + 26);
+    // The title screen has the sun low behind the figures, so they stand dark against the dawn.
+    if (this.scenic) this.sun.position.set(x - 78, 19, z - 40);
+    else this.sun.position.set(x - 48, 62, z + 26);
     this.sun.target.position.set(x, 0, z);
     const camera = this.sun.shadow.camera;
     Object.assign(camera, { left: -reach, right: reach, top: reach, bottom: -reach, near: 1, far: 190 });

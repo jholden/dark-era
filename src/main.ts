@@ -5,7 +5,7 @@ import { MAPS, MAP_IDS, groundOf, type MapId } from './map';
 import { portraits } from './portraits';
 import { NATIONS, type BattleView, type ClientMessage, type Nation, type ServerMessage } from './protocol';
 import {
-  MOST_BATTERIES, SLOT_TYPES, addRegiment, emptyBattle, isMounted, isValidLoadout, type Command, type Loadout, type Side, type SlotType,
+  MOST_BATTERIES, SLOT_TYPES, addRegiment, emptyBattle, isMounted, isMusketeer, isValidLoadout, type Command, type Loadout, type Side, type SlotType, type Soldier,
 } from './sim';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -40,6 +40,7 @@ socket.onmessage = (event) => {
     showLobby(message);
     if (battle) {
       battle = null;
+      selected.clear();
       parade();
       goTo('lobby');
     }
@@ -97,22 +98,24 @@ $('close-settings').onclick = () => goTo('menu');
 $('quit').onclick = () => window.close();
 $('quit').hidden = !navigator.userAgent.includes('Electron'); // a browser tab can't close itself
 
-/** Draws up a guard of honor behind the menus. */
+/** The general at dawn with a handful of his men, behind the menus. */
 function parade() {
   const scene = emptyBattle(4);
   const nation = nations[side];
-  const [leader] = addRegiment(scene, 'west', 'general', 1, 0);
-  leader.x += 5; // out in front, where he can be seen
-  for (const [x, z] of [[-9, -13], [-9, 13], [-11, 0]]) addRegiment(scene, 'west', 'infantry', x, z);
-  addRegiment(scene, 'west', 'lancers', -16, -14);
-  addRegiment(scene, 'west', 'sabers', -16, 14);
+  const party = addRegiment(scene, 'west', 'general', 0, 0);
+  const hired = addRegiment(scene, 'west', 'mercenaries', 0, 0).filter((s) => s.role === 'soldier');
+  const cast: [Soldier, number, number, number][] = [ // who, where, and which way he looks
+    [party[0], 0, 0, 1.25], [party.find((s) => s.role === 'flag')!, -3.4, 2.4, 1.1],
+    [hired[0], 2.75, -0.1, 1.0], [hired[1], 1.1, 3.9, 1.3], [hired[2], 1.5, -2.6, 1.6],
+  ];
+  scene.soldiers = cast.map(([s, x, z, heading]) => Object.assign(s, { x, z, heading }));
   field.clear();
   field.show({
     recruits: scene.soldiers.map(({ id, side: s, type, role, regiment, height }) => ({ id, side: s, type, role, regiment, height })),
     men: scene.soldiers.map((s) => [s.id, s.x, s.z, s.heading, 0, 0, 0]),
     shots: [], deaths: [], clashes: [], countdown: 0, time: 0, health: 1, winner: 'west', reason: '',
   }, 'west', { west: nation, east: nation });
-  field.lookAt({ x: -1.5, z: -1.5 }, 13);
+  field.lookAt({ x: -1.6, z: 1.8 }, 10); // off to one side, leaving room for the title
   field.setScenic(true);
 }
 
@@ -141,12 +144,13 @@ document.addEventListener('fullscreenchange', () => { fullscreen.checked = docum
 // --- Lobby
 const KINDS: Record<SlotType, { name: string; about: string }> = {
   infantry: { name: 'Infantry', about: '24 muskets with bayonets' },
+  mercenaries: { name: 'Mercenaries', about: '12 foreign veterans. Fast, tough and deadly' },
   sabers: { name: 'Sword cavalry', about: '12 riders. Best in a long fight' },
   lancers: { name: 'Lancers', about: '12 spears. Best on the charge' },
   artillery: { name: 'Artillery', about: `2 cannon, 8 crew. ${MOST_BATTERIES} slots at most` },
   band: { name: 'Band', about: 'Men nearby march faster and stay brave' },
 };
-const loadout: Loadout = ['infantry', 'infantry', 'infantry', 'infantry', 'sabers', 'lancers', 'artillery', 'band'];
+const loadout: Loadout = ['infantry', 'infantry', 'infantry', 'mercenaries', 'sabers', 'lancers', 'artillery', 'band'];
 let nation: Nation = 'france';
 let map: MapId = 'forest';
 let ready = false;
@@ -276,8 +280,9 @@ type Action = Command['kind'] | 'line' | 'column' | 'square' | 'general';
 const ACTIONS: { action: Action; key: string; label: string; hint: string }[] = [
   { action: 'ready', key: 'R', label: 'Ready', hint: 'Halt and raise muskets' },
   { action: 'aim', key: 'A', label: 'Aim', hint: 'Take aim. Get ready first' },
-  { action: 'fire', key: 'F', label: 'Fire', hint: 'Fire, then reload for 4 seconds. Aim first' },
-  { action: 'atWill', key: 'V', label: 'Fire at will', hint: 'Let them work through the drill on their own' },
+  { action: 'fire', key: 'F', label: 'Fire', hint: 'Fire. Aim first' },
+  { action: 'reload', key: 'E', label: 'Reload', hint: 'Load again after firing. Takes about 4 seconds' },
+  { action: 'atWill', key: 'V', label: 'Fire at will', hint: 'Let them aim, fire and reload on their own' },
   { action: 'charge', key: 'B', label: 'Charge', hint: 'Run at the nearest enemy with bayonets, swords or lances' },
   { action: 'line', key: 'L', label: 'Line', hint: 'Everyone selected forms one line, one man deep' },
   { action: 'column', key: 'C', label: 'Column', hint: 'Marches faster, but few can fire and cannon hurt more' },
@@ -285,11 +290,12 @@ const ACTIONS: { action: Action; key: string; label: string; hint: string }[] = 
   { action: 'stop', key: 'S', label: 'Stop', hint: 'Halt and shoulder arms' },
   { action: 'general', key: 'Space', label: 'You', hint: 'Find and select yourself' },
 ];
+const DRILL_ACTIONS: Action[] = ['ready', 'aim', 'fire', 'reload'];
 const buttons = new Map(ACTIONS.map(({ action, key, label, hint }) => {
   const button = Object.assign(document.createElement('button'), { type: 'button', title: hint });
   button.append(label, Object.assign(document.createElement('kbd'), { textContent: key }));
   button.onclick = () => { perform(action); button.blur(); };
-  $('buttons').append(button);
+  $(DRILL_ACTIONS.includes(action) ? 'drill' : 'orders-other').append(button);
   return [action, button] as const;
 }));
 
@@ -298,7 +304,7 @@ function orderSelected(command: Command) {
 }
 const chosen = () => field.mine(side).filter((f) => selected.has(f.recruit.id));
 const allAtWill = (men: Figure[]) => men.length > 0 && men.every((f) => f.atWill);
-const armed = (f: Figure) => f.recruit.role === 'gun' || (f.recruit.type === 'infantry' && f.recruit.role === 'soldier');
+const armed = (f: Figure) => f.recruit.role === 'gun' || (isMusketeer(f.recruit.type) && f.recruit.role === 'soldier');
 
 /** Selects your general and brings the camera to him. */
 function findGeneral() {
@@ -315,7 +321,7 @@ function perform(action: Action) {
   if (!selected.size) return;
   if (action === 'line' || action === 'column' || action === 'square') orderSelected({ kind: 'form', formation: action });
   else if (action === 'atWill') orderSelected({ kind: 'atWill', on: !allAtWill(chosen().filter(armed)) });
-  else if (action === 'stop' || action === 'ready' || action === 'aim' || action === 'fire' || action === 'charge') orderSelected({ kind: action });
+  else if (action === 'stop' || action === 'ready' || action === 'aim' || action === 'fire' || action === 'reload' || action === 'charge') orderSelected({ kind: action });
   field.sound.drum(action === 'fire' ? [0] : action === 'charge' ? [0, 0.08, 0.16, 0.24, 0.32, 0.4] : action === 'square' ? [0, 0.1, 0.2, 0.3, 0.4] : [0, 0.14]);
 }
 
@@ -332,15 +338,15 @@ function showSelection() {
   const count = (test: (f: Figure) => boolean) => men.filter(test).length;
   const parts = [
     [count((f) => f.recruit.role === 'leader'), 'general'], [count((f) => f.recruit.role === 'guard'), 'bodyguards'],
-    [count((f) => f.recruit.type === 'infantry'), 'infantry'], [count((f) => isMounted(f.recruit.type) && f.recruit.type !== 'general'), 'cavalry'],
+    [count((f) => f.recruit.type === 'infantry'), 'infantry'], [count((f) => f.recruit.type === 'mercenaries'), 'mercenaries'], [count((f) => isMounted(f.recruit.type) && f.recruit.type !== 'general'), 'cavalry'],
     [count((f) => f.recruit.type === 'artillery' && f.recruit.role !== 'gun'), 'crew'], [count((f) => f.recruit.role === 'gun'), 'cannon'],
     [count((f) => f.recruit.type === 'band'), 'bandsmen'],
   ].filter(([n]) => n).map(([n, name]) => `${n} ${name}`);
-  const doing = (['ready', 'aim', 'reload'] as const).map((pose) => [guns.filter((f) => f.pose === pose).length, { ready: 'ready', aim: 'aiming', reload: 'reloading' }[pose]] as const)
+  const doing = (['ready', 'aim', 'empty', 'reload'] as const).map((pose) => [guns.filter((f) => f.pose === pose).length, { ready: 'ready', aim: 'aiming', empty: 'need to reload', reload: 'reloading' }[pose]] as const)
     .filter(([n]) => n).map(([n, name]) => `${n} ${name}`);
   $('chosen').textContent = men.length === 1 && men[0].recruit.role === 'leader' ? 'You, the general. Your bodyguards follow you.' : men.length ? parts.join(', ') + (doing.length ? `: ${doing.join(', ')}` : '') + groundUnder(men) : 'Drag to select soldiers. Double-click one to select his legion.';
   const most = (pose: string) => guns.length > 0 && guns.filter((f) => f.pose === pose).length > guns.length / 2;
-  const next: Action | null = most('march') ? 'ready' : most('ready') ? 'aim' : most('aim') ? 'fire' : null;
+  const next: Action | null = most('march') ? 'ready' : most('ready') ? 'aim' : most('aim') ? 'fire' : most('empty') ? 'reload' : null;
   for (const [action, button] of buttons) {
     button.disabled = men.length === 0 && action !== 'general';
     button.classList.toggle('next', action === next);

@@ -2,12 +2,12 @@
 import type { Formation } from './formation';
 import { MAP, clampToMap, distance, type Point } from './map';
 import {
-  CORNER, STATS, closest, command, hasGun, isMounted, isRouting, middle,
+  CORNER, STATS, closest, command, hasGun, isMounted, isMusketeer, isRouting, middle,
   type Battle, type Command, type Loadout, type Side, type Soldier, type UnitType,
 } from './sim';
 
 export const AI_LOADOUTS: Loadout[] = [
-  ['infantry', 'infantry', 'infantry', 'infantry', 'sabers', 'lancers', 'artillery', 'band'],
+  ['infantry', 'infantry', 'infantry', 'mercenaries', 'sabers', 'lancers', 'artillery', 'band'],
   ['infantry', 'infantry', 'infantry', 'infantry', 'band', 'sabers', 'artillery', 'infantry'],
   ['infantry', 'infantry', 'infantry', 'infantry', 'sabers', 'sabers', 'lancers', 'lancers'],
 ];
@@ -54,7 +54,7 @@ export function commandArmy(battle: Battle, side: Side, difficulty: Difficulty =
   const enemies = groups(battle, (s) => s.side !== side && battle.seen[side].has(s.id));
   const all = groups(battle, (s) => s.side === side);
   const army = all.filter((g) => g.type !== 'general' && g.type !== 'band');
-  const infantry = army.filter((g) => g.type === 'infantry');
+  const infantry = army.filter((g) => isMusketeer(g.type));
   const order = (group: Group, what: Command) => command(battle, side, group.men.map((s) => s.id), what);
 
   for (const group of army) {
@@ -70,9 +70,9 @@ export function commandArmy(battle: Battle, side: Side, difficulty: Difficulty =
     if (group.men.some((s) => s.chase !== null)) continue;
     const cavalryNear = enemies.some((e) => isMounted(e.type) && distance(e.at, group.at) < skill.squareAt);
     const away = target ? distance(target.at, group.at) : Infinity;
-    if (group.type === 'infantry' && cavalryNear !== (group.formation === 'square')) {
+    if (isMusketeer(group.type) && cavalryNear !== (group.formation === 'square')) {
       give({ kind: 'form', formation: cavalryNear ? 'square' : 'line' });
-    } else if (target && skill.bayonets && group.type === 'infantry' && away < BAYONET_DISTANCE && !cavalryNear && target.men.length < group.men.length * 0.8) {
+    } else if (target && skill.bayonets && isMusketeer(group.type) && away < BAYONET_DISTANCE && !cavalryNear && target.men.length < group.men.length * 0.8) {
       give({ kind: 'charge' });
     } else if (target && away <= STATS[group.type].range * 0.75) {
       // Halt an advance once in range, then work through the drill one step at a time.
@@ -81,7 +81,8 @@ export function commandArmy(battle: Battle, side: Side, difficulty: Difficulty =
       if (group.formation === 'square' && moving) continue;
       if (most((s) => s.wanted === 'march')) give({ kind: 'ready' });
       else if (most((s) => s.drill === 'aim')) give({ kind: 'fire' });
-      else if (most((s) => s.wanted === 'ready' && s.reloadLeft === 0)) give({ kind: 'aim' });
+      else if (most((s) => !s.loaded && s.reloadLeft === 0)) give({ kind: 'reload' });
+      else if (most((s) => s.wanted === 'ready' && s.loaded)) give({ kind: 'aim' });
     } else if (!moving) {
       if (target) {
         give({ kind: 'attack', regiment: target.id });
@@ -132,7 +133,7 @@ function pickTarget(battle: Battle, skill: Skill, group: Group, enemies: Group[]
   const reloading = (e: Group) => e.men.filter((s) => s.reloadLeft > 1).length > e.men.length / 2;
   // Cavalry leaves squares and strong infantry alone.
   return nearest(group.at, enemies.filter((e) =>
-    e.type !== 'general' && (e.type !== 'infantry' || (e.formation !== 'square' && (e.men.length < skill.preysOn || (skill.rushesReloaders && reloading(e))))) &&
+    e.type !== 'general' && (!isMusketeer(e.type) || (e.formation !== 'square' && (e.men.length < skill.preysOn || (skill.rushesReloaders && reloading(e))))) &&
     (infantry.length === 0 || infantry.some((i) => distance(i.at, e.at) <= SUPPORT_DISTANCE))));
 }
 

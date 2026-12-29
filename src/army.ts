@@ -25,6 +25,9 @@ const LEFT = poseSlot('strideLeft'), RIGHT = poseSlot('strideRight');
 const DEATHS = DEATH_POSES.map(poseSlot);
 const READY = poseSlot('ready'), AIM = poseSlot('aim'), KICK = poseSlot('kick'), CHEER = poseSlot('cheer');
 const KICK_SECONDS = 0.45;
+/** Loading a musket: bite the cartridge, pour, then ram it home. Times are in seconds from the start. */
+const BITE = poseSlot('bite'), POUR = poseSlot('reload'), RAM_UP = poseSlot('ramUp'), RAM_DOWN = poseSlot('ramDown');
+const POUR_AT = 0.75, RAM_AT = 1.4, RAM_STROKE = 0.62;
 const HAIR_COLORS = [0x1c1512, 0x3a2416, 0x5a3a20, 0x8a5a2c, 0xa8803f, 0x8c3f1c, 0x77706a].map((c) => new THREE.Color(c));
 const SKIN_TONES = [1.06, 1, 0.97, 0.9, 0.82, 1.03, 0.62];
 
@@ -49,6 +52,7 @@ export interface Figure {
   horseAt: { x: number; z: number } | null; // where his horse went down
   settled: boolean;
   recoil: number; // a gun rolling back
+  loading: number; // seconds since he began to reload
   kick: number; // seconds left of a musket's kick
   flag: { mesh: THREE.InstancedMesh; slot: number } | null;
 }
@@ -107,6 +111,7 @@ function tumble(f: Figure, fall: Fall, dt: number) {
     fall.tiltSpeed = fall.tiltSpeed > 1.2 ? -fall.tiltSpeed * 0.2 : 0;
   }
 }
+const loadingStep = (f: Figure) => (f.recruit.role === 'crew' || f.loading > RAM_AT ? RAM_UP : f.loading > POUR_AT ? POUR : BITE);
 /** The beaten army throws itself toward its own edge of the map. */
 function runHome(f: Figure, dt: number) {
   const home = f.recruit.side === 'west' ? -1 : 1;
@@ -132,7 +137,7 @@ export class Army {
 
   constructor(private readonly fog: FogOfWar) {
     for (const nation of ['france', 'britain'] as const) {
-      for (const kind of ['leader', 'guard', 'infantry', 'infantryFlag', 'sabers', 'lancers', 'cavalryFlag', 'crew', ...MUSICIANS, 'gun'] as const) {
+      for (const kind of ['leader', 'guard', 'infantry', 'infantryFlag', 'mercenary', 'sabers', 'lancers', 'cavalryFlag', 'crew', ...MUSICIANS, 'gun'] as const) {
         for (let look = 0; look < (kind === 'gun' ? 1 : LOOKS[kind]); look++) this.unmade.push([nation, kind, look]);
       }
       FLAGS[nation].forEach((design, i) => {
@@ -203,7 +208,7 @@ export class Army {
       : recruit.role === 'drummer' || recruit.role === 'bugler' || recruit.role === 'hornist' || recruit.role === 'trumpeter' ? recruit.role
       : recruit.role === 'leader' || recruit.role === 'guard' ? recruit.role
       : recruit.role === 'flag' ? (isMounted(recruit.type) ? 'cavalryFlag' : 'infantryFlag')
-      : recruit.type === 'sabers' || recruit.type === 'lancers' ? recruit.type : 'infantry';
+      : recruit.type === 'sabers' || recruit.type === 'lancers' ? recruit.type : recruit.type === 'mercenaries' ? 'mercenary' : 'infantry';
     // Mix the looks unevenly, so no pattern shows along a line.
     const mix = Math.imul(recruit.id + 11, 2654435761) >>> 8;
     const look = kind === 'gun' ? 0 : mix % LOOKS[kind];
@@ -230,7 +235,7 @@ export class Army {
       recruit, nation, squad, slot, flag, x: NaN, y: 0, z: 0, heading: 0, toX: 0, toZ: 0, toHeading: 0, pose: 'march',
       routing: false, atWill: false, visible: false, weights: new Float32Array(BLENDED),
       horse: squad.horse && { weights: new Float32Array(HORSE_WEIGHTS), motion: { cycle: (recruit.id * 0.37) % 1, rise: 0, pitch: 0 } }, flagTurn: NaN, stride: recruit.id * 1.7, speed: 0,
-      deadFor: null, fall: null, horseAt: null, settled: false, recoil: 0, kick: 0,
+      deadFor: null, fall: null, horseAt: null, settled: false, recoil: 0, loading: 0, kick: 0,
     });
   }
 
@@ -267,7 +272,7 @@ export class Army {
     else f.kick = KICK_SECONDS;
   }
 
-  animate(dt: number, selected: Set<number>, closeUp: boolean, side: Side) {
+  animate(dt: number, selected: Set<number>, closeUp: boolean, side: Side | null) {
     for (const model of this.models()) model.mesh.geometry = closeUp ? model.near : model.far;
     let rings = 0, shaded = 0;
     for (const f of this.figures.values()) {
@@ -333,7 +338,9 @@ export class Army {
     const moving = f.deadFor === null && !f.horse ? Math.min(1, f.speed / 1.1) : 0;
     const swing = Math.sin(f.stride) * moving;
     // He holds his aim for a moment after firing, while the kick passes, before he starts to reload.
-    const pose = f.kick > 0 ? AIM : poseSlot(f.pose);
+    f.loading = f.pose === 'reload' && f.kick === 0 ? f.loading + dt : 0;
+    const pose = f.kick > 0 ? AIM : f.pose === 'empty' ? READY : f.pose === 'reload' ? loadingStep(f) : poseSlot(f.pose);
+    const ramming = pose === RAM_UP ? 0.5 + 0.5 * Math.cos(((f.loading - RAM_AT) / RAM_STROKE) * Math.PI * 2) : 0; // 1 with the rod drawn up
     const kicked = f.deadFor === null && f.kick > 0 ? Math.sin(Math.min(1, (KICK_SECONDS - f.kick) / 0.1) * Math.PI / 2) * (f.kick / KICK_SECONDS) : 0;
     const blend = 1 - Math.exp(-dt * 9);
     for (let i = 0; i < BLENDED; i++) {
@@ -351,7 +358,10 @@ export class Army {
       else if (i === LEFT) f.weights[i] = Math.max(0, swing);
       else if (i === RIGHT) f.weights[i] = Math.max(0, -swing);
       else if (f.kick > 0 && f.deadFor === null) f.weights[i] = i === KICK ? kicked : i === AIM ? 1 - kicked : 0;
-      else f.weights[i] += ((i === pose ? 1 : 0) - f.weights[i]) * blend;
+      else {
+        const goal = pose === RAM_UP ? (i === RAM_UP ? ramming : i === RAM_DOWN ? 1 - ramming : 0) : i === pose ? 1 : 0;
+        f.weights[i] += (goal - f.weights[i]) * (pose === RAM_UP ? 1 - Math.exp(-dt * 18) : blend);
+      }
     }
   }
 
