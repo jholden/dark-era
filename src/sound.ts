@@ -160,11 +160,55 @@ export class Sound {
     this.tone(v.out, v.when, 0.9, 'sine', 105, 28, 1.3);
     this.burst(v.out, v.when + 0.04, 2.2, 'lowpass', 460, 60, 0.75);
   }
+  /** One exchange of blows. Real fights mix parries, scraping blades, misses and hits on wood and cloth. */
   clash(x: number, z: number) {
-    const v = this.at(x, z, 0.32, 0.4, Math.random() * 0.1);
+    const v = this.at(x, z, 0.42, 1, Math.random() * 0.14);
     if (!v) return;
-    for (const pitch of [2300, 3480, 5150]) this.tone(v.out, v.when, 0.16 + Math.random() * 0.18, 'triangle', pitch * (0.92 + Math.random() * 0.16), pitch * 0.9, 0.3);
-    this.burst(v.out, v.when, 0.06, 'highpass', 4200, 3000, 0.6);
+    const kind = Math.random();
+    this.swish(v.out, v.when);
+    const hit = v.when + 0.07;
+    if (kind < 0.45) {
+      this.steel(v.out, hit, 1);
+      if (Math.random() < 0.4) this.steel(v.out, hit + 0.1 + Math.random() * 0.09, 0.55); // a quick answering parry
+    } else if (kind < 0.65) {
+      this.steel(v.out, hit, 0.6);
+      this.scrape(v.out, hit + 0.015);
+    } else if (kind < 0.85) this.thud(v.out, hit);
+    // Otherwise he swings and misses.
+  }
+  /** Two blades meeting. A steel bar rings at these uneven multiples, and the high ones die first. */
+  private steel(out: AudioNode, when: number, force: number) {
+    const context = this.context!;
+    this.burst(out, when, 0.012, 'highpass', 5200, 3800, 0.9 * force);
+    this.burst(out, when, 0.05, 'bandpass', 2900, 1700, 0.5 * force, 1.4);
+    for (const blade of [430 + Math.random() * 170, 610 + Math.random() * 240]) {
+      for (const [multiple, level, seconds] of [[1, 0.1, 0.13], [2.76, 0.24, 0.34], [5.4, 0.2, 0.25], [8.93, 0.11, 0.14], [13.34, 0.05, 0.07]]) {
+        const ring = context.createOscillator(), gain = context.createGain();
+        ring.frequency.value = blade * multiple * (0.99 + Math.random() * 0.02);
+        const lasts = seconds * (0.7 + Math.random() * 0.6); // held blades ring only briefly
+        gain.gain.setValueAtTime(level * force, when);
+        gain.gain.exponentialRampToValueAtTime(0.0001, when + lasts);
+        ring.connect(gain).connect(out);
+        ring.start(when);
+        ring.stop(when + lasts);
+      }
+    }
+  }
+  /** One edge sliding down another. */
+  private scrape(out: AudioNode, when: number) {
+    const seconds = 0.2 + Math.random() * 0.16, pitch = 3000 + Math.random() * 900;
+    this.burst(out, when, seconds, 'bandpass', pitch, pitch * 1.7, 0.5, 9);
+    this.burst(out, when, seconds * 0.9, 'bandpass', pitch * 1.62, pitch * 2.4, 0.28, 12);
+  }
+  /** A blade cutting the air. */
+  private swish(out: AudioNode, when: number) {
+    this.burst(out, when, 0.13, 'bandpass', 700, 2100, 0.16, 1.6);
+  }
+  /** A blow landing on a coat, a pack or a musket stock. */
+  private thud(out: AudioNode, when: number) {
+    this.burst(out, when, 0.09, 'lowpass', 900, 160, 0.9);
+    this.tone(out, when, 0.1, 'sine', 170, 75, 0.6);
+    if (Math.random() < 0.5) this.burst(out, when, 0.035, 'bandpass', 1250, 800, 0.7, 5);
   }
   fall(x: number, z: number, horse: boolean) {
     const v = this.at(x, z, 0.5, 1.2);
