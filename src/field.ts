@@ -184,7 +184,7 @@ export class Field {
       const last = before.get(f.recruit.id);
       if (!last || last === f.pose || clicks > 3) continue;
       if (f.pose === 'charge' && !cheered) { this.sound.charge(f.x, f.z); cheered = true; }
-      if (f.pose === 'ready' || f.pose === 'aim') { this.sound.drill(f.x, f.z); clicks++; }
+      if (f.pose === 'ready' || f.pose === 'aim') { this.sound.drill(f.x, f.z, f.pose); clicks++; }
       if (f.pose === 'reload') { this.sound.ramrod(f.x, f.z); clicks++; }
     }
   }

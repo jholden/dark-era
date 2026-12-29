@@ -1,11 +1,11 @@
-// Sword clashes and the bands are recordings from public/audio; everything else is synthesized here.
+// Sword clashes, musket drill and the bands are recordings from public/audio; everything else is synthesized here.
 import { Music } from './music';
 import { NATIONS, type Nation } from './protocol';
 
 const HEARING = 75;
 const BAND_HEARING = 85;
 const MOST_VOICES = 34;
-const CLASHES = 16, SCRAPES = 4;
+const CLASHES = 16, SCRAPES = 4, DRILLS = 6;
 /** Each nation's band has its own march, with brass and drums recorded separately. */
 type Stems = Record<'brass' | 'drums', { source: AudioBufferSourceNode; gain: GainNode; pan: StereoPannerNode }>;
 export interface PlayingBand { nation: Nation; x: number; z: number; brass: boolean; drums: boolean }
@@ -56,6 +56,7 @@ export class Sound {
     this.breeze(context);
     const names = [
       ...Array.from({ length: CLASHES }, (_, i) => `clash-${i + 1}`), ...Array.from({ length: SCRAPES }, (_, i) => `scrape-${i + 1}`),
+      ...(['ready', 'aim'] as const).flatMap((step) => Array.from({ length: DRILLS }, (_, i) => `${step}-${i + 1}`)),
       ...Object.keys(NATIONS).flatMap((nation) => [`band-${nation}-brass`, `band-${nation}-drums`]),
     ];
     for (const name of names) void this.record(context, name);
@@ -219,13 +220,12 @@ export class Sound {
     this.tone(throat, v.when, horse ? 0.5 : 0.28, 'sawtooth', pitch * 1.25, pitch * 0.7, 0.5);
     this.burst(v.out, v.when + 0.55, 0.2, 'lowpass', 320, 70, 0.9);
   }
-  /** Muskets coming up to the ready, or down to aim: wood, leather and the click of the lock. */
-  drill(x: number, z: number) {
-    for (let i = 0; i < 4; i++) {
-      const v = this.at(x, z, 0.3, 0.15, Math.random() * 0.22);
+  /** Muskets being cocked, or the stock coming up into the shoulder. Two men a moment apart sound like a rank. */
+  drill(x: number, z: number, step: 'ready' | 'aim') {
+    for (let i = 0; i < 2; i++) {
+      const v = this.at(x, z, step === 'ready' ? 0.55 : 0.5, 0.9, Math.random() * 0.28);
       if (!v) return;
-      this.burst(v.out, v.when, 0.045, 'bandpass', 2400 + Math.random() * 1500, 1300, 0.9, 4);
-      this.tone(v.out, v.when, 0.05, 'triangle', 420, 190, 0.35);
+      this.replay(v.out, v.when, `${step}-${1 + Math.floor(Math.random() * DRILLS)}`, 1);
     }
   }
   ramrod(x: number, z: number) {

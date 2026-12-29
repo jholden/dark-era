@@ -65,5 +65,6 @@ The apps are not signed with a paid developer certificate, so Mac and Windows wa
 Everything in `public/audio` comes from public domain (CC0) sources:
 
 - Sword clashes: "Weapons and Apparel SFX Library" and "Tinysized SFX Library" by Jan Schupke (vehiclemusic.eu).
+- Musket drill: layered from "RPG Audio" by Kenney, "100 CC0 metal and wood SFX" (OpenGameArt) and the Weapons and Apparel library above.
 - Bands: played with recorded trumpets, horns, trombone and drums from VSCO 2 Community Edition by Versilian Studios.
 - Marches: "The British Grenadiers" (traditional) and "La Marseillaise" (Rouget de Lisle, 1792).
