@@ -6,6 +6,7 @@ export interface Tree extends Point { size: number; kind: number }
 const FARM_REACH = 14; // from the middle of a farm to its farthest corner
 const YARD = { halfWidth: 11, halfDepth: 8, gate: 1.7 };
 const WALL_HALF_THICKNESS = 0.3;
+const ROADSIDE = 3.6; // how far trees keep from the middle of a road, so their branches don't hang over it
 /** Different ways to arrange a farm. The first looks the same from both ends, so it can stand in the middle of a map. */
 const FARMYARDS = [
   { house: { x: -5, z: -3.3, halfWidth: 3.7, halfDepth: 2.3 }, barn: { x: 5, z: 3.2, halfWidth: 3.9, halfDepth: 2.5, turn: 0 } },
@@ -61,7 +62,7 @@ function depthOutside(oval: Oval, p: Point, wobble: number): number {
 }
 
 const midpoint = (a: Point, b: Point): Point => ({ x: (a.x + b.x) / 2, z: (a.z + b.z) / 2 });
-export function distanceToLine(p: Point, from: Point, to: Point): number {
+function distanceToLine(p: Point, from: Point, to: Point): number {
   const dx = to.x - from.x, dz = to.z - from.z, t = Math.max(0, Math.min(1, ((p.x - from.x) * dx + (p.z - from.z) * dz) / (dx * dx + dz * dz || 1)));
   return Math.hypot(p.x - from.x - t * dx, p.z - from.z - t * dz);
 }
@@ -75,6 +76,7 @@ export class Ground {
   readonly trees: Tree[] = [];
   readonly buildings: Building[] = [];
   readonly walls: Wall[] = [];
+  private readonly roads: Wall[] = []; // only for looks, but no tree stands on one
   private readonly blocks: Block[] = []; // everything men have to walk around
   private readonly corners = new Map<number, { corners: Point[]; ways: number[][] }>();
   private readonly trunks = new Map<number, Tree[]>();
@@ -85,13 +87,14 @@ export class Ground {
     this.walls.push(...spec.walls);
     this.blocks.push(...this.buildings, ...this.walls.map(({ from, to }) => blockAlong(from, to, WALL_HALF_THICKNESS)));
     if (spec.river) this.runRiver();
+    this.layRoads();
     const random = randomFrom(this.spec.seed);
     for (let tries = 0; tries < 9000; tries++) {
       const p = { x: (random() * 2 - 1) * (MAP.halfWidth + 6), z: (random() * 2 - 1) * (MAP.halfDepth + 6) };
       const size = 0.8 + random() * 0.55;
       const pick = random();
       const kind = this.spec.snowy ? (pick < 0.75 ? 2 : 1) : Math.floor(pick * 3); // firs suit the winter maps
-      if (this.woodsDepth(p) < 1.03 || this.nearFarm(p) || this.toRiver(p) < RIVER.half + 3 || this.trees.some((t) => distance(t, p) < this.spec.treeSpacing)) continue;
+      if (this.woodsDepth(p) < 1.03 || this.nearFarm(p) || this.toRiver(p) < RIVER.half + 3 || this.toRoad(p) < ROADSIDE || this.trees.some((t) => distance(t, p) < this.spec.treeSpacing)) continue;
       this.trees.push({ ...p, size, kind });
     }
     for (const tree of this.trees) {
@@ -112,6 +115,32 @@ export class Ground {
     }
   }
   private nearFarm(p: Point) { return this.spec.farms.some((farm) => distance(farm, p) < FARM_REACH); }
+
+  /** The roads of the map itself, one over a bridge in the middle, and a track to every farm. */
+  private layRoads() {
+    const { farms, river, roads } = this.spec;
+    for (const road of roads) this.pave(road);
+    if (river?.crossings.some((c) => c.at === 0 && c.kind === 'bridge')) {
+      for (const side of [-1, 1]) this.pave([[0, 0], [side * 14, 0], [side * 34, side * 3], [side * 58, side * -2], [side * 100, 0]].map(([forward, across]) => ({ x: FORWARD.x * forward - FORWARD.z * across, z: FORWARD.z * forward + FORWARD.x * across })));
+    }
+    farms.forEach((farm) => {
+      const at = (x: number, z: number): Point => ({ x: farm.x + x * Math.cos(farm.turn) + z * Math.sin(farm.turn), z: farm.z - x * Math.sin(farm.turn) + z * Math.cos(farm.turn) });
+      // A track leaves through the gate that faces away from the middle. A farm in the very middle has one on both sides.
+      const central = distance(farm, { x: 0, z: 0 }) < 1;
+      const outward = (p: Point) => Math.hypot(p.x, p.z);
+      const gates = [at(0, 1), at(0, -1), at(1, 0), at(-1, 0)].sort((a, b) => outward(b) - outward(a));
+      const track = (gate: Point) => {
+        const dx = gate.x - farm.x, dz = gate.z - farm.z;
+        return [0, 14, 30, 55, 120].map((d, k) => ({ x: farm.x + dx * d - dz * [0, 0, 3, 1, -8][k], z: farm.z + dz * d + dx * [0, 0, 3, 1, -8][k] }));
+      };
+      const isClear = (points: Point[]) => this.spec.buildings.every((b) => points.every((p, k) => k === 0 || distanceToLine(b, points[k - 1], p) > Math.hypot(b.halfWidth, b.halfDepth) + 1.5));
+      const tracks = (central ? [at(1, 0), at(-1, 0)] : gates).map(track).filter(isClear);
+      for (const points of central ? tracks : tracks.slice(0, 1)) this.pave(points);
+    });
+  }
+  private pave(points: Point[]) { for (let i = 1; i < points.length; i++) this.roads.push({ from: points[i - 1], to: points[i] }); }
+  /** How far `p` is from the middle of the nearest road. */
+  toRoad(p: Point): number { return this.roads.reduce((best, { from, to }) => Math.min(best, distanceToLine(p, from, to)), Infinity); }
 
   /** Cuts the river into deep stretches with gaps where it can be crossed. */
   private runRiver() {

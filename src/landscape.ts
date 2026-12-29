@@ -34,7 +34,7 @@ export function buildLandscape(fog: FogOfWar, ground: Ground, lamps: boolean): L
   const grass = new THREE.Group().add(buildGrass(fog, ground, land));
   if (!ground.spec.snowy) grass.add(buildFlowers(fog, ground, land));
   const snowfall = ground.spec.snowy ? buildSnowfall() : null;
-  group.add(surface, grass, ...buildTrees(fog, ground), buildRocks(fog, ground), ...buildFarms(fog, ground, lamps), ...buildRiver(fog, ground), ...(snowfall ? [snowfall] : []));
+  group.add(surface, grass, ...buildTrees(fog, ground), buildRocks(fog, ground, land), ...buildFarms(fog, ground, lamps), ...buildRiver(fog, ground), ...(snowfall ? [snowfall] : []));
   return { group, surface, grass, snowfall };
 }
 
@@ -316,13 +316,14 @@ function buildTrees(fog: FogOfWar, ground: Ground): THREE.InstancedMesh[] {
   });
 }
 
-function buildRocks(fog: FogOfWar, ground: Ground): THREE.InstancedMesh {
+function buildRocks(fog: FogOfWar, ground: Ground, land: Land): THREE.InstancedMesh {
   const random = randomFrom(23);
   const mesh = new THREE.InstancedMesh(leafMass([0, 0, 0], [0.6, 0.4, 0.5], 4, 0x8a867b), fog.apply(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9 }), { color: 'diffuseColor.rgb *= 0.7 + 0.5 * noise(vField.xz * 6.0 + vField.y * 4.0);', relief: ground.spec.snowy ? SNOW_CAPS : undefined }), 70);
   const matrix = new THREE.Matrix4(), turn = new THREE.Quaternion();
   for (let i = 0; i < mesh.count; i++) {
     const x = (random() * 2 - 1) * MAP.halfWidth, z = (random() * 2 - 1) * MAP.halfDepth, s = 0.3 + random() * 0.9;
-    if (ground.outside({ x, z }, 1).x !== x || ground.toRiver({ x, z }) < RIVER.half + 1) continue;
+    const { road, field } = land.at({ x, z });
+    if (ground.outside({ x, z }, 1).x !== x || ground.toRiver({ x, z }) < RIVER.half + 1 || road > 0.1 || field > 0.1) continue;
     matrix.compose(new THREE.Vector3(x, groundHeight(x, z), z), turn.setFromEuler(new THREE.Euler(random(), random() * 6, random())), new THREE.Vector3(s, s, s));
     mesh.setMatrixAt(i, matrix);
   }
