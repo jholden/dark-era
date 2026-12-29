@@ -67,7 +67,7 @@ export function commandArmy(battle: Battle, side: Side, difficulty: Difficulty =
       else if (!moving) give({ kind: 'move', ...advancePoint(battle, side, group, army, infantry) });
       continue;
     }
-    if (group.men.some((s) => s.charging)) continue;
+    if (group.men.some((s) => s.chase !== null)) continue;
     const cavalryNear = enemies.some((e) => isMounted(e.type) && distance(e.at, group.at) < skill.squareAt);
     const away = target ? distance(target.at, group.at) : Infinity;
     if (group.type === 'infantry' && cavalryNear !== (group.formation === 'square')) {
@@ -83,8 +83,10 @@ export function commandArmy(battle: Battle, side: Side, difficulty: Difficulty =
       else if (most((s) => s.drill === 'aim')) give({ kind: 'fire' });
       else if (most((s) => s.wanted === 'ready' && s.reloadLeft === 0)) give({ kind: 'aim' });
     } else if (!moving) {
-      if (target) give({ kind: 'attack', regiment: target.id });
-      else give({ kind: 'move', ...advancePoint(battle, side, group, army, infantry) });
+      if (target) {
+        give({ kind: 'attack', regiment: target.id });
+        give({ kind: 'atWill', on: false }); // it works through the drill itself, as fast as its skill allows
+      } else give({ kind: 'move', ...advancePoint(battle, side, group, army, infantry) });
     }
   }
 

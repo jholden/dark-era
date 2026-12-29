@@ -6,7 +6,7 @@ import { MUSICIANS } from './sim';
 import { BLADE, BRASS, BRONZE, EYE, HAIR, LIPS, SKIN, STEEL, ball, bend, fewer, hoop, isDetailed, limb, merge, pad, paint, posable, turned, vec, type V3 } from './shapes';
 
 /** Every figure has these poses, in this order. The first is the base; the rest are blended in. */
-export const FIGURE_POSES = ['march', 'ready', 'aim', 'reload', 'strike', 'charge', 'kick', 'strideLeft', 'strideRight', 'sprawled', 'crumpled', 'spread', 'twisted'] as const;
+export const FIGURE_POSES = ['march', 'ready', 'aim', 'reload', 'strike', 'charge', 'kick', 'cheer', 'strideLeft', 'strideRight', 'sprawled', 'crumpled', 'spread', 'twisted'] as const;
 type FigurePose = (typeof FIGURE_POSES)[number];
 /** Ways a body can end up. Each of the dead gets his own mixture. */
 export const DEATH_POSES = ['sprawled', 'crumpled', 'spread', 'twisted'] as const;
@@ -86,13 +86,14 @@ const MUSKET: Record<FigurePose, Hold> = (() => {
     charge: { butt: [-0.19, 1.04, -0.3], along: [0.1, 0.13, 1], right: 0.34, left: 0.82, lean: 0.16 },
     // The shot throws the muzzle up and the butt back into his shoulder.
     kick: { butt: [-0.16, 1.44, -0.05], along: [0.03, 0.34, 1], right: 0.3, left: 0.7, lean: -0.1, tilt: [-0.03, 0, -0.06] },
+    cheer: { butt: [-0.3, 1.5, 0.12], along: [0.08, 1, 0.04], right: 0.35, left: [0.36, 1.86, 0.1] },
     ...limp({ butt: [-0.24, 0.42, 0.1], along: [-0.03, 1, 0] }),
   };
 })();
 const POLE: Record<FigurePose, Hold> = (() => {
   const carry: Hold = { butt: [-0.02, 0.86, 0.27], along: [0, 1, 0], right: 0.2, left: 0.58 };
   return {
-    march: carry, ready: carry, aim: carry, reload: carry, strike: carry, charge: carry, kick: carry, strideLeft: carry, strideRight: carry,
+    march: carry, ready: carry, aim: carry, reload: carry, strike: carry, charge: carry, kick: carry, cheer: carry, strideLeft: carry, strideRight: carry,
     ...limp({ butt: [-0.02, 0.86, 0.16], along: [0, 1, 0] }),
   };
 })();
@@ -101,6 +102,7 @@ const SABER: Record<FigurePose, Hold> = (() => {
   return {
     march: carry, ready: carry, aim: carry, reload: carry, kick: carry, strideLeft: carry, strideRight: carry, ...limp({ butt: [-0.26, 0.55, 0.08], along: [-0.03, 1, 0] }),
     charge: { butt: [-0.27, 1.5, 0.52], along: [0.02, 0.06, 1], right: 0.02, left: [0.08, 1.06, 0.38], lean: 0.18 },
+    cheer: { butt: [-0.34, 1.88, 0.14], along: [-0.05, 1, 0.08], right: 0.02, left: [0.08, 1.06, 0.34] },
     strike: { butt: [-0.34, 1.62, 0.42], along: [0.1, 0.25, 1], right: 0.02, left: [0.08, 1.06, 0.34], lean: 0.16 },
   };
 })();
@@ -110,6 +112,7 @@ const LANCE: Record<FigurePose, Hold> = (() => {
   return {
     march: carry, ready: carry, aim: carry, reload: carry, kick: carry, strideLeft: carry, strideRight: carry, ...limp({ butt: [-0.26, 0.1, 0.1], along: [-0.02, 1, 0] }),
     charge: { butt: [-0.31, 1.13, -0.95], along: [0.03, -0.05, 1], right: 0.98, left: [0.08, 1.06, 0.38], lean: 0.2 },
+    cheer: { ...carry, butt: [-0.4, 0.76, 0.2] },
     strike: { butt: [-0.3, 1.2, -0.45], along: [0.05, -0.13, 1], right: 0.9, left: [0.08, 1.06, 0.38], lean: 0.24 },
   };
 })();
@@ -118,12 +121,12 @@ const LANCE: Record<FigurePose, Hold> = (() => {
 const DRUMSTICKS: Record<FigurePose, Hold> = (() => {
   const down: Hold = { butt: [0.1, 0.98, 0.3], along: [0, 1, 0.3], right: [-0.1, 1.05, 0.33], left: [0.28, 1.2, 0.3] };
   const up: Hold = { ...down, right: [-0.1, 1.2, 0.3], left: [0.28, 1.05, 0.33] };
-  return { march: down, ready: up, aim: down, reload: down, strike: up, charge: down, kick: down, strideLeft: down, strideRight: down, ...limp(down) };
+  return { march: down, ready: up, aim: down, reload: down, strike: up, charge: down, kick: down, cheer: up, strideLeft: down, strideRight: down, ...limp(down) };
 })();
 const HORN: Record<FigurePose, Hold> = (() => {
   const level: Hold = { butt: [0, 1.598, 0.125], along: [0, -0.06, 1], right: 0.2, left: 0.34 };
   const raised: Hold = { ...level, along: [0, 0.2, 1], lean: -0.04 };
-  return { march: level, ready: raised, aim: level, reload: level, strike: raised, charge: level, kick: level, strideLeft: level, strideRight: level, ...limp({ butt: [-0.2, 0.7, 0.14], along: [0, 1, 0] }) };
+  return { march: level, ready: raised, aim: level, reload: level, strike: raised, charge: level, kick: level, cheer: raised, strideLeft: level, strideRight: level, ...limp({ butt: [-0.2, 0.7, 0.14], along: [0, 1, 0] }) };
 })();
 
 /** Where a flag's cloth meets its pole, relative to the bearer. */
@@ -451,7 +454,7 @@ const FEET: Record<FigurePose, { left: V3; right: V3 }> = (() => {
     strike: { left: [0.1, 0.09, 0.36], right: [-0.13, 0.1, -0.3] },
     strideLeft: { left: [0.09, 0.11, 0.36], right: [-0.09, 0.2, -0.34] },
     strideRight: { left: [0.09, 0.2, -0.34], right: [-0.09, 0.11, 0.36] },
-    charge: stand, kick: braced,
+    charge: stand, kick: braced, cheer: stand,
     sprawled: { left: [0.24, 0.12, 0.02], right: [-0.12, 0.24, 0.2] },
     crumpled: { left: [0.11, 0.5, 0.36], right: [-0.1, 0.4, 0.26] },
     spread: { left: [0.36, 0.15, 0], right: [-0.33, 0.15, 0.06] },

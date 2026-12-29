@@ -27,6 +27,7 @@ export interface Soldier extends Point {
   rank: number;
   goal: (Point & { heading: number }) | null;
   chase: number | null; // regiment being charged
+  attacking: boolean; // on foot, advancing to attack: he takes on enemies he meets on the way
   charging: boolean; // running at the enemy with bayonet, lance or sword
   momentum: number; // seconds spent charging, which makes the first blow count
   serves: number | null; // the gun a crewman works, or the general a guard protects
@@ -111,6 +112,8 @@ const CHARGE_SPEED = { foot: 2.3, horse: 1.75 };
 const FLEEING_SPEED = 1.9;
 const FULL_TILT = 0.7; // seconds of running before a charge hits at full force
 const GUARD_ZONE = 11; // bodyguards take on anyone this close to their general
+/** Survival: how near an enemy comes before men with no other orders fight him on their own. */
+const SURVIVAL = { foot: 8, horse: 16 };
 const LINE_WIDTH = 104; // a longer line than this wouldn't fit on the map, so it folds into another rank
 const DRILL_ORDER: Drill[] = ['march', 'ready', 'aim'];
 
@@ -187,7 +190,7 @@ export function addRegiment(
     side, type, role, regiment: id, x, z, heading,
     height: role === 'gun' ? 1 : 0.91 + battle.random() * 0.18,
     pace: role === 'gun' ? 1 : 0.88 + battle.random() * 0.24,
-    hp: role === 'leader' ? LEADER_HP : STATS[type].hp, formation: 'line', rank: 0, goal: null, chase: null, charging: false, momentum: 0, serves: null,
+    hp: role === 'leader' ? LEADER_HP : STATS[type].hp, formation: 'line', rank: 0, goal: null, chase: null, attacking: false, charging: false, momentum: 0, serves: null,
     drill: 'march', wanted: 'march', stageLeft: 0, fireIn: null, atWill: false,
     reloadLeft: 0, strikeLeft: 0, striking: 0,
   }));
@@ -266,6 +269,7 @@ function drill(battle: Battle, men: Soldier[], step: 'ready' | 'aim' | 'fire') {
         s.goal = null;
         s.wanted = 'ready';
         s.fireIn = null;
+        s.atWill = false; // you are giving the orders now
         // Turn toward the enemy, except in a square, where each man guards his own side.
         if (enemy && s.formation !== 'square') s.heading = headingTo(s, s.role === 'gun' ? enemy : offsetFrom(enemy, s, middle(group)));
       }
@@ -281,7 +285,7 @@ const offsetFrom = (target: Point, s: Point, center: Point) => ({ x: target.x + 
 
 function release(men: Soldier[]) {
   for (const s of men) {
-    s.goal = null; s.chase = null; s.charging = false; s.momentum = 0; s.wanted = 'march'; s.drill = 'march'; s.fireIn = null;
+    s.goal = null; s.chase = null; s.attacking = false; s.charging = false; s.momentum = 0; s.wanted = 'march'; s.drill = 'march'; s.fireIn = null;
   }
 }
 
@@ -316,6 +320,7 @@ function attack(men: Soldier[], regiment: number, target: Point) {
       : center;
     release(group);
     formLine(group, stand, headingTo(center, target));
+    for (const s of group) { s.attacking = true; s.atWill = hasGun(s); } // and open fire once there
   }
 }
 
@@ -455,7 +460,8 @@ export function step(battle: Battle, dt: number): Events {
       if (!isMounted(s.type)) continue; // foot soldiers stand and fight
     }
     if (guardGeneral(battle, s, grid, dt)) continue;
-    if (s.chase !== null) charge(battle, s, targets, dt);
+    if (s.chase !== null) charge(battle, s, grid, targets, dt);
+    else if ((!s.goal || s.attacking) && survive(battle, s, grid, dt)) continue;
     else if (s.goal) {
       const shape = s.type === 'infantry' ? FORMATION_SPEED[s.formation] : 1;
       const pull = s.role === 'gun' ? Math.max(0.2, crewOf(battle, s).length / 4) : 1;
@@ -613,12 +619,35 @@ function enemiesByRegiment(battle: Battle): Map<number, Soldier[]> {
   return found;
 }
 
-function charge(battle: Battle, s: Soldier, targets: Map<number, Soldier[]>, dt: number) {
+/** Runs at the regiment he was sent against, but fights whoever is close once he is in the thick of it. */
+function charge(battle: Battle, s: Soldier, grid: Grid, targets: Map<number, Soldier[]>, dt: number) {
   const target = closest(s, targets.get(s.chase!) ?? []);
-  if (!target) {
-    release([s]);
-    return;
-  }
+  // Horsemen ride past others to reach a distant target; men on foot can't.
+  const inTheThick = !target || !isMounted(s.type) || distance(s, target) <= SURVIVAL.horse;
+  const foe = (inTheThick && threatTo(battle, s, grid)) || target;
+  if (foe) runAt(battle, s, foe, dt);
+  else release([s]);
+}
+
+/** With no orders to follow, a man fights any enemy who comes close. Returns whether he did. */
+function survive(battle: Battle, s: Soldier, grid: Grid, dt: number): boolean {
+  // A loaded man taking aim holds his fire until told, and a square never breaks ranks.
+  const foe = s.drill === 'aim' || holdsSquare(s) ? null : threatTo(battle, s, grid);
+  s.charging = foe !== null;
+  if (foe) runAt(battle, s, foe, dt);
+  else s.momentum = 0;
+  return foe !== null;
+}
+
+/** The nearest enemy close enough to be a danger. Only fighting men look for one, and horses won't face a square. */
+function threatTo(battle: Battle, s: Soldier, grid: Grid): Soldier | null {
+  if (s.role !== 'soldier') return null;
+  const mounted = isMounted(s.type);
+  return closest(s, grid.within(s, mounted ? SURVIVAL.horse : SURVIVAL.foot).filter((e) =>
+    e.side !== s.side && e.role !== 'gun' && battle.seen[s.side].has(e.id) && !isRouting(battle, e) && !(mounted && holdsSquare(e))));
+}
+
+function runAt(battle: Battle, s: Soldier, target: Soldier, dt: number) {
   if (distance(s, target) <= STATS[s.type].reach * 0.8) return;
   s.momentum += dt;
   walk(battle, s, target, dt, isMounted(s.type) ? CHARGE_SPEED.horse : CHARGE_SPEED.foot);

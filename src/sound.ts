@@ -1,4 +1,4 @@
-// Sword clashes, musket drill and the bands are recordings from public/audio; everything else is synthesized here.
+// Sword clashes, musket drill, the bands and the victory fanfare are recordings from public/audio; everything else is synthesized here.
 import { Music } from './music';
 import { NATIONS, type Nation } from './protocol';
 
@@ -57,6 +57,7 @@ export class Sound {
     const names = [
       ...Array.from({ length: CLASHES }, (_, i) => `clash-${i + 1}`), ...Array.from({ length: SCRAPES }, (_, i) => `scrape-${i + 1}`),
       ...(['ready', 'aim'] as const).flatMap((step) => Array.from({ length: DRILLS }, (_, i) => `${step}-${i + 1}`)),
+      'victory', 'cheer',
       ...Object.keys(NATIONS).flatMap((nation) => [`band-${nation}-brass`, `band-${nation}-drums`]),
     ];
     for (const name of names) void this.record(context, name);
@@ -265,6 +266,20 @@ export class Sound {
         pipe.start(start + at);
         pipe.stop(start + at + length);
       }
+    }
+  }
+  /** Horns, trumpets and drums, with the whole army roaring behind them. */
+  victory() {
+    const context = this.context;
+    if (!context) return;
+    for (const [name, level, delay] of [['victory', 0.95, 0], ['cheer', 0.5, 2.6], ['cheer', 0.6, 8]] as const) {
+      const recording = this.recordings.get(name);
+      if (!recording) continue; // still loading
+      const source = context.createBufferSource(), gain = context.createGain();
+      source.buffer = recording;
+      gain.gain.value = level;
+      source.connect(gain).connect(this.effects);
+      source.start(context.currentTime + delay);
     }
   }
   /** One beat of the countdown. */

@@ -251,9 +251,21 @@ function showHud(b: BattleView) {
   $('clock').textContent = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
   $<HTMLProgressElement>('health').value = b.health;
   $('health').classList.toggle('hurt', b.health < 0.4);
-  if (b.winner) showResult(b.winner === side ? 'Victory' : 'Defeat', b.reason);
+  if (b.winner) showFinale(b.winner, b);
+}
+function showFinale(winner: Side, b: BattleView) {
+  const { standing, felled } = field.tally(side);
+  selected.clear();
+  $('hud').hidden = $('orders').hidden = true;
+  field.celebrate(winner, side);
+  showResult(winner === side ? 'Victory' : 'Defeat', b.reason);
+  $('result').classList.add('finale');
+  $('result').classList.toggle('won', winner === side);
+  $('tally').textContent = `${$('clock').textContent} fought  ·  ${felled} enemies fallen  ·  ${standing} of your men still standing`;
 }
 function showResult(outcome: string, reason: string) {
+  $('result').className = 'panel';
+  $('tally').textContent = '';
   $('outcome').textContent = outcome;
   $('reason').textContent = reason;
   $('result').hidden = false;

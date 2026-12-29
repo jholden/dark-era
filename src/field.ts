@@ -16,6 +16,8 @@ const FIELD_OF_VIEW = 40;
 const NEAREST = 8, FARTHEST = 85;
 const CLOSE_UP = 19; // nearer than this, figures are drawn in full detail
 const EDGE = 12;
+const FANFARE_SECONDS = 10; // the bands wait for it to end
+const SALUTE = { from: 3.5, until: 15 }; // when the victors fire into the air
 /** On automatic, these are tried in order until the game runs smoothly on this computer. */
 const QUALITY = [
   { sharpness: 1.75, shadows: true, grass: true },
@@ -40,6 +42,7 @@ export class Field {
   private side: Side = 'west';
   private orbit = 0; // turns the camera on the title screen
   private scenic = false;
+  private finale: { seconds: number; nextShot: number; winner: Side } | null = null;
   private nextSculpt = 0;
   private readonly dawn = dawnSky();
   private mist = new THREE.Color();
@@ -135,6 +138,31 @@ export class Field {
     this.orbit = 0;
     this.showSky();
   }
+  /** The end of the battle: the camera circles a general while the victors cheer and the beaten run. */
+  celebrate(winner: Side, side: Side) {
+    this.finale = { seconds: 0, nextShot: SALUTE.from, winner };
+    this.army.victor = winner;
+    const general = [...this.army.figures.values()].find((f) => f.recruit.side === side && f.recruit.role === 'leader');
+    if (general) this.focus = { x: general.x, z: general.z };
+    this.zoomGoal = 17;
+    if (winner === side) this.sound.victory();
+  }
+  /** Your men still standing, and the enemies you saw fall. */
+  tally(side: Side): { standing: number; felled: number } {
+    const men = [...this.army.figures.values()].filter((f) => f.recruit.role !== 'gun');
+    return { standing: men.filter((f) => f.recruit.side === side && f.visible && f.deadFor === null).length, felled: men.filter((f) => f.recruit.side !== side && f.deadFor !== null).length };
+  }
+  private salute(finale: NonNullable<Field['finale']>, dt: number) {
+    finale.seconds += dt;
+    if (finale.seconds < finale.nextShot || finale.seconds > SALUTE.until) return;
+    finale.nextShot = finale.seconds + 0.12 + Math.random() * 0.4;
+    const armed = this.living().filter((f) => f.recruit.side === finale.winner && (f.recruit.role === 'gun' || (f.recruit.type === 'infantry' && f.recruit.role === 'soldier')));
+    const f = armed[Math.floor(Math.random() * armed.length)];
+    if (!f) return;
+    const cannon = f.recruit.role === 'gun';
+    this.smoke.shot(new THREE.Vector3(f.x + Math.sin(f.heading) * 1.3, f.y + (cannon ? 1.08 : 3), f.z + Math.cos(f.heading) * 1.3), f.heading, cannon);
+    if (cannon) { this.army.fired(f.recruit.id); this.sound.cannon(f.x, f.z); } else this.sound.musket(f.x, f.z);
+  }
   private showSky() {
     this.scene.background = this.scenic ? this.dawn : this.mist;
     this.fog.setMist(this.scenic ? new THREE.Color(DAWN_HORIZON) : this.mist);
@@ -144,6 +172,7 @@ export class Field {
   }
 
   clear() {
+    this.finale = null;
     this.army.clear();
     this.sound.stopBands();
     this.smoke.clear();
@@ -199,6 +228,10 @@ export class Field {
     dt = Math.min(dt, 0.1);
     blow(time, dt);
     this.zoom += (this.zoomGoal - this.zoom) * (1 - Math.exp(-dt * 10));
+    if (this.finale) {
+      this.salute(this.finale, dt);
+      pan = { x: 0, z: 0 };
+    }
     const speed = 12 + this.zoom * 0.75;
     this.focus.x = THREE.MathUtils.clamp(this.focus.x + pan.x * speed * dt, -MAP.halfWidth, MAP.halfWidth);
     this.focus.z = THREE.MathUtils.clamp(this.focus.z + pan.z * speed * dt, -MAP.halfDepth, MAP.halfDepth);
@@ -206,7 +239,9 @@ export class Field {
     const tilt = THREE.MathUtils.degToRad(THREE.MathUtils.mapLinear(Math.sqrt(this.zoom), Math.sqrt(NEAREST), Math.sqrt(FARTHEST), 24, 60));
     const height = groundHeight(this.focus.x, this.focus.z) + 1;
     if (this.scenic) this.orbit += dt * 0.035;
-    const level = this.scenic ? 0.2 : tilt, turn = this.scenic ? 0.75 + Math.sin(this.orbit) * 0.5 : 0;
+    const settled = this.finale ? 1 - Math.exp(-this.finale.seconds * 0.8) : 0; // eases into the closing shot
+    const level = this.scenic ? 0.2 : tilt + (0.42 - tilt) * settled;
+    const turn = this.scenic ? 0.75 + Math.sin(this.orbit) * 0.5 : this.finale ? this.finale.seconds * 0.14 * settled : 0;
     this.camera.position.set(
       this.focus.x + Math.sin(turn) * Math.cos(level) * this.zoom, height + Math.sin(level) * this.zoom, this.focus.z + Math.cos(turn) * Math.cos(level) * this.zoom,
     );
@@ -239,8 +274,8 @@ export class Field {
 
   private playBands() {
     const bands = new Map<number, Figure[]>();
-    // On the title screen the menu music plays instead.
-    if (!this.scenic) for (const f of this.living()) {
+    // On the title screen the menu music plays instead, and a victory opens with its own fanfare.
+    if (!this.scenic && !(this.finale && this.finale.seconds < FANFARE_SECONDS)) for (const f of this.living()) {
       if (f.recruit.type === 'band' && f.recruit.role !== 'flag' && !f.routing) bands.set(f.recruit.regiment, [...(bands.get(f.recruit.regiment) ?? []), f]);
     }
     this.sound.playBands([...bands.values()].map((men) => ({

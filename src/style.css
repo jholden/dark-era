@@ -47,6 +47,14 @@ input, select { font: inherit; accent-color: var(--gold); }
 #link, #join-link { width: 100%; margin-top: 4px; padding: 7px; font: 14px monospace; user-select: text; }
 #result { width: 420px; }
 #result h1 { font-size: 46px; }
+/* The end of a battle fills the screen, between black bars like a film. */
+#result.finale { inset: 0; width: auto; max-width: none; max-height: none; transform: none; display: flex; flex-direction: column; align-items: center; padding: 12vh 20px 2.5vh; text-align: center; background: linear-gradient(#0c0f12 9vh, #0c0f12a0 9vh, #0c0f1200 48vh, #0c0f1200 91vh, #0c0f12 91vh); border: 0; pointer-events: none; animation: appear 1.2s ease-out; }
+#result.finale h1 { margin: 0; font-size: clamp(70px, 13vw, 170px); color: #aeb4b5; text-shadow: 0 4px 40px #000; animation: arrive 2.6s cubic-bezier(.16, 1, .3, 1) both; }
+#result.finale.won h1 { color: #f0c469; text-shadow: 0 0 60px #d9a44188, 0 4px 30px #000; }
+#result.finale p { margin: 4px 0; font-size: 20px; text-shadow: 0 1px 8px #000; animation: appear 1.4s 1.6s ease-out both; }
+#result.finale button { margin-top: auto; pointer-events: auto; animation: appear 1s 3s ease-out both; }
+@keyframes appear { from { opacity: 0; } }
+@keyframes arrive { from { opacity: 0; letter-spacing: .35em; transform: scale(1.25); } }
 
 #hud, #orders { position: fixed; left: 50%; transform: translateX(-50%); padding: 8px 18px; background: #14181ae0; }
 #hud { top: 0; display: flex; gap: 28px; align-items: center; white-space: nowrap; pointer-events: none; }
@@ -67,4 +75,4 @@ kbd { margin-left: 6px; padding: 0 5px; font: 12px monospace; border: 1px solid 
 #countdown { position: fixed; top: 34%; left: 50%; transform: translate(-50%, -50%); font-size: 170px; line-height: 1; text-shadow: 0 4px 34px #000; pointer-events: none; }
 #countdown.beat { animation: beat .9s ease-out; }
 @keyframes beat { from { transform: translate(-50%, -50%) scale(1.5); opacity: 0; } 25% { opacity: 1; } to { transform: translate(-50%, -50%) scale(1); } }
-@media (prefers-reduced-motion: reduce) { #countdown.beat { animation: none; } #menu button { transition: none; } }
+@media (prefers-reduced-motion: reduce) { #countdown.beat { animation: none; } #menu button { transition: none; } #result.finale, #result.finale * { animation: none; } }

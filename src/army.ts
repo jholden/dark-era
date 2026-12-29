@@ -5,6 +5,7 @@ import { FLAGS, makeFlagMesh, wind } from './flags';
 import type { FogOfWar } from './fog';
 import { HORSE_WEIGHTS, collapse, ride, type Motion } from './horse';
 import { groundHeight, selectionRing } from './landscape';
+import { MAP } from './map';
 import { POSES, type Nation, type Pose, type Recruit, type Sighting } from './protocol';
 import { withDetail } from './shapes';
 import { MUSICIANS, isMounted, type Side } from './sim';
@@ -22,7 +23,7 @@ const BLENDED = FIGURE_POSES.length - 1;
 const poseSlot = (pose: (typeof FIGURE_POSES)[number]) => FIGURE_POSES.indexOf(pose) - 1; // -1 is the base pose
 const LEFT = poseSlot('strideLeft'), RIGHT = poseSlot('strideRight');
 const DEATHS = DEATH_POSES.map(poseSlot);
-const READY = poseSlot('ready'), AIM = poseSlot('aim'), KICK = poseSlot('kick');
+const READY = poseSlot('ready'), AIM = poseSlot('aim'), KICK = poseSlot('kick'), CHEER = poseSlot('cheer');
 const KICK_SECONDS = 0.45;
 const HAIR_COLORS = [0x1c1512, 0x3a2416, 0x5a3a20, 0x8a5a2c, 0xa8803f, 0x8c3f1c, 0x77706a].map((c) => new THREE.Color(c));
 const SKIN_TONES = [1.06, 1, 0.97, 0.9, 0.82, 1.03, 0.62];
@@ -106,6 +107,15 @@ function tumble(f: Figure, fall: Fall, dt: number) {
     fall.tiltSpeed = fall.tiltSpeed > 1.2 ? -fall.tiltSpeed * 0.2 : 0;
   }
 }
+/** The beaten army throws itself toward its own edge of the map. */
+function runHome(f: Figure, dt: number) {
+  const home = f.recruit.side === 'west' ? -1 : 1;
+  f.toX += home * (f.horse ? 9 : 4.4) * dt;
+  f.toHeading = (home * Math.PI) / 2;
+  f.pose = 'march';
+  f.routing = true;
+  if (Math.abs(f.x) > MAP.halfWidth) f.visible = false;
+}
 type Kind = FigureKind | 'gun';
 interface Model { mesh: THREE.InstancedMesh; near: THREE.BufferGeometry; far: THREE.BufferGeometry }
 interface Squad extends Model { person: THREE.InstancedBufferAttribute; horse: Model | null; used: number }
@@ -176,7 +186,11 @@ export class Army {
     }
   }
 
+  /** Set once the battle is over: this side cheers and the other runs for home. */
+  victor: Side | null = null;
+
   clear() {
+    this.victor = null;
     this.figures.clear();
     for (const squad of this.squads.values()) squad.used = 0;
     for (const { mesh } of this.models()) mesh.count = 0;
@@ -294,6 +308,7 @@ export class Army {
       if (f.deadFor > Math.max(done, SETTLE_SECONDS) + 0.4) f.settled = true;
       if (f.fall && f.deadFor < SETTLE_SECONDS) for (let step = 0; step < 3; step++) tumble(f, f.fall, dt / 3);
     } else {
+      if (this.victor && f.recruit.side !== this.victor && f.recruit.role !== 'gun') runHome(f, dt);
       const blend = 1 - Math.exp(-dt * 9);
       const dx = (f.toX - f.x) * blend, dz = (f.toZ - f.z) * blend;
       f.x += dx;
@@ -304,6 +319,9 @@ export class Army {
       f.heading += Math.atan2(Math.sin(off), Math.cos(off)) * blend;
     }
     f.y = groundHeight(f.x, f.z);
+    const cheers = f.deadFor === null && f.recruit.side === this.victor && f.recruit.type !== 'band' && f.recruit.role !== 'gun';
+    const cheer = cheers ? Math.sin(wind.time.value * 6.5 + f.recruit.id * 1.9) : 0; // each man in his own time
+    if (cheers && !f.horse) f.y += Math.max(0, cheer) * 0.14;
     f.recoil *= Math.exp(-dt * 1.5); // the crew rolls it slowly back into place
     f.kick = Math.max(0, f.kick - dt);
 
@@ -329,7 +347,8 @@ export class Army {
         // Drumsticks fly and the horns sway while the band plays.
         const pace = f.recruit.role === 'drummer' ? 13 : 2.2;
         f.weights[i] = 0.5 + 0.5 * Math.sin(wind.time.value * pace + (f.recruit.role === 'drummer' ? 0 : f.recruit.id));
-      } else if (i === LEFT) f.weights[i] = Math.max(0, swing);
+      } else if (cheers) f.weights[i] += ((i === CHEER ? 0.6 + 0.4 * cheer : 0) - f.weights[i]) * blend;
+      else if (i === LEFT) f.weights[i] = Math.max(0, swing);
       else if (i === RIGHT) f.weights[i] = Math.max(0, -swing);
       else if (f.kick > 0 && f.deadFor === null) f.weights[i] = i === KICK ? kicked : i === AIM ? 1 - kicked : 0;
       else f.weights[i] += ((i === pose ? 1 : 0) - f.weights[i]) * blend;
