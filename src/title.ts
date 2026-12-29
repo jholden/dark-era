@@ -144,7 +144,7 @@ export class TitleShow {
     this.field.show({
       recruits: this.introduced ? [] : battle.soldiers.map(({ id, side, type, role, regiment, height }) => ({ id, side, type, role, regiment, height })),
       men: battle.soldiers.map((s) => [s.id, s.x, s.z, s.heading, POSES.indexOf(poseOf(s)), isRouting(battle, s) ? 1 : 0, 0, squareDuty(s)]),
-      ...events, countdown: 0, time: battle.time, storm: 0, health: 1, morale: 1, reserves: 0, winner: 'west', reason: '',
+      ...events, countdown: 0, time: battle.time, storm: 0, health: 1, morale: 1, legions: [], reserves: 0, winner: 'west', reason: '',
     }, 'west', scene.nations);
     this.introduced = true;
   }

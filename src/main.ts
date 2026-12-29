@@ -13,8 +13,10 @@ import { WALL_SHELTER } from './map';
 import { portraits } from './portraits';
 import { NATIONS, type BattleView, type ClientMessage, type Nation, type ServerMessage } from './protocol';
 import {
-  MOST_BATTERIES, MOST_RESERVE_BATTERIES, RESERVE_SLOTS, SLOTS, SLOT_TYPES, isMounted, isMusketeer, isValidLoadout, type Command, type Loadout, type Side, type SlotType,
+  MOST_BATTERIES, MOST_RESERVE_BATTERIES, RESERVE_SLOTS, SLOTS, SLOT_TYPES, isMounted, isMusketeer, isValidLoadout, middle, type Command, type Loadout, type Side, type SlotType,
 } from './sim';
+import { chartPicture } from './chart';
+import { LegionCards, WarMap } from './panels';
 import { FIRST_MAP, TitleShow } from './title';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -41,6 +43,22 @@ const send = (message: ClientMessage) => socket.send(JSON.stringify(message));
 const field = new Field($<HTMLCanvasElement>('field'), FIRST_MAP);
 const title = new TitleShow(field, $('field'), $<HTMLImageElement>('backdrop'));
 const selected = new Set<number>();
+const warMap = new WarMap($<HTMLCanvasElement>('war-map'), (p) => field.lookAt(p), (p) => {
+  if (!battle || battle.winner || !selected.size) return;
+  orderSelected({ kind: 'move', ...p });
+  field.sound.order('march', nations[side]);
+});
+const ofLegion = (regiment: number) => field.mine(side).filter((f) => f.recruit.regiment === regiment);
+const legionCards = new LegionCards($('legions'), (regiment, add) => {
+  if (!add) selected.clear();
+  for (const f of ofLegion(regiment)) selected.add(f.recruit.id);
+  showSelection();
+}, (regiment) => {
+  const men = ofLegion(regiment);
+  if (men.length) field.lookAt(middle(men));
+});
+/** Dresses the interface in a nation's color. */
+const wearColors = (nation: Nation) => document.documentElement.style.setProperty('--nation', NATIONS[nation].color);
 let side: Side = 'west';
 let battle: BattleView | null = null; // the latest news, or null outside battle
 let nations: Record<Side, Nation> = { west: 'france', east: 'britain' };
@@ -71,6 +89,9 @@ socket.onmessage = (event) => {
     justStarted = true;
     lastBeat = 0;
     storming = false;
+    warMap.setGround(field.ground);
+    legionCards.clear();
+    wearColors(nations[side]);
     $('role').textContent = NATIONS[nations[side]].name;
     goTo('battle');
   } else if (message.type === 'state') {
@@ -88,6 +109,8 @@ socket.onmessage = (event) => {
     for (const id of selected) if (!commandable.has(id)) selected.delete(id);
     showCountdown(battle);
     showHud(battle);
+    warMap.addMarks(battle.marks);
+    legionCards.show(field.living().filter((f) => f.recruit.side === side), selected, new Map(battle.legions), portraits(nations[side]), KINDS);
     showSelection();
   } else {
     $('status').textContent = message.message;
@@ -106,10 +129,10 @@ socket.onclose = () => {
 type Screen = 'menu' | 'settings' | 'lobby' | 'battle';
 function goTo(screen: Screen) {
   for (const id of ['menu', 'settings', 'lobby'] as const) $(id).hidden = id !== screen;
-  $('hud').hidden = $('orders').hidden = $('general-orders').hidden = screen !== 'battle';
+  $('hud').hidden = $('orders').hidden = $('general-orders').hidden = $('war-map').hidden = $('legions').hidden = screen !== 'battle';
   $('result').hidden = $('countdown').hidden = true;
   field.sound.playMusic(screen !== 'battle');
-  if (screen === 'lobby') { showSlots(); field.prepare(nation); }
+  if (screen === 'lobby') { showSlots(); field.prepare(nation); void drawMaps(); }
 }
 $('play').onclick = () => goTo('lobby');
 $('back').onclick = () => goTo('menu');
@@ -163,10 +186,21 @@ const choice = (parent: string, label: string, pick: () => void) => {
   return button;
 };
 const nationButtons = Object.entries(NATIONS).map(([id, { name }]) =>
-  [id, choice('nations', name, () => { nation = id as Nation; field.prepare(nation); showSlots(); })] as const);
+  [id, choice('nations', name, () => { nation = id as Nation; field.prepare(nation); wearColors(nation); showSlots(); })] as const);
 for (const [id, button] of nationButtons) button.prepend(Object.assign(new Image(), { src: flagPicture(id as Nation), alt: '' }));
 const mapInfo = (id: MapId) => (id === 'random' ? RANDOM_MAP : MAPS[id]);
 const mapButtons = MAP_IDS.map((id) => [id, choice('maps', mapInfo(id).name, () => send({ type: 'chooseMap', map: id }))] as const);
+
+/** Draws a little war map on each button, one at a time, so the page never freezes. */
+let mapsDrawn = false;
+async function drawMaps() {
+  if (mapsDrawn) return;
+  mapsDrawn = true;
+  for (const [id, button] of mapButtons) {
+    await new Promise((later) => setTimeout(later, 30));
+    button.style.backgroundImage = `url(${chartPicture(id, 150)})`;
+  }
+}
 
 const FORECAST_NAMES: Record<Forecast, string> = { surprise: 'Surprise me', clear: 'Clear', stormy: 'Stormy' };
 const forecastButtons = FORECASTS.map((id) => [id, choice('weather', FORECAST_NAMES[id], () => send({ type: 'chooseWeather', forecast: id }))] as const);
@@ -303,7 +337,7 @@ function showHud(b: BattleView) {
 function showFinale(winner: Side, b: BattleView) {
   const { standing, felled } = field.tally(side);
   selected.clear();
-  $('hud').hidden = $('orders').hidden = $('general-orders').hidden = true;
+  $('hud').hidden = $('orders').hidden = $('general-orders').hidden = $('war-map').hidden = $('legions').hidden = true;
   field.celebrate(winner, side);
   showResult(winner === side ? 'Victory' : 'Defeat', b.reason);
   $('result').classList.add('finale');
@@ -422,6 +456,7 @@ function showSelection() {
   const doing = (['ready', 'aim', 'empty', 'reload'] as const).map((pose) => [guns.filter((f) => f.pose === pose).length, { ready: 'ready', aim: 'aiming', empty: 'need to reload', reload: 'reloading' }[pose]] as const)
     .filter(([n]) => n).map(([n, name]) => `${n} ${name}`);
   $('chosen').textContent = men.length === 1 && men[0].recruit.role === 'leader' ? 'You, the general. Your bodyguards follow you.' : men.length ? parts.join(', ') + (doing.length ? `: ${doing.join(', ')}` : '') + groundUnder(men) : 'Drag to select soldiers. Double-click a flag bearer to select his whole legion.';
+  $('help').hidden = men.length > 0;
   const most = (pose: string) => guns.length > 0 && guns.filter((f) => f.pose === pose).length > guns.length / 2;
   const next: Action | null = most('march') ? 'ready' : most('ready') ? 'aim' : most('aim') ? 'fire' : most('empty') ? 'reload' : null;
   for (const [action, button] of buttons) {
@@ -431,9 +466,18 @@ function showSelection() {
   buttons.get('atWill')!.setAttribute('aria-pressed', String(allAtWill(guns)));
 }
 showSelection();
+wearColors(nation);
 
 // --- Mouse and keyboard
 const canvas = $('field');
+/** A ring where you gave an order: gold to march, red to attack. */
+function ping({ clientX, clientY }: PointerEvent, attack: boolean) {
+  const ring = $('ping');
+  ring.className = '';
+  Object.assign(ring.style, { left: `${clientX}px`, top: `${clientY}px` });
+  void ring.offsetWidth; // restarts the animation
+  ring.className = attack ? 'attack' : 'march';
+}
 const dragBox = $('drag-box');
 const mouse = { x: innerWidth / 2, y: innerHeight / 2, inside: false };
 const keys = new Set<string>();
@@ -457,11 +501,13 @@ canvas.addEventListener('pointerdown', (event) => {
     const target = field.figureAt(event.clientX, event.clientY);
     if (target && target.recruit.side !== side) {
       orderSelected({ kind: 'attack', regiment: target.recruit.regiment });
+      ping(event, true);
       field.sound.order(chosen().some((f) => isMounted(f.recruit.type) || f.recruit.type === 'mercenaries') ? 'charge' : 'march', nations[side]);
     } else {
       const destination = field.groundAt(event.clientX, event.clientY);
       if (!destination) return;
       orderSelected({ kind: 'move', ...destination });
+      ping(event, false);
       field.sound.order('march', nations[side]);
     }
   }
@@ -520,7 +566,7 @@ addEventListener('keydown', (event) => {
   if (action && battle) { event.preventDefault(); perform(action); }
 });
 const held = (...names: string[]) => Number(names.some((name) => keys.has(name)));
-let last = performance.now();
+let last = performance.now(), nextLook = 0;
 function frame(now: number) {
   const dt = (now - last) / 1000;
   last = now;
@@ -536,6 +582,14 @@ function frame(now: number) {
   field.render(dt, now / 1000, selected, pan, spin);
   const over = battle && !battle.winner ? field.overLeader(side) : null;
   $('you').hidden = !over;
+  if (battle && !battle.winner) {
+    warMap.draw(field.living(), side, selected, field.viewCorners());
+    if (now > nextLook) { // crossed swords over an enemy you could attack
+      nextLook = now + 120;
+      const under = selected.size && mouse.inside && !dragStart ? field.figureAt(mouse.x, mouse.y) : null;
+      canvas.classList.toggle('attacking', !!under && under.recruit.side !== side);
+    }
+  }
   if (over) $('you').style.transform = `translate(${over.x}px, ${over.y}px) translate(-50%, -100%)`;
   requestAnimationFrame(frame);
 }

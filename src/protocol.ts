@@ -5,8 +5,8 @@ import type { Point } from './map';
 import { isDown, type Command, type Events, type Loadout, type Role, type Shot, type Side, type Soldier, type UnitType } from './sim';
 
 export const NATIONS = {
-  france: { name: 'France', language: 'fr' }, britain: { name: 'Britain', language: 'en' }, prussia: { name: 'Prussia', language: 'de' },
-  russia: { name: 'Russia', language: 'ru' }, austria: { name: 'Austria', language: 'de' },
+  france: { name: 'France', color: '#2f57a8', language: 'fr' }, britain: { name: 'Britain', color: '#b3262a', language: 'en' }, prussia: { name: 'Prussia', color: '#33405c', language: 'de' },
+  russia: { name: 'Russia', color: '#2f6b45', language: 'ru' }, austria: { name: 'Austria', color: '#c9b26a', language: 'de' },
 };
 export type Nation = keyof typeof NATIONS;
 
@@ -31,6 +31,7 @@ export interface BattleView {
   storm: number; // how hard it rains or snows, from 0 to 1
   health: number; // your general's, from 0 to 1
   morale: number; // your army's, from 0 to 1
+  legions: [id: number, morale: number][]; // your own, morale from 0 to 100
   reserves: number; // legions you can still call in
   winner: Side | null;
   reason: string;

@@ -340,7 +340,7 @@ export class Field {
     }
   }
 
-  private living(): Figure[] { return [...this.army.figures.values()].filter((f) => f.visible && f.deadFor === null); }
+  living(): Figure[] { return [...this.army.figures.values()].filter((f) => f.visible && f.deadFor === null); }
   /** The men you can command now. */
   leader(side: Side): Figure | undefined { return this.living().find((f) => f.recruit.side === side && f.recruit.role === 'leader'); }
   mine(side: Side): Figure[] { return this.living().filter((f) => f.recruit.side === side && !f.routing); }
@@ -445,6 +445,14 @@ export class Field {
     return { x: ((p.x + 1) / 2) * innerWidth, y: ((1 - p.y) / 2) * innerHeight };
   }
 
+  /** The corners of the ground in view, for the war map. */
+  viewCorners(): Point[] {
+    return [[-1, 1], [1, 1], [1, -1], [-1, -1]].map(([x, y]) => {
+      const way = new THREE.Vector3(x, y, 0.5).unproject(this.camera).sub(this.camera.position).normalize();
+      const far = way.y < -0.05 ? Math.min(160, this.camera.position.y / -way.y) : 160;
+      return { x: this.camera.position.x + way.x * far, z: this.camera.position.z + way.z * far };
+    });
+  }
   /** Where on the screen a name over your general's head goes, or null if he isn't in view. */
   overLeader(side: Side): { x: number; y: number } | null {
     const you = this.leader(side);

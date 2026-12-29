@@ -196,7 +196,8 @@ function viewFor(battle: Battle, player: Player, events: Events): BattleView {
     flags: events.flags.filter(({ by }) => player.introduced.has(by)),
     marks: events.marks,
     countdown: battle.countdown, time: battle.time, storm: Math.round(stormNow(battle) * 100) / 100, health: Math.max(0, battle.leaders[player.side]!.hp) / LEADER_HP,
-    morale: armyMorale(battle, player.side), reserves: battle.reserves[player.side].length, winner: battle.winner, reason: battle.reason,
+    morale: armyMorale(battle, player.side),
+    legions: [...battle.regiments.values()].filter((r) => r.side === player.side && r.type !== 'general').map((r) => [r.id, Math.round(Math.max(0, r.morale))]), reserves: battle.reserves[player.side].length, winner: battle.winner, reason: battle.reason,
   };
 }
 
