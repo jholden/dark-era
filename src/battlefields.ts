@@ -5,12 +5,17 @@ import { distance, randomFrom, type Point } from './map';
 export interface Hill extends Point { radius: number; height: number; stretch?: number; turn?: number }
 export interface Oval extends Point { halfWidth: number; halfDepth: number }
 /** A house and a barn in a yard with a low stone wall around it. `turn` is its heading. */
-export interface Farm extends Point { turn: number }
+export interface Farm extends Point { turn: number; yard?: number }
+/** Something solid that nobody can walk through. */
+export interface Block extends Point { halfWidth: number; halfDepth: number; turn: number }
+/** Shots can't pass through a building either. `look` picks its colors and shape, which don't matter in a fight. */
+export interface Building extends Block { kind: 'house' | 'barn' | 'church'; look: number }
+export interface Wall { from: Point; to: Point }
 /** A river through the middle. It can only be crossed at a bridge or by wading a ford, placed this far along it from the middle. */
 export interface River { bend: number; crossings: { at: number; kind: 'bridge' | 'ford' }[] }
 export interface MapSpec {
   name: string; about: string; clearing: Oval; snowy: boolean; seed: number; treeSpacing: number; relief: number;
-  ice?: Oval; river?: River; hills: Hill[]; farms: Farm[]; copses: Oval[]; marshes: Oval[];
+  ice?: Oval; river?: River; hills: Hill[]; farms: Farm[]; buildings: Building[]; walls: Wall[]; copses: Oval[]; marshes: Oval[];
 }
 
 /** The line that is equally far from both armies' corners, and the way from one army to the other. */
@@ -23,7 +28,24 @@ const oval = (halfWidth: number, halfDepth: number, at: Point = { x: 0, z: 0 }):
 
 export const MAP_IDS = ['forest', 'snow', 'lake', 'river', 'ridge', 'village', 'random'] as const;
 export type MapId = (typeof MAP_IDS)[number];
-const plain = { snowy: false, treeSpacing: 4.6, relief: 1, hills: [], farms: [], copses: [], marshes: [] };
+const plain = { snowy: false, treeSpacing: 4.6, relief: 1, hills: [], farms: [], buildings: [], walls: [], copses: [], marshes: [] };
+
+/** Houses of a village, across and forward from its church, with half their size and how crooked they stand. Their twins make up the other half. */
+const HOUSES: [number, number, number, number, number, Building['kind']][] = [
+  [-12, -12, 4, 2.5, 0, 'house'], [-2, -12.5, 3.2, 2.3, 0.06, 'house'], [8, -11.5, 4.4, 2.6, -0.06, 'house'], // around the square
+  [18, -9, 2.6, 3.6, 0.05, 'house'], [21, 2, 2.5, 3.4, -0.08, 'house'],
+  [-20, -20.5, 3.4, 2.3, 0.3, 'house'], [-7, -22, 4.2, 2.5, -0.1, 'barn'], [5, -23, 3, 2.2, 0.15, 'house'], [17, -21, 3.7, 2.4, -0.25, 'house'], // the back lanes
+  [32, -4, 4.2, 2.6, 0.9, 'barn'], [30, -16, 2.9, 2.2, 0.4, 'house'],
+];
+/** Garden walls, from and to. */
+const GARDENS: [number, number, number, number][] = [[-15, -27.5, -2, -28], [9.5, -27.5, 22, -26.5], [24.5, -11, 25, -20], [37.5, -9, 38, 3]];
+const village = {
+  buildings: [
+    { x: 0, z: 0, halfWidth: 6.4, halfDepth: 2.9, turn: ALONG_THE_MIDDLE, kind: 'church', look: 0 },
+    ...HOUSES.flatMap(([across, forward, halfWidth, halfDepth, crooked, kind]) => twins({ ...spot(across, forward), halfWidth, halfDepth, turn: ALONG_THE_MIDDLE + crooked, kind, look: 0 })),
+  ].map((building, look) => ({ ...building, look })) as Building[],
+  walls: GARDENS.flatMap(([a, f, a2, f2]) => [1, -1].map((side): Wall => ({ from: spot(a * side, f * side), to: spot(a2 * side, f2 * side) }))),
+};
 export const MAPS: Record<Exclude<MapId, 'random'>, MapSpec> = {
   forest: {
     ...plain, name: 'Forest clearing', about: 'One big hill in the middle', clearing: oval(70, 45), seed: 1805,
@@ -40,7 +62,7 @@ export const MAPS: Record<Exclude<MapId, 'random'>, MapSpec> = {
   river: {
     ...plain, name: 'River crossing', about: 'Hold the bridge, or wade the fords', clearing: oval(78, 52), seed: 1809,
     river: { bend: 5, crossings: [{ at: -31, kind: 'ford' }, { at: 0, kind: 'bridge' }, { at: 31, kind: 'ford' }] },
-    hills: twins({ ...spot(-16, 30), radius: 15, height: 5.5 }), farms: twins({ ...spot(20, 22), turn: ALONG_THE_MIDDLE }), copses: twins(oval(8, 7, spot(-37, 18))),
+    hills: twins({ ...spot(-16, 30), radius: 15, height: 5.5 }), farms: twins({ ...spot(20, 22), turn: ALONG_THE_MIDDLE, yard: 1 }), copses: twins(oval(8, 7, spot(-37, 18))),
   },
   ridge: {
     ...plain, name: 'Twin ridges', about: 'Two long ridges with a valley between', clearing: oval(78, 52), seed: 1810,
@@ -48,9 +70,8 @@ export const MAPS: Record<Exclude<MapId, 'random'>, MapSpec> = {
     copses: twins(oval(9, 7, spot(41, 2))), marshes: twins(oval(8, 6, spot(24, 0))),
   },
   village: {
-    ...plain, name: 'The village', about: 'Street fighting among walls and houses', clearing: oval(74, 48), seed: 1815,
-    farms: [{ x: 0, z: 0, turn: ALONG_THE_MIDDLE }, ...twins({ ...spot(28, 3), turn: ALONG_THE_MIDDLE + 0.25 }), ...twins({ ...spot(12, 21), turn: ALONG_THE_MIDDLE - 0.2 })],
-    hills: twins({ ...spot(-24, 34), radius: 13, height: 5 }), copses: twins(oval(8, 6, spot(-19, 19))),
+    ...plain, ...village, name: 'The village', about: 'Street fighting around a church and its square', clearing: oval(78, 51), seed: 1815,
+    hills: twins({ ...spot(0, 45), radius: 13, height: 5, stretch: 1.4, turn: ALONG_THE_MIDDLE }), copses: twins(oval(7, 6, spot(-37, 17))),
   },
 };
 export const RANDOM_MAP = { name: 'Random', about: 'A new battlefield every time' };
@@ -88,7 +109,7 @@ export function generate(seed: number): MapSpec {
     const radius = between(12, 16), stretch = chance(0.5) ? between(1.4, 2) : 1, turn = between(0, Math.PI);
     place(radius * (0.45 + stretch * 0.5), (at) => spec.hills.push(...twins({ ...at, radius, stretch, turn, height: between(4.5, 6.5) })));
   }
-  if (chance(0.7)) place(14, (at) => spec.farms.push(...twins({ ...at, turn: between(0, Math.PI) })));
+  if (chance(0.7)) place(14, (at) => spec.farms.push(...twins({ ...at, turn: between(0, Math.PI), yard: Math.floor(between(0, 3)) })));
   for (let i = 0; i < (chance(0.5) ? 2 : 1); i++) {
     const size = oval(between(6, 11), between(6, 9));
     place(Math.max(size.halfWidth, size.halfDepth) + 1, (at) => spec.copses.push(...twins({ ...size, ...at })));

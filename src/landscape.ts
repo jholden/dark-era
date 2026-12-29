@@ -3,7 +3,8 @@ import * as THREE from 'three';
 import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { wind } from './flags';
 import type { FogOfWar } from './fog';
-import { MAP, RIVER, distance, groundOf, randomFrom, type Building, type Ground } from './map';
+import type { Building } from './battlefields';
+import { MAP, RIVER, distance, groundOf, randomFrom, type Ground } from './map';
 import { hoop, limb, merge, paint, turned, type V3 } from './shapes';
 
 const GRASS_TUFTS = 15000;
@@ -270,28 +271,46 @@ function roof(length: number, half: number, eaves: number, height: number, color
   ];
 }
 const TIMBER = 0x4a3524, PLASTER = 0xd8ccb0, STONE = 0x8f897c;
-function house({ halfWidth: w, halfDepth: d }: Building): THREE.BufferGeometry[] {
-  const tall = 2.9, beam = 0.17;
+const PLASTERS = [PLASTER, 0xc9b48a, 0xe4ddcc, 0xb9a48c, 0xc7bfae, 0xd6bd9a], ROOFS = [0x84452f, 0x5f5a58, 0x9a8250, 0x6e3f2c, 0x4c5358, 0x94583a, 0x7b6a48], SHUTTERS = [0x3d5a4a, 0x5a2f2a, 0x2f4660, 0x6b5a34, 0x47504a];
+/** Every look has its own colors, height and chimney; some houses are timbered, some bare stone, and some have an upper floor. */
+function house({ halfWidth: w, halfDepth: d, look }: Building): THREE.BufferGeometry[] {
+  const floors = look % 3 === 1 ? 2 : 1, tall = floors === 2 ? 4.7 : 2.9 - (look % 4) * 0.12, beam = 0.17;
+  const timbered = look % 4 !== 2, stony = look % 5 === 3, walls = stony ? 0x9c9484 : PLASTERS[look % PLASTERS.length], shutter = SHUTTERS[look % SHUTTERS.length];
   const posts = [-w, -w / 3, w / 3, w].flatMap((x) => [-1, 1].map((s) => box([x, tall / 2, s * d], [beam, tall, beam], TIMBER)));
-  const rails = [0.95, tall - 0.08].flatMap((y) => [-1, 1].flatMap((s) => [box([0, y, s * d], [w * 2, beam, beam], TIMBER), box([s * w, y, 0], [beam, beam, d * 2], TIMBER)]));
-  const windows = [-1, 1].flatMap((s) => [-w * 0.66, w * 0.66].flatMap((x) => [
-    box([x, 1.75, s * (d + 0.01)], [0.8, 0.95, 0.1], 0x1d2329), box([x, 1.75, s * (d + 0.05)], [0.05, 0.95, 0.08], 0xe6dfcc), box([x, 1.75, s * (d + 0.05)], [0.8, 0.05, 0.08], 0xe6dfcc),
-    ...[-1, 1].map((k) => box([x + k * 0.6, 1.75, s * (d + 0.06)], [0.36, 1.02, 0.07], 0x3d5a4a)),
-  ]));
+  const rails = [0.95, ...(floors === 2 ? [2.65] : []), tall - 0.08].flatMap((y) => [-1, 1].flatMap((s) => [box([0, y, s * d], [w * 2, beam, beam], TIMBER), box([s * w, y, 0], [beam, beam, d * 2], TIMBER)]));
+  const windows = Array.from({ length: floors }, (_, floor) => 1.75 + floor * 1.95).flatMap((y) => [-1, 1].flatMap((s) => [-w * 0.66, w * 0.66, ...(y > 2 ? [0] : [])].flatMap((x) => [
+    box([x, y, s * (d + 0.01)], [0.8, 0.95, 0.1], 0x1d2329), box([x, y, s * (d + 0.05)], [0.05, 0.95, 0.08], 0xe6dfcc), box([x, y, s * (d + 0.05)], [0.8, 0.05, 0.08], 0xe6dfcc),
+    ...[-1, 1].map((k) => box([x + k * 0.6, y, s * (d + 0.06)], [0.36, 1.02, 0.07], shutter)),
+  ])));
+  const steep = 2.1 + (look % 3) * 0.35, chimney = (look % 2 ? -1 : 1) * w * 0.6;
   return [
-    box([0, tall / 2 - 0.8, 0], [w * 2, tall + 1.6, d * 2], PLASTER), box([0, -0.3, 0], [w * 2 + 0.16, 1.6, d * 2 + 0.16], STONE),
-    ...posts, ...rails, ...windows, box([0, 1.05, d + 0.03], [0.95, 2.1, 0.12], 0x5b3d26), box([0.32, 1.05, d + 0.1], [0.07, 0.07, 0.06], 0x1d1a18),
-    ...roof(w * 2, d, tall, 2.1, 0x84452f, PLASTER),
-    box([w * 0.6, tall + 1.7, -0.5], [0.75, 2.4, 0.75], STONE), box([w * 0.6, tall + 2.95, -0.5], [0.92, 0.16, 0.92], 0x6f695e),
+    box([0, tall / 2 - 0.8, 0], [w * 2, tall + 1.6, d * 2], walls), box([0, -0.3, 0], [w * 2 + 0.16, 1.6, d * 2 + 0.16], STONE),
+    ...(timbered && !stony ? [...posts, ...rails] : []), ...windows, box([0, 1.05, d + 0.03], [0.95, 2.1, 0.12], look % 2 ? shutter : 0x5b3d26), box([0.32, 1.05, d + 0.1], [0.07, 0.07, 0.06], 0x1d1a18),
+    ...roof(w * 2, d, tall, steep, ROOFS[look % ROOFS.length], walls),
+    box([chimney, tall + steep * 0.81, -0.5], [0.75, 2.4, 0.75], STONE), box([chimney, tall + steep * 0.81 + 1.25, -0.5], [0.92, 0.16, 0.92], 0x6f695e),
   ];
 }
-function barn({ halfWidth: w, halfDepth: d }: Building): THREE.BufferGeometry[] {
+/** A stone church: a long nave under a slate roof, and a square tower with a spire at one end. */
+function church({ halfWidth: w, halfDepth: d }: Building): THREE.BufferGeometry[] {
+  const stone = 0xa9a08e, dark = 0x20262c, slate = 0x4a5157, tall = 5.2, side = d * 0.92, tower = -w + side, top = 11.5, nave = w * 2 - side * 2, middle = w - nave / 2;
+  const arch = (x: number, y: number, z: number, wide: number, high: number) => [box([x, y, z], [wide, high, 0.12], dark), paint(new THREE.CylinderGeometry(wide / 2, wide / 2, 0.12, 14).rotateX(Math.PI / 2).translate(x, y + high / 2, z), dark)];
+  const spire = paint(new THREE.ConeGeometry(side * 1.5, 7, 4).rotateY(Math.PI / 4).translate(tower, top + 3.5, 0), slate);
+  return [
+    box([middle, tall / 2 - 0.8, 0], [nave, tall + 1.6, d * 2], stone), ...roof(nave, d, tall, 3.4, slate, stone).map((g) => g.translate(middle, 0, 0)),
+    ...[-1, 1].flatMap((s) => [-0.32, 0, 0.32].flatMap((k) => arch(middle + k * nave, 2.6, s * (d + 0.02), 0.75, 2.2))),
+    ...[-1, 1].flatMap((s) => [-0.48, -0.16, 0.16, 0.48].map((k) => box([middle + k * nave, 1.9, s * (d + 0.12)], [0.4, 4.6, 0.4], 0x8f8776))), // buttresses
+    box([tower, top / 2 - 0.8, 0], [side * 2, top + 1.6, side * 2], stone), box([tower, 5.6, 0], [side * 2 + 0.24, 0.26, side * 2 + 0.24], 0x8f8776), box([tower, top, 0], [side * 2 + 0.4, 0.4, side * 2 + 0.4], 0x8f8776),
+    ...[-1, 1].flatMap((s) => arch(tower, 9, s * (side + 0.02), 1.1, 1.7)), ...arch(tower, 1.3, side + 0.02, 1.5, 2.6),
+    spire, box([tower, top + 7.6, 0], [0.1, 1.5, 0.1], 0xc9a24a), box([tower, top + 7.9, 0], [0.75, 0.1, 0.1], 0xc9a24a),
+  ];
+}
+function barn({ halfWidth: w, halfDepth: d, look }: Building): THREE.BufferGeometry[] {
   const tall = 2.7, boards = Array.from({ length: 17 }, (_, i) => -w + (i * w) / 8);
   return [
     box([0, tall / 2 - 0.8, 0], [w * 2, tall + 1.6, d * 2], 0x6d553a), box([0, -0.25, 0], [w * 2 + 0.2, 1.7, d * 2 + 0.2], STONE),
     ...boards.flatMap((x) => [-1, 1].map((s) => box([x, tall / 2 + 0.3, s * d], [0.09, tall - 0.6, 0.09], 0x574229))),
     ...[-1, 1].flatMap((s) => [box([s * 0.72, 1.15, -d - 0.05], [1.36, 2.3, 0.1], 0x4c3723), box([s * 0.72, 1.15, -d - 0.11], [1.6, 0.13, 0.05], 0x33261a)]),
-    ...roof(w * 2, d, tall, 2.5, 0x9a8250, 0x6d553a), // thatch
+    ...roof(w * 2, d, tall, 2.5, [0x9a8250, 0x7b6a48, 0x6e3f2c][look % 3], 0x6d553a), // thatch or tiles
   ];
 }
 
@@ -301,7 +320,7 @@ function buildFarms(fog: FogOfWar, ground: Ground): THREE.Mesh[] {
   const parts: THREE.BufferGeometry[] = [];
   for (const building of ground.buildings) {
     const { x, z, turn, kind } = building;
-    for (const part of kind === 'house' ? house(building) : barn(building)) parts.push(part.rotateY(turn).translate(x, groundHeight(x, z), z));
+    for (const part of { house, barn, church }[kind](building)) parts.push(part.rotateY(turn).translate(x, groundHeight(x, z), z));
   }
   const random = randomFrom(31);
   for (const { from, to } of ground.walls) {

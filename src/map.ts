@@ -1,16 +1,17 @@
 // The ground men fight on: where it rises, what is in the way, and what can be seen. Shared by the server and the drawing code.
-import { ACROSS, FORWARD, MAPS, generate, type Farm, type MapId, type MapSpec, type Oval } from './battlefields';
+import { ACROSS, FORWARD, MAPS, generate, type Building, type Block, type Farm, type MapId, type MapSpec, type Oval, type Wall } from './battlefields';
 
 export interface Point { x: number; z: number }
 export interface Tree extends Point { size: number; kind: number }
-/** Something solid that nobody can walk through. */
-interface Block extends Point { halfWidth: number; halfDepth: number; turn: number }
-/** Shots can't pass through a building either. */
-export interface Building extends Block { kind: 'house' | 'barn' }
-export interface Wall { from: Point; to: Point }
 const FARM_REACH = 14; // from the middle of a farm to its farthest corner
 const YARD = { halfWidth: 11, halfDepth: 8, gate: 1.7 };
 const WALL_HALF_THICKNESS = 0.3;
+/** Different ways to arrange a farm. The first looks the same from both ends, so it can stand in the middle of a map. */
+const FARMYARDS = [
+  { house: { x: -5, z: -3.3, halfWidth: 3.7, halfDepth: 2.3 }, barn: { x: 5, z: 3.2, halfWidth: 3.9, halfDepth: 2.5, turn: 0 } },
+  { house: { x: -5.2, z: -3.4, halfWidth: 3.2, halfDepth: 2.2 }, barn: { x: 6.2, z: 0.6, halfWidth: 4.2, halfDepth: 2.3, turn: Math.PI / 2 } },
+  { house: { x: 2.6, z: -3.5, halfWidth: 4.8, halfDepth: 2.3 }, barn: { x: -5.6, z: 3.6, halfWidth: 3, halfDepth: 2.1, turn: 0 } },
+];
 
 /** The river's size, and how long the gaps for its crossings are. */
 export const RIVER = { half: 3.6, bridge: 5.6, ford: 11, water: -0.42 };
@@ -80,6 +81,9 @@ export class Ground {
 
   constructor(readonly spec: MapSpec) {
     for (const farm of spec.farms) this.layOut(farm);
+    this.buildings.push(...spec.buildings);
+    this.walls.push(...spec.walls);
+    this.blocks.push(...this.buildings, ...this.walls.map(({ from, to }) => blockAlong(from, to, WALL_HALF_THICKNESS)));
     if (spec.river) this.runRiver();
     const random = randomFrom(this.spec.seed);
     for (let tries = 0; tries < 9000; tries++) {
@@ -98,14 +102,14 @@ export class Ground {
 
   private layOut(farm: Farm) {
     const at = (x: number, z: number): Point => ({ x: farm.x + x * Math.cos(farm.turn) + z * Math.sin(farm.turn), z: farm.z - x * Math.sin(farm.turn) + z * Math.cos(farm.turn) });
-    this.buildings.push({ ...at(-5, -3.3), halfWidth: 3.7, halfDepth: 2.3, turn: farm.turn, kind: 'house' }, { ...at(5, 3.2), halfWidth: 3.9, halfDepth: 2.5, turn: farm.turn, kind: 'barn' });
+    const { house, barn } = FARMYARDS[farm.yard ?? 0], look = this.buildings.length;
+    this.buildings.push({ ...at(house.x, house.z), halfWidth: house.halfWidth, halfDepth: house.halfDepth, turn: farm.turn, kind: 'house', look }, { ...at(barn.x, barn.z), halfWidth: barn.halfWidth, halfDepth: barn.halfDepth, turn: farm.turn + barn.turn, kind: 'barn', look });
     // A gate in the middle of every side.
     const { halfWidth: w, halfDepth: d, gate } = YARD;
     for (const s of [-1, 1]) for (const [a, b] of [[-1, -gate], [gate, 1]] as const) {
       const along = (end: number, half: number) => (Math.abs(end) === 1 ? end * half : end);
       this.walls.push({ from: at(along(a, w), s * d), to: at(along(b, w), s * d) }, { from: at(s * w, along(a, d)), to: at(s * w, along(b, d)) });
     }
-    this.blocks.push(...this.buildings.slice(-2), ...this.walls.slice(-8).map(({ from, to }) => blockAlong(from, to, WALL_HALF_THICKNESS)));
   }
   private nearFarm(p: Point) { return this.spec.farms.some((farm) => distance(farm, p) < FARM_REACH); }
 
@@ -206,7 +210,7 @@ export class Ground {
   }
   /** Stone walls within `reach` of `p`. */
   wallsNear(p: Point, reach: number): Wall[] {
-    return this.nearFarm(p) ? this.walls.filter(({ from, to }) => distanceToLine(p, from, to) < reach) : [];
+    return this.nearFarm(p) || this.spec.walls.length ? this.walls.filter(({ from, to }) => distanceToLine(p, from, to) < reach) : [];
   }
   /** Whether a man at `p` has a stone wall between him and someone shooting from `from`. */
   isBehindWall(p: Point, from: Point): boolean {
