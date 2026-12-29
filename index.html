@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Dark Era</title>
+  <link rel="stylesheet" href="/src/style.css">
+</head>
+<body>
+  <canvas id="field"></canvas>
+  <div id="drag-box" hidden></div>
+
+  <header id="hud" hidden>
+    <span id="role"></span>
+    <strong id="clock"></strong>
+    <span id="hill">Hill <progress id="capture" value="0" max="1"></progress></span>
+  </header>
+  <footer id="help" hidden>Left-click or drag to select. Right-click to move or attack. S to stop. Arrow keys or screen edges to pan, wheel to zoom.</footer>
+
+  <main id="lobby">
+    <h1>Dark Era</h1>
+    <p id="side"></p>
+    <button id="swap">Swap sides</button>
+    <fieldset id="nations"><legend>Nation</legend></fieldset>
+    <fieldset id="loadout"><legend>Army</legend></fieldset>
+    <p id="budget"></p>
+    <button id="ready">Ready</button>
+    <p id="status" role="status">Connecting…</p>
+    <label>Send this link to your opponent <input id="link" readonly></label>
+  </main>
+
+  <section id="result" hidden>
+    <h1 id="outcome"></h1>
+    <p id="reason"></p>
+    <button id="rematch">Back to the lobby</button>
+  </section>
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>
