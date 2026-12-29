@@ -4,6 +4,7 @@ import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment
 import { Army, type Blow, type Figure } from './army';
 import { blow, newWind } from './flags';
 import { FogOfWar } from './fog';
+import { Glow } from './glow';
 import { buildLandscape, groundHeight, setGround, type Landscape } from './landscape';
 import { lightOf, type Light } from './light';
 import { buildMist } from './mist';
@@ -29,9 +30,9 @@ const FANFARE_SECONDS = 10; // the bands wait for it to end
 const SALUTE = { from: 3.5, until: 15 }; // when the victors fire into the air
 /** On automatic, these are tried in order until the game runs smoothly on this computer. */
 const QUALITY = [
-  { sharpness: 1.75, shadows: true, grass: true },
-  { sharpness: 1, shadows: true, grass: true },
-  { sharpness: 1, shadows: false, grass: false },
+  { sharpness: 1.75, shadows: true, grass: true, glow: true },
+  { sharpness: 1, shadows: true, grass: true, glow: false },
+  { sharpness: 1, shadows: false, grass: false, glow: false },
 ];
 export type Graphics = 'auto' | 'high' | 'medium' | 'low';
 const TOO_SLOW = 1 / 32; // seconds per frame
@@ -44,6 +45,7 @@ export class Field {
   private readonly fog = new FogOfWar();
   private readonly army = new Army(this.fog);
   private readonly smoke = new Smoke();
+  private readonly glow = new Glow();
   private readonly sun = new THREE.DirectionalLight(0xffe3b8, 3.1);
   private readonly sky = new THREE.HemisphereLight();
   private readonly landscapes = new Map<Ground, Landscape>();
@@ -337,6 +339,7 @@ export class Field {
     this.sound.footsteps(time, walkers.map((f) => ({ x: f.x, z: f.z, mounted: isMounted(f.recruit.type) })));
     this.playBands();
     this.renderer.render(this.scene, this.camera);
+    if (QUALITY[this.quality].glow) this.glow.draw(this.renderer);
   }
 
   private playBands() {
