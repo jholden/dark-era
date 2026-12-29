@@ -25,6 +25,7 @@ export interface BattleView {
   deaths: number[];
   clashes: Point[];
   flags: Events['flags'];
+  marks: Events['marks']; // everywhere, so the ground is the same for both armies
   countdown: number;
   time: number;
   storm: number; // how hard it rains or snows, from 0 to 1

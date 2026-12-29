@@ -241,6 +241,16 @@ export class Sound {
     this.tone(out, when, 0.1, 'sine', 170, 75, 0.6);
     if (Math.random() < 0.5) this.burst(out, when, 0.035, 'bandpass', 1250, 800, 0.7, 5);
   }
+  /** A stone wall coming down. */
+  rubble(x: number, z: number) {
+    const v = this.at(x, z, 0.7, 1.4);
+    if (!v) return;
+    for (let i = 0; i < 9; i++) {
+      const when = v.when + (i / 9) ** 1.5 * 0.9 + Math.random() * 0.06;
+      this.burst(v.out, when, 0.12, 'bandpass', 700 + Math.random() * 900, 240, 0.9 - i * 0.07, 2.5);
+      this.burst(v.out, when, 0.16, 'lowpass', 380, 90, 0.8 - i * 0.06);
+    }
+  }
   /** A man cries out as he is hit, then his body strikes the ground. */
   fall(x: number, z: number, cries: boolean) {
     const v = this.at(x, z, 0.5, 1.5, Math.random() * 0.2);

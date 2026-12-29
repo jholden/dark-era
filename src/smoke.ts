@@ -14,7 +14,7 @@ export class Smoke {
   private readonly fates = new Float32Array(MOST * 2); // age from 0 to 1, and what makes each puff different
   private readonly geometry = new THREE.BufferGeometry();
   private readonly material: THREE.ShaderMaterial;
-  private readonly balls: { mesh: THREE.Mesh; from: THREE.Vector3; to: THREE.Vector3; t: number }[] = [];
+  private readonly balls: { mesh: THREE.Mesh; from: THREE.Vector3; to: THREE.Vector3; t: number; land: () => void }[] = [];
 
   constructor() {
     this.geometry.setAttribute('position', new THREE.BufferAttribute(this.places, 3));
@@ -89,10 +89,19 @@ export class Smoke {
     }
   }
 
-  cannonball(from: THREE.Vector3, to: THREE.Vector3) {
+  /** Earth thrown high into the air. */
+  private dirt(at: THREE.Vector3) {
+    this.dust(at, 10);
+    for (let i = 0; i < 16; i++) {
+      const a = Math.random() * 6.28, out = Math.random() * 1.8;
+      this.add({ x: at.x, y: at.y + 0.2, z: at.z, vx: Math.cos(a) * out, vy: 4 + Math.random() * 7, vz: Math.sin(a) * out, life: 0.7 + Math.random() * 0.9, from: 0.35, to: 1.5, shade: 0.2, strength: 0.75 });
+    }
+  }
+  /** `land` is called when it comes down. */
+  cannonball(from: THREE.Vector3, to: THREE.Vector3, land: () => void) {
     const mesh = new THREE.Mesh(BALL, IRON);
     this.group.add(mesh);
-    this.balls.push({ mesh, from, to, t: 0 });
+    this.balls.push({ mesh, from, to, t: 0, land });
   }
 
   clear() {
@@ -110,7 +119,8 @@ export class Smoke {
       ball.mesh.position.lerpVectors(ball.from, ball.to, Math.min(1, ball.t));
       ball.mesh.position.y += Math.sin(Math.min(1, ball.t) * Math.PI) * 1.6;
       if (ball.t < 1) continue;
-      this.dust(ball.to, 12);
+      this.dirt(ball.to);
+      ball.land();
       ball.mesh.removeFromParent();
       this.balls.splice(i, 1);
     }

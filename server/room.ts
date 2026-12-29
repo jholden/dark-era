@@ -9,7 +9,7 @@ import {
 } from '../src/sim';
 import { FORECASTS, forecastWeather, type Forecast } from '../src/weather';
 
-const QUIET: Events = { shots: [], deaths: [], clashes: [], flags: [] };
+const QUIET: Events = { shots: [], deaths: [], clashes: [], flags: [], marks: [] };
 
 interface Player {
   socket: WebSocket | null; // null for the computer
@@ -194,6 +194,7 @@ function viewFor(battle: Battle, player: Player, events: Events): BattleView {
     deaths: events.deaths.filter((id) => player.introduced.has(id)),
     clashes: events.clashes.slice(0, 6),
     flags: events.flags.filter(({ by }) => player.introduced.has(by)),
+    marks: events.marks,
     countdown: battle.countdown, time: battle.time, storm: Math.round(stormNow(battle) * 100) / 100, health: Math.max(0, battle.leaders[player.side]!.hp) / LEADER_HP,
     morale: armyMorale(battle, player.side), reserves: battle.reserves[player.side].length, winner: battle.winner, reason: battle.reason,
   };

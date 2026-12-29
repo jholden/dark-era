@@ -5,11 +5,11 @@ import { Army, type Blow, type Figure } from './army';
 import { blow, newWind } from './flags';
 import { FogOfWar } from './fog';
 import { Glow } from './glow';
-import { buildLandscape, groundHeight, letFall, setGround, type Landscape } from './landscape';
+import { buildLandscape, groundHeight, letFall, scar, setGround, type Landscape } from './landscape';
 import { lightOf, type Light } from './light';
 import { buildMist } from './mist';
 import type { MapId } from './battlefields';
-import { MAP, groundOf, type Ground, type Point } from './map';
+import { MAP, groundOf, type Ground, type Mark, type Point } from './map';
 import type { BattleView, Nation } from './protocol';
 import { isMounted, isMusketeer, type Side, type UnitType } from './sim';
 import { clarity } from './weather';
@@ -101,18 +101,19 @@ export class Field {
   }
 
   setMap(id: MapId, seed?: number) {
-    const ground = groundOf(id, seed);
-    this.ground = ground;
-    setGround(ground);
-    this.fog.setGround(ground);
-    this.light = lightOf(id, ground.spec);
-    let landscape = this.landscapes.get(ground);
+    const plan = groundOf(id, seed);
+    this.light = lightOf(id, plan.spec);
+    let landscape = this.landscapes.get(plan);
+    if (landscape?.scarred) { this.discard(plan); landscape = undefined; } // every battle starts on whole ground
     if (!landscape) {
-      landscape = buildLandscape(this.fog, ground, this.light.lamps ?? false);
-      this.landscapes.set(ground, landscape);
-      if (id === 'random') this.forgetRandomMap(ground);
+      landscape = buildLandscape(this.fog, plan.fresh(), this.light.lamps ?? false);
+      this.landscapes.set(plan, landscape);
+      if (id === 'random') this.forgetRandomMap(plan);
       this.scene.add(landscape.group);
     }
+    this.ground = landscape.ground;
+    setGround(this.ground);
+    this.fog.setGround(this.ground);
     this.landscape = landscape;
     for (const each of this.landscapes.values()) each.group.visible = each === landscape;
     this.sky.color.set(this.light.sky);
@@ -124,15 +125,26 @@ export class Field {
 
   /** Random maps are never seen twice, so the last one makes room for the new. */
   private forgetRandomMap(keep: Ground) {
-    if (this.randomMap) {
-      const old = this.landscapes.get(this.randomMap)!;
-      old.group.removeFromParent();
-      old.group.traverse((part) => { if (part instanceof THREE.Mesh) { part.geometry.dispose(); (part.material as THREE.Material).dispose(); } });
-      old.falling.geometry.dispose();
-      old.falling.material.dispose();
-      this.landscapes.delete(this.randomMap);
-    }
+    if (this.randomMap && this.randomMap !== keep) this.discard(this.randomMap);
     this.randomMap = keep;
+  }
+  private discard(plan: Ground) {
+    const old = this.landscapes.get(plan);
+    if (!old) return;
+    old.group.removeFromParent();
+    old.group.traverse((part) => { if (part instanceof THREE.Mesh) { part.geometry.dispose(); (part.material as THREE.Material).dispose(); } });
+    old.falling.geometry.dispose();
+    old.falling.material.dispose();
+    this.landscapes.delete(plan);
+  }
+  private leaveMark(mark: Mark) {
+    if (this.scenic) return; // the battles behind the menus come round again
+    scar(this.landscape, mark);
+    this.army.settleAgain(mark, mark.radius * 1.5);
+    if (mark.breach) {
+      for (let i = 0; i < 3; i++) this.smoke.dust(new THREE.Vector3(mark.breach.x, groundHeight(mark.breach.x, mark.breach.z) + 0.3 * i, mark.breach.z), 8);
+      this.sound.rubble(mark.breach.x, mark.breach.z);
+    }
   }
 
   setGraphics(graphics: Graphics) {
@@ -285,6 +297,7 @@ export class Field {
     this.fog.clarity = clarity(this.ground.spec.snowy, view.storm);
     this.lookout = view.winner ? 'everywhere' : side;
 
+    const marks = new Set(view.marks);
     for (const shot of view.shots) {
       const cannon = shot.kind !== 'musket';
       const shooter = this.army.figures.get(shot.from);
@@ -303,12 +316,15 @@ export class Field {
         this.feelCannon(shot.x, shot.z);
       } else if (cannon) {
         const x = shot.x + Math.sin(shot.heading) * shot.reach, z = shot.z + Math.cos(shot.heading) * shot.reach;
+        const mark = view.marks.find((m) => Math.hypot(m.x - x, m.z - z) < 1.5);
+        if (mark) marks.delete(mark);
         this.army.flinch(x, z);
         this.feelCannon(shot.x, shot.z);
-        this.smoke.cannonball(muzzle, new THREE.Vector3(x, groundHeight(x, z) + 0.3, z));
+        this.smoke.cannonball(muzzle, new THREE.Vector3(x, groundHeight(x, z) + 0.3, z), () => { if (mark) this.leaveMark(mark); });
         this.sound.gunshot('cannon', shot.x, shot.z);
       } else this.sound.gunshot(shooter?.recruit.type === 'riflemen' ? 'rifle' : 'musket', shot.x, shot.z);
     }
+    for (const mark of marks) this.leaveMark(mark); // from guns out of sight
     let cries = 0; // a few voices say enough when a whole rank goes down
     for (const id of view.deaths) {
       const fallen = this.army.kill(id, (f) => blowFrom(view, f));

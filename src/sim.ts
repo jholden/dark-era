@@ -3,7 +3,7 @@
 import { CLEAR, STORM, clarity, stormAt, type Weather } from './weather';
 import { formationSlots, type Formation, type Slot } from './formation';
 import type { MapId } from './battlefields';
-import { MAP, clampToMap, distance, groundOf, lookouts, randomFrom, type Ground, type Point } from './map';
+import { MAP, clampToMap, distance, groundOf, lookouts, randomFrom, type Ground, type Point, type Mark } from './map';
 
 export type Side = 'west' | 'east';
 export const SLOT_TYPES = ['infantry', 'riflemen', 'mercenaries', 'sabers', 'lancers', 'artillery', 'band'] as const;
@@ -63,7 +63,7 @@ export type Command =
   | { kind: (typeof PLAIN_ORDERS)[number] };
 
 export interface Shot { from: number; kind: 'musket' | 'cannon' | 'canister'; x: number; z: number; heading: number; reach: number }
-export interface Events { shots: Shot[]; deaths: number[]; clashes: Point[]; flags: { by: number; from: number }[] } // flags: who took one up, and which fallen man had it
+export interface Events { shots: Shot[]; deaths: number[]; clashes: Point[]; flags: { by: number; from: number }[]; marks: Mark[] } // flags: who took one up, and which fallen man had it
 
 export interface Battle {
   weather: Weather;
@@ -136,6 +136,8 @@ const RIDDEN_DOWN = 1.5; // how much better horsemen strike men with no comrades
 const HIGH_SHOT = { perRise: 0.08, least: 0.65, most: 1.45 };
 const HIGH_BLOW = { perRise: 0.06, least: 0.75, most: 1.35 };
 const CLIMB = { cost: 1, least: 0.5, most: 1.12 }; // marching speed on a slope
+/** Craters: how deep one has to be to matter, the share of shots that still hit a man in one, and how they slow everyone down. */
+const CRATER = { deep: 0.2, cover: 0.7, foot: 0.92, horse: 0.7, gun: 0.55 };
 const WALL_COVER = 0.4; // share of shots that still hit a man behind a stone wall
 const ELBOW_ROOM = { foot: 0.5, horse: 1, gun: 1.3 }; // how far men keep from a building or wall
 /** Close up, cannon fire a tin of musket balls that spreads out like a fan. */
@@ -191,7 +193,7 @@ const DEPLOYMENT: { types: SlotType[]; abreast: number; width: number; depth: nu
 
 export function emptyBattle(seed = 1, map: MapId = 'forest', mapSeed?: number): Battle {
   return {
-    weather: CLEAR, soldiers: [], fallenFlags: [], regiments: new Map(), seen: { west: new Set(), east: new Set() }, ground: groundOf(map, mapSeed),
+    weather: CLEAR, soldiers: [], fallenFlags: [], regiments: new Map(), seen: { west: new Set(), east: new Set() }, ground: groundOf(map, mapSeed).fresh(),
     reserves: { west: [], east: [] }, countdown: 0, time: 0, leaders: {}, winner: null, reason: '', random: randomFrom(seed),
   };
 }
@@ -564,7 +566,7 @@ function arrange(men: Soldier[], center: Point, heading: number, formation: Form
 // --- Advancing time
 
 export function step(battle: Battle, dt: number): Events {
-  const events: Events = { shots: [], deaths: [], clashes: [], flags: [] };
+  const events: Events = { shots: [], deaths: [], clashes: [], flags: [], marks: [] };
   if (battle.winner) return events;
   if (battle.countdown > 0) {
     battle.countdown = Math.max(0, battle.countdown - dt);
@@ -718,7 +720,7 @@ function workGun(battle: Battle, s: Soldier, dt: number, wound: (s: Soldier) => 
 
 /** How the ground changes a shot: better from above, worse at a man among the trees. */
 function aimAt(battle: Battle, from: Soldier, at: Soldier): number {
-  return fromAbove(battle, from, at, HIGH_SHOT) * (battle.ground.inWoods(at) ? WOODS_COVER : 1) * (at.formation === 'skirmish' ? SPREAD_OUT : 1) * (battle.ground.isBehindWall(at, from) ? WALL_COVER : 1);
+  return fromAbove(battle, from, at, HIGH_SHOT) * (battle.ground.inWoods(at) ? WOODS_COVER : 1) * (at.formation === 'skirmish' ? SPREAD_OUT : 1) * (battle.ground.isBehindWall(at, from) ? WALL_COVER : battle.ground.craterDepth(at) > CRATER.deep ? CRATER.cover : 1);
 }
 function fromAbove(battle: Battle, s: Soldier, enemy: Soldier, gain: typeof HIGH_SHOT): number {
   return Math.max(gain.least, Math.min(gain.most, 1 + (battle.ground.rise(s) - battle.ground.rise(enemy)) * gain.perRise));
@@ -740,6 +742,8 @@ function fireCannon(battle: Battle, gun: Soldier, target: Soldier | null, wound:
     }
   }
   events.shots.push({ from: gun.id, kind: 'cannon', x: gun.x, z: gun.z, heading, reach });
+  const mark = battle.ground.strike(gun, { x: gun.x + forward.x * reach, z: gun.z + forward.z * reach }, battle.random());
+  if (mark) { battle.ground.scar(mark); events.marks.push(mark); }
 }
 
 function fireCanister(battle: Battle, gun: Soldier, wound: (s: Soldier) => void, events: Events) {
@@ -950,7 +954,8 @@ function going(battle: Battle, s: Soldier, to: Point, remaining: number): number
   const footing = ground.footing(s);
   const soft = footing ? SOFT_GROUND[footing][isMounted(s.type) ? 'horse' : s.role === 'gun' ? 'gun' : 'foot'] : 1;
   const beaten = 1 - stormOn(battle)[isMounted(s.type) ? 'horse' : s.role === 'gun' ? 'gun' : 'foot'] * stormNow(battle);
-  return slope * soft * beaten * (slowed < 1 && ground.inWoods(s) ? slowed : 1);
+  const rough = ground.craterDepth(s) > CRATER.deep ? CRATER[isMounted(s.type) ? 'horse' : s.role === 'gun' ? 'gun' : 'foot'] : 1;
+  return slope * soft * beaten * rough * (slowed < 1 && ground.inWoods(s) ? slowed : 1);
 }
 
 /** Where a man heads first on his way to `end`. Finding a way takes thought, so he keeps to it for a moment. */

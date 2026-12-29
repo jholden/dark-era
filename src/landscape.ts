@@ -5,7 +5,7 @@ import { wind } from './flags';
 import { Land } from './cover';
 import type { FogOfWar } from './fog';
 import type { Building } from './battlefields';
-import { MAP, RIVER, distance, groundOf, randomFrom, type Ground } from './map';
+import { MAP, RIVER, distance, groundOf, randomFrom, type Ground, type Mark } from './map';
 import { hoop, limb, merge, paint, turned, type V3 } from './shapes';
 
 const GRASS_TUFTS = 15000;
@@ -25,17 +25,89 @@ const sway = (stiffness: string, amount: number) => `
   vec2 lean = vec2(dot(instanceMatrix[0].xz, windDirection), dot(instanceMatrix[2].xz, windDirection));
   transformed.xz += lean * bendBy;`;
 
-export interface Landscape { group: THREE.Group; surface: THREE.Mesh; grass: THREE.Object3D; falling: Falling }
+export interface Landscape { group: THREE.Group; surface: THREE.Mesh; grass: THREE.Object3D; falling: Falling; ground: Ground; scarred: boolean }
 export function buildLandscape(fog: FogOfWar, ground: Ground, lamps: boolean): Landscape {
   setGround(ground);
   const group = new THREE.Group();
   const land = new Land(ground);
   const surface = buildSurface(fog, ground, land);
-  const grass = new THREE.Group().add(buildGrass(fog, ground, land));
+  const grass = new THREE.Group().add(buildGrass(fog, ground, land)), rocks = buildRocks(fog, ground, land);
   if (!ground.spec.snowy) grass.add(buildFlowers(fog, ground, land));
   const falling = ground.spec.snowy ? buildSnowfall() : buildRain();
-  group.add(surface, grass, ...buildTrees(fog, ground), buildRocks(fog, ground, land), ...buildFarms(fog, ground, lamps), ...buildRiver(fog, ground), falling);
-  return { group, surface, grass, falling };
+  group.add(surface, grass, ...buildTrees(fog, ground), rocks, ...buildFarms(fog, ground, lamps), ...buildRiver(fog, ground), falling);
+  return { group, surface, grass, falling, ground, scarred: false };
+}
+
+/** Digs a crater into the ground, or knocks a hole in a wall. */
+export function scar(landscape: Landscape, mark: Mark) {
+  const { ground, group, surface, grass } = landscape;
+  ground.scar(mark);
+  landscape.scarred = true;
+  if (mark.depth) {
+    dig(surface.geometry, ground, mark);
+    const away = new THREE.Matrix4().makeScale(0, 0, 0), matrix = new THREE.Matrix4();
+    grass.traverse((plants) => {
+      if (!(plants instanceof THREE.InstancedMesh)) return;
+      const places = plants.instanceMatrix.array;
+      for (let i = 0; i < plants.count; i++) if (Math.hypot(places[i * 16 + 12] - mark.x, places[i * 16 + 14] - mark.z) < mark.radius * 1.15) plants.setMatrixAt(i, away);
+      plants.instanceMatrix.needsUpdate = true;
+    });
+    for (const rocks of group.children) if (rocks instanceof THREE.InstancedMesh && rocks.name === 'rocks') {
+      for (let i = 0; i < rocks.count; i++) {
+        rocks.getMatrixAt(i, matrix);
+        const [x, , z] = [matrix.elements[12], 0, matrix.elements[14]];
+        if (Math.hypot(x - mark.x, z - mark.z) < mark.radius * 1.5) rocks.setMatrixAt(i, matrix.setPosition(x, groundHeight(x, z), z));
+      }
+      rocks.instanceMatrix.needsUpdate = true;
+    }
+  }
+  const { breach } = mark;
+  if (breach) for (const farms of group.children) if (farms instanceof THREE.Mesh && farms.userData.stones) tumbleStones(farms.geometry, farms.userData.stones, breach);
+}
+/** Lowers the ground around a crater, bares the earth, and works out the light again. */
+function dig(geometry: THREE.BufferGeometry, ground: Ground, { x, z, radius }: Mark) {
+  const { position, color, cover, normal } = geometry.attributes as Record<string, THREE.BufferAttribute>, reach = radius * 1.5 + 1.8;
+  const near: number[] = [];
+  for (let i = 0; i < position.count; i++) if (Math.abs(position.getX(i) - x) < reach && Math.abs(position.getZ(i) - z) < reach) near.push(i);
+  const bared = geometry.userData.bared ??= new Float32Array(position.count); // how far each spot is dug up already
+  for (const i of near) {
+    const at = { x: position.getX(i), z: position.getZ(i) }, t = Math.hypot(at.x - x, at.z - z) / radius;
+    position.setY(i, ground.bed(at.x, at.z));
+    const earth = THREE.MathUtils.clamp(1.7 - t, 0, 1), more = Math.max(0, earth - bared[i]);
+    if (more > 0) {
+      bared[i] = earth;
+      const dark = 1 - 0.5 * more * (t < 1 ? 1 : 0.5);
+      color.setXYZ(i, color.getX(i) * dark, color.getY(i) * dark, color.getZ(i) * dark);
+      cover.setX(i, Math.max(cover.getX(i), earth));
+      cover.setY(i, cover.getY(i) * (1 - earth));
+    }
+    const step = 0.5, slope = new THREE.Vector3(ground.bed(at.x - step, at.z) - ground.bed(at.x + step, at.z), step * 2, ground.bed(at.x, at.z - step) - ground.bed(at.x, at.z + step)).normalize();
+    normal.setXYZ(i, slope.x, slope.y, slope.z);
+  }
+  if (!near.length) return;
+  const first = near[0], last = near[near.length - 1];
+  for (const changed of [position, color, cover, normal]) {
+    changed.addUpdateRange(first * changed.itemSize, (last - first + 1) * changed.itemSize);
+    changed.needsUpdate = true;
+  }
+}
+/** Where a wall's stones are in the model they share. */
+interface Stone { x: number; z: number; first: number; count: number }
+/** Scatters the stones of a wall around a hole. */
+function tumbleStones(geometry: THREE.BufferGeometry, stones: Stone[], at: { x: number; z: number }) {
+  const position = geometry.attributes.position as THREE.BufferAttribute;
+  for (const stone of stones) {
+    if (Math.hypot(stone.x - at.x, stone.z - at.z) > 1.35) continue;
+    let low = Infinity;
+    for (let i = stone.first; i < stone.first + stone.count; i++) low = Math.min(low, position.getY(i));
+    const a = Math.random() * 6.28, out = 0.4 + Math.random() * 1.9, dx = Math.cos(a) * out, dz = Math.sin(a) * out;
+    const drop = groundHeight(stone.x + dx, stone.z + dz) - low - 0.12;
+    for (let i = stone.first; i < stone.first + stone.count; i++) position.setXYZ(i, position.getX(i) + dx, position.getY(i) + drop, position.getZ(i) + dz);
+    stone.x += dx;
+    stone.z += dz;
+    position.addUpdateRange(stone.first * 3, stone.count * 3);
+  }
+  position.needsUpdate = true;
 }
 
 /** Bumps the surface by a noise pattern, so low sun picks out every tuft and drift. */
@@ -372,6 +444,7 @@ function buildRocks(fog: FogOfWar, ground: Ground, land: Land): THREE.InstancedM
     mesh.setMatrixAt(i, matrix);
   }
   mesh.castShadow = mesh.receiveShadow = true;
+  mesh.name = 'rocks';
   mesh.frustumCulled = false;
   return mesh;
 }
@@ -457,12 +530,13 @@ const CANDLELIGHT = `
     totalEmissiveRadiance += vec3(1.0, 0.36, 0.07) * (0.55 + 0.6 * hash(floor(vField.xz * 0.15))) * (0.94 + 0.06 * sin(windTime * 7.0 + vField.x));`;
 function buildFarms(fog: FogOfWar, ground: Ground, lamps: boolean): THREE.Mesh[] {
   if (!ground.buildings.length) return [];
-  const parts: THREE.BufferGeometry[] = [];
+  const parts: THREE.BufferGeometry[] = [], stones: Stone[] = [];
   for (const building of ground.buildings) {
     const { x, z, turn, kind } = building;
     for (const part of { house, barn, church, mill }[kind](building)) parts.push(darkenFoot(part).rotateY(turn).translate(x, groundHeight(x, z), z));
   }
   const random = randomFrom(31);
+  let first = parts.reduce((sum, part) => sum + part.attributes.position.count, 0);
   for (const { from, to } of ground.walls) {
     // Two courses of rough stones, following the lie of the land.
     const length = distance(from, to), turn = Math.atan2(-(to.z - from.z), to.x - from.x);
@@ -471,6 +545,8 @@ function buildFarms(fog: FogOfWar, ground: Ground, lamps: boolean): THREE.Mesh[]
       const shade = new THREE.Color(STONE).multiplyScalar(0.72 + random() * 0.5).getHex();
       const stone = paint(new THREE.BoxGeometry(size * 0.97, y < 0.3 ? 0.8 : 0.42, thick * (0.88 + random() * 0.24)).rotateZ((random() - 0.5) * 0.08), shade);
       parts.push(stone.rotateY(turn + (random() - 0.5) * 0.1).translate(x, groundHeight(x, z) + y, z));
+      stones.push({ x, z, first, count: stone.attributes.position.count });
+      first += stone.attributes.position.count;
     }
   }
   const mesh = new THREE.Mesh(merge(parts), fog.apply(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92 }), {
@@ -478,6 +554,7 @@ function buildFarms(fog: FogOfWar, ground: Ground, lamps: boolean): THREE.Mesh[]
     declareFragment: 'uniform float windTime;', relief: (ground.spec.snowy ? SNOW_CAPS : '') + (lamps ? CANDLELIGHT : ''),
   }));
   mesh.castShadow = mesh.receiveShadow = true;
+  mesh.userData.stones = stones;
   return [mesh];
 }
 

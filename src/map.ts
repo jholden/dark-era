@@ -6,6 +6,8 @@ export interface Tree extends Point { size: number; kind: number }
 const FARM_REACH = 14; // from the middle of a farm to its farthest corner
 const YARD = { halfWidth: 11, halfDepth: 8, gate: 1.7 };
 const WALL_HALF_THICKNESS = 0.3;
+const BREACH = 2.6; // how wide a hole a cannonball knocks in a wall
+const DEEPEST = 1.5; // however often the same spot is hit
 const ROADSIDE = 3.6; // how far trees keep from the middle of a road, so their branches don't hang over it
 /** Different ways to arrange a farm. The first looks the same from both ends, so it can stand in the middle of a map. */
 const FARMYARDS = [
@@ -68,6 +70,9 @@ function distanceToLine(p: Point, from: Point, to: Point): number {
 }
 const blockAlong = (from: Point, to: Point, halfDepth: number): Block => ({ ...midpoint(from, to), halfWidth: distance(from, to) / 2, halfDepth, turn: Math.atan2(from.z - to.z, to.x - from.x) });
 
+/** What a cannonball did to the ground: a crater, unless its depth is 0, and perhaps a hole in a wall. */
+export interface Mark extends Point { radius: number; depth: number; breach: Point | null }
+
 const CELL = 4;
 const cellKey = (x: number, z: number) => Math.floor(x / CELL) * 1000 + Math.floor(z / CELL);
 
@@ -77,6 +82,7 @@ export class Ground {
   readonly buildings: Building[] = [];
   readonly walls: Wall[] = [];
   private readonly roads: Wall[] = []; // only for looks, but no tree stands on one
+  private readonly craters = new Map<number, Mark[]>();
   private readonly blocks: Block[] = []; // everything men have to walk around
   private readonly corners = new Map<number, { corners: Point[]; ways: number[][] }>();
   private readonly trunks = new Map<number, Tree[]>();
@@ -101,6 +107,48 @@ export class Ground {
       const keys = new Set([-1, 0, 1].flatMap((dx) => [-1, 0, 1].map((dz) => cellKey(tree.x + dx, tree.z + dz))));
       for (const key of keys) this.trunks.set(key, [...(this.trunks.get(key) ?? []), tree]);
     }
+  }
+
+  /** The same ground before anyone fired a cannon at it, for a battle to wreck. */
+  fresh(): Ground {
+    return Object.assign(Object.create(Ground.prototype) as Ground, this, { walls: [...this.walls], blocks: [...this.blocks], craters: new Map() });
+  }
+  /** Works out what a cannonball does when it comes down at `p`, having flown from `from`. */
+  strike(from: Point, p: Point, size: number): Mark | null {
+    // It smashes any wall just in front of where it lands, or just behind.
+    const d = distance(from, p) || 1, on = (way: number): Point => ({ x: p.x + ((p.x - from.x) / d) * way, z: p.z + ((p.z - from.z) / d) * way });
+    let breach: Point | null = null;
+    for (let way = -4; way <= 2 && !breach; way += 0.4) if (this.toWall(on(way)) < 0.35) breach = on(way);
+    const soft = this.iceDepth(p) > 1.05 && this.toRiver(p) > RIVER.half + 2 && this.toBuilding(p) > 1 && !this.trees.some((t) => distance(t, p) < 2);
+    if (!soft && !breach) return null;
+    return { ...p, radius: 1.7 + size * 0.7, depth: soft ? 0.42 + size * 0.2 : 0, breach };
+  }
+  /** Leaves the mark on this ground. */
+  scar(mark: Mark) {
+    if (mark.depth) for (const dx of [-1, 0, 1]) for (const dz of [-1, 0, 1]) {
+      const key = cellKey(mark.x + dx * CELL, mark.z + dz * CELL);
+      this.craters.set(key, [...(this.craters.get(key) ?? []), mark]);
+    }
+    if (!mark.breach) return;
+    const { breach } = mark;
+    for (const wall of this.walls.filter(({ from, to }) => distanceToLine(breach, from, to) < BREACH / 2)) {
+      const { from, to } = wall, length = distance(from, to), at = ((breach.x - from.x) * (to.x - from.x) + (breach.z - from.z) * (to.z - from.z)) / length;
+      const along = (d: number): Point => ({ x: from.x + ((to.x - from.x) * d) / length, z: from.z + ((to.z - from.z) * d) / length });
+      const rest: Wall[] = [];
+      if (at - BREACH / 2 > 0.6) rest.push({ from, to: along(at - BREACH / 2) });
+      if (length - at - BREACH / 2 > 0.6) rest.push({ from: along(at + BREACH / 2), to });
+      this.walls.splice(this.walls.indexOf(wall), 1, ...rest);
+    }
+    this.blocks.splice(0, Infinity, ...this.buildings, ...this.walls.map(({ from, to }) => blockAlong(from, to, WALL_HALF_THICKNESS)), ...this.deepWater());
+  }
+  /** How far below the old ground `p` lies. A little earth is thrown up around the rim. */
+  craterDepth(p: Point): number {
+    let depth = 0;
+    for (const c of this.craters.get(cellKey(p.x, p.z)) ?? []) {
+      const t = distance(c, p) / c.radius;
+      depth += t < 1 ? c.depth * (1 - t * t) - c.depth * 0.25 * t * t : t < 1.5 ? -c.depth * 0.25 * (1 - (t - 1) * 2) : 0;
+    }
+    return Math.min(DEEPEST, depth);
   }
 
   private layOut(farm: Farm) {
@@ -158,8 +206,9 @@ export class Ground {
       s = crossing.at + half;
     }
     deep(s, RIVER_END);
-    this.blocks.push(...this.reaches.filter((reach) => reach.kind === 'deep').map(({ from, to }) => blockAlong(from, to, RIVER.half)));
+    this.blocks.push(...this.deepWater());
   }
+  private deepWater(): Block[] { return this.reaches.filter((reach) => reach.kind === 'deep').map(({ from, to }) => blockAlong(from, to, RIVER.half)); }
   /** How far `p` is from the middle of the river. */
   toRiver(p: Point): number { return this.reaches.reduce((best, reach) => Math.min(best, distanceToLine(p, reach.from, reach.to)), Infinity); }
   private crossingAt(p: Point, kind: 'bridge' | 'ford', reach: number) { return this.reaches.some((r) => r.kind === kind && distanceToLine(p, r.from, r.to) < reach); }
@@ -300,8 +349,10 @@ export class Ground {
     if (this.reaches.length && this.crossingAt(p, 'bridge', RIVER.half + 1.6)) return BRIDGE_DECK * (1 - smooth((this.toRiver(p) - RIVER.half) / 1.6));
     return this.bed(x, z);
   }
-  /** Height of the ground itself: the hills and the river's bed, plus gentle bumps that don't change how men fight. */
-  bed(x: number, z: number): number {
+  /** Height of the ground itself, with whatever craters are in it. */
+  bed(x: number, z: number): number { return this.lie(x, z) - this.craterDepth({ x, z }); }
+  /** The hills and the river's bed, plus gentle bumps that don't change how men fight. */
+  private lie(x: number, z: number): number {
     const rolling = Math.sin(x * 0.07 + 1) * Math.cos(z * 0.09) * 1.15 + Math.sin(x * 0.045 - z * 0.06 + 2) * 1.05 + Math.sin(x * 0.17 + z * 0.13) * 0.22;
     const p = { x, z }, rise = this.rise(p);
     if (this.spec.ice) return rise + smooth((this.iceDepth(p) - 0.98) / 0.35) * (1.3 + rolling * this.spec.relief);

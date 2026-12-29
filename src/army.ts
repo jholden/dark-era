@@ -298,6 +298,11 @@ export class Army {
     Object.assign(this.figures.get(by)!, { x, y, z, heading, toX, toZ, toHeading, stride, speed });
   }
 
+  /** The fallen near a new crater sink or rise with the ground. */
+  settleAgain(at: { x: number; z: number }, reach: number) {
+    for (const f of this.figures.values()) if (f.settled && Math.hypot(f.x - at.x, f.z - at.z) < reach) f.settled = false;
+  }
+
   /** Men on foot duck when a cannonball strikes close by. */
   flinch(x: number, z: number) {
     for (const f of this.figures.values()) {
