@@ -142,6 +142,14 @@ export class Ground {
   /** Below 1 in a marsh. */
   marshDepth(p: Point) { return this.spec.marshes.reduce((best, marsh) => Math.min(best, depthOutside(marsh, p, 0.06)), Infinity); }
 
+  /** How far `p` is from the nearest building, and from the nearest wall. 0 inside. */
+  toBuilding(p: Point): number { return this.buildings.reduce((best, b) => Math.min(best, this.toBlock(b, p)), Infinity); }
+  toWall(p: Point): number { return this.walls.reduce((best, { from, to }) => Math.min(best, distanceToLine(p, from, to)), Infinity); }
+  private toBlock(b: Block, p: Point): number {
+    const [across, along] = this.within(b, p);
+    return Math.hypot(Math.max(0, Math.abs(across) - b.halfWidth), Math.max(0, Math.abs(along) - b.halfDepth));
+  }
+
   /** `p` as seen from a block: across it and along it. */
   private within(b: Block, p: Point): [number, number] {
     const dx = p.x - b.x, dz = p.z - b.z, cos = Math.cos(b.turn), sin = Math.sin(b.turn);

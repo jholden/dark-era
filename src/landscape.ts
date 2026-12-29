@@ -63,7 +63,9 @@ function buildSurface(fog: FogOfWar, ground: Ground): THREE.Mesh {
       const d = Math.hypot(tree.x - x, tree.z - z) / (3.4 * tree.size);
       if (d < 1) light *= 0.56 + 0.44 * d * d;
     }
-    light = Math.max(light, 0.34);
+    // Little daylight reaches the foot of a building or a wall.
+    light *= (1 - 0.6 * Math.exp(-ground.toBuilding(p) / 1.5)) * (1 - 0.4 * Math.exp(-ground.toWall(p) / 0.8));
+    light = Math.max(light, 0.3);
     colors.push(mixed.r * light, mixed.g * light, mixed.b * light);
     ice.push(1 - THREE.MathUtils.smoothstep(ground.iceDepth(p), 0.93, 1.01));
   }
@@ -329,6 +331,12 @@ function barn({ halfWidth: w, halfDepth: d, look }: Building): THREE.BufferGeome
   ];
 }
 
+/** Darkens the lower corners of a wall, which shades it softly all the way up. */
+function darkenFoot(part: THREE.BufferGeometry): THREE.BufferGeometry {
+  const { position, color } = part.attributes;
+  for (let i = 0; i < position.count; i++) if (position.getY(i) < 0.3) color.setXYZ(i, color.getX(i) * 0.5, color.getY(i) * 0.5, color.getZ(i) * 0.52);
+  return part;
+}
 /** Houses, barns and the dry stone walls around their yards. */
 const PANE = 0x1d2329, CHURCH_PANE = 0x20262c;
 /** Candlelight behind the window panes, which are known by their color. */
@@ -340,7 +348,7 @@ function buildFarms(fog: FogOfWar, ground: Ground, lamps: boolean): THREE.Mesh[]
   const parts: THREE.BufferGeometry[] = [];
   for (const building of ground.buildings) {
     const { x, z, turn, kind } = building;
-    for (const part of { house, barn, church, mill }[kind](building)) parts.push(part.rotateY(turn).translate(x, groundHeight(x, z), z));
+    for (const part of { house, barn, church, mill }[kind](building)) parts.push(darkenFoot(part).rotateY(turn).translate(x, groundHeight(x, z), z));
   }
   const random = randomFrom(31);
   for (const { from, to } of ground.walls) {
