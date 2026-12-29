@@ -7,7 +7,7 @@ import { FORMATIONS, type Formation } from './formation';
 import { Field, edgePan, type Graphics } from './field';
 import { flagPicture } from './flags';
 import { ICONS } from './icons';
-import { MAPS, MAP_IDS, groundOf, type MapId } from './map';
+import { MAPS, MAP_IDS, WALL_SHELTER, groundOf, type MapId } from './map';
 import { portraits } from './portraits';
 import { NATIONS, type BattleView, type ClientMessage, type Nation, type ServerMessage } from './protocol';
 import {
@@ -364,7 +364,7 @@ const HIGH_GROUND = 2; // how far above the plain counts as worth mentioning
 /** Tells the player when most of the men he has selected stand on useful ground. */
 function groundUnder(men: Figure[]): string {
   const ground = groundOf(map), most = (test: (f: Figure) => boolean) => men.filter(test).length > men.length / 2;
-  return most((f) => ground.rise(f) > HIGH_GROUND) ? '. On high ground' : most((f) => ground.inWoods(f)) ? '. Under cover of the woods' : '';
+  return most((f) => ground.rise(f) > HIGH_GROUND) ? '. On high ground' : most((f) => ground.inWoods(f)) ? '. Under cover of the woods' : most((f) => ground.wallsNear(f, WALL_SHELTER).length > 0) ? '. At a stone wall' : '';
 }
 function showSelection() {
   const men = chosen();

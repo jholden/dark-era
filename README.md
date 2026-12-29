@@ -36,6 +36,9 @@ To play a friend on the same network, one player sends the invite shown in the l
 - **Hills:** men on high ground see farther, shoot and strike better, and are harder to hit from below. Marching uphill is slow.
 - **Woods:** men among the trees are harder to hit and harder to spot, but horses and guns move slowly.
 
+- **Farms:** nobody can walk or shoot through a house or a barn. Men close behind a stone wall are much harder to hit, but climbing over one is slow.
+- **Canister:** cannon fire a spread of small shot at anyone who comes close.
+
 ## Morale
 
 A legion loses heart as its men fall and runs when it has none left. Killing enemies and hearing a band raise it. The bar at the top shows the whole army; legions that are destroyed or running count as nothing.

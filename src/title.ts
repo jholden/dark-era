@@ -28,10 +28,10 @@ const SCENES: Scene[] = [
   { // Russian bayonets in the snow, 1812
     map: 'snow', nations: { west: 'france', east: 'russia' }, warmUp: 2,
     cast: [
-      ['west', 'infantry', -10, -8, 'column', 'charge'], ['west', 'infantry', -10, 8, 'column', 'charge'], ['west', 'mercenaries', -15, 0, 'line', 'charge'],
-      ['east', 'infantry', 9, -9, 'line', 'charge'], ['east', 'infantry', 9, 10, 'line', 'charge'], ['east', 'lancers', 22, 0, 'line', 'charge'],
+      ['west', 'infantry', -10, 13, 'column', 'charge'], ['west', 'infantry', -10, 29, 'column', 'charge'], ['west', 'mercenaries', -15, 21, 'line', 'charge'],
+      ['east', 'infantry', 9, 12, 'line', 'charge'], ['east', 'infantry', 9, 31, 'line', 'charge'], ['east', 'lancers', 22, 21, 'line', 'charge'],
     ],
-    shot: { sky: 'dusk', from: { x: -1, z: -8 }, to: { x: 1, z: 5 }, zoom: [15, 10], turn: [0.3, 1.1], level: [0.26, 0.13] },
+    shot: { sky: 'dusk', from: { x: -1, z: 14 }, to: { x: 1, z: 26 }, zoom: [15, 10], turn: [0.3, 1.1], level: [0.26, 0.13] },
   },
   { // A Prussian battery fires on an advance
     map: 'forest', nations: { west: 'prussia', east: 'france' }, warmUp: 3,

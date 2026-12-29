@@ -218,14 +218,21 @@ export class Field {
     this.lookout = view.winner ? 'everywhere' : side;
 
     for (const shot of view.shots) {
-      const cannon = shot.kind === 'cannon';
+      const cannon = shot.kind !== 'musket';
       const shooter = this.army.figures.get(shot.from);
       const ahead = cannon ? 1.3 : 1.65;
       const muzzle = new THREE.Vector3(shot.x + Math.sin(shot.heading) * ahead, 0, shot.z + Math.cos(shot.heading) * ahead);
       muzzle.y = groundHeight(shot.x, shot.z) + (cannon ? 1.08 : 1.47 * (shooter?.recruit.height ?? 1));
       this.smoke.shot(muzzle, shot.heading, cannon);
       this.army.fired(shot.from);
-      if (cannon) {
+      if (shot.kind === 'canister') {
+        // Dozens of balls kick up the dirt in a fan.
+        for (let i = 0; i < 14; i++) {
+          const a = shot.heading + (Math.random() - 0.5) * 0.5, d = shot.reach * (0.35 + Math.random() * 0.75), x = shot.x + Math.sin(a) * d, z = shot.z + Math.cos(a) * d;
+          this.smoke.dust(new THREE.Vector3(x, groundHeight(x, z), z), 2);
+        }
+        this.sound.cannon(shot.x, shot.z);
+      } else if (cannon) {
         const x = shot.x + Math.sin(shot.heading) * shot.reach, z = shot.z + Math.cos(shot.heading) * shot.reach;
         this.smoke.cannonball(muzzle, new THREE.Vector3(x, groundHeight(x, z) + 0.3, z));
         this.sound.cannon(shot.x, shot.z);
@@ -375,7 +382,8 @@ function blowFrom(view: BattleView, f: Figure): Blow | null {
     const fx = Math.sin(shot.heading), fz = Math.cos(shot.heading);
     const ahead = (f.x - shot.x) * fx + (f.z - shot.z) * fz;
     const aside = Math.abs((f.x - shot.x) * fz - (f.z - shot.z) * fx);
-    if (ahead < 0 || aside > 1.8) continue;
+    if (ahead < 0 || aside > (shot.kind === 'canister' ? 1 + ahead * 0.26 : 1.8)) continue;
+    if (shot.kind === 'canister' && ahead < shot.reach) return { x: fx * (2 + Math.random() * 3), z: fz * (2 + Math.random() * 3), up: 0.8 + Math.random() * 1.6 };
     if (shot.kind === 'cannon' && Math.abs(ahead - shot.reach) < 11) return { x: fx * (3 + Math.random() * 4), z: fz * (3 + Math.random() * 4), up: 2.5 + Math.random() * 3.5 };
     if (shot.kind === 'musket' && Math.abs(ahead - shot.reach) < 2.5) return { x: fx * 1.3, z: fz * 1.3, up: 0 };
   }

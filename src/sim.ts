@@ -53,7 +53,7 @@ export type Command =
   | { kind: 'atWill'; on: boolean }
   | { kind: (typeof PLAIN_ORDERS)[number] };
 
-export interface Shot { from: number; kind: 'musket' | 'cannon'; x: number; z: number; heading: number; reach: number }
+export interface Shot { from: number; kind: 'musket' | 'cannon' | 'canister'; x: number; z: number; heading: number; reach: number }
 export interface Events { shots: Shot[]; deaths: number[]; clashes: Point[] }
 
 export interface Battle {
@@ -91,7 +91,7 @@ export const STATS = {
   mercenaries: { men: 12, hp: 2, speed: 2.9, range: 28, minRange: 0, reload: 3, spacing: 1.05, reach: 1.8, strike: 1.1 },
   sabers: { men: 12, hp: 2, speed: 6.5, range: 0, minRange: 0, reload: 0, spacing: 2.1, reach: 2.4, strike: 0.9 },
   lancers: { men: 12, hp: 2, speed: 6.8, range: 0, minRange: 0, reload: 0, spacing: 2.1, reach: 3.4, strike: 1.5 },
-  artillery: { men: 8, hp: 1, speed: 1.9, range: 65, minRange: 8, reload: 6, spacing: 1, reach: 1.5, strike: 1.4 },
+  artillery: { men: 8, hp: 1, speed: 1.9, range: 65, minRange: 0, reload: 6, spacing: 1, reach: 1.5, strike: 1.4 },
   band: { men: 8, hp: 1, speed: 2.4, range: 0, minRange: 0, reload: 0, spacing: 1.3, reach: 1.5, strike: 1.4 },
   general: { men: 8, hp: 4, speed: 6.8, range: 0, minRange: 0, reload: 0, spacing: 2.2, reach: 2.4, strike: 0.8 },
 } satisfies Record<UnitType, object>;
@@ -120,6 +120,11 @@ const RIDDEN_DOWN = 1.5; // how much better horsemen strike men with no comrades
 const HIGH_SHOT = { perRise: 0.08, least: 0.65, most: 1.45 };
 const HIGH_BLOW = { perRise: 0.06, least: 0.75, most: 1.35 };
 const CLIMB = { cost: 1, least: 0.5, most: 1.12 }; // marching speed on a slope
+const WALL_COVER = 0.4; // share of shots that still hit a man behind a stone wall
+const CLIMBING = { foot: 0.5, others: 0.3 }; // speed while getting over one
+const ELBOW_ROOM = { foot: 0.5, horse: 1, gun: 1.3 }; // how far men keep from a building
+/** Close up, cannon fire a tin of musket balls that spreads out like a fan. */
+const CANISTER = { reach: 24, spread: 0.24, hit: 0.6, lostWithRange: 0.55 };
 const WOODS_COVER = 0.6; // share of shots that still hit a man among the trees
 const WOODS_RIDING = 0.55, WOODS_HAULING = 0.6; // speed of horses and guns among the trees
 const RALLY_MORALE = 45;
@@ -569,7 +574,7 @@ function workGun(battle: Battle, s: Soldier, dt: number, wound: (s: Soldier) => 
 
 /** How the ground changes a shot: better from above, worse at a man among the trees. */
 function aimAt(battle: Battle, from: Soldier, at: Soldier): number {
-  return fromAbove(battle, from, at, HIGH_SHOT) * (battle.ground.inWoods(at) ? WOODS_COVER : 1) * (at.formation === 'skirmish' ? SPREAD_OUT : 1);
+  return fromAbove(battle, from, at, HIGH_SHOT) * (battle.ground.inWoods(at) ? WOODS_COVER : 1) * (at.formation === 'skirmish' ? SPREAD_OUT : 1) * (battle.ground.isBehindWall(at, from) ? WALL_COVER : 1);
 }
 function fromAbove(battle: Battle, s: Soldier, enemy: Soldier, gain: typeof HIGH_SHOT): number {
   return Math.max(gain.least, Math.min(gain.most, 1 + (battle.ground.rise(s) - battle.ground.rise(enemy)) * gain.perRise));
@@ -577,6 +582,7 @@ function fromAbove(battle: Battle, s: Soldier, enemy: Soldier, gain: typeof HIGH
 
 /** Roundshot flies past the point of aim, so deep formations suffer most. */
 function fireCannon(battle: Battle, gun: Soldier, target: Soldier | null, wound: (s: Soldier) => void, events: Events) {
+  if (target && distance(gun, target) <= CANISTER.reach) return fireCanister(battle, gun, wound, events);
   const reach = target ? distance(gun, target) : STATS.artillery.range;
   const heading = gun.heading + (battle.random() - 0.5) * 0.045;
   const forward = { x: Math.sin(heading), z: Math.cos(heading) };
@@ -592,6 +598,17 @@ function fireCannon(battle: Battle, gun: Soldier, target: Soldier | null, wound:
   events.shots.push({ from: gun.id, kind: 'cannon', x: gun.x, z: gun.z, heading, reach });
 }
 
+function fireCanister(battle: Battle, gun: Soldier, wound: (s: Soldier) => void, events: Events) {
+  for (const s of battle.soldiers) {
+    const d = distance(gun, s);
+    if (s.side === gun.side || s.role === 'gun' || d > CANISTER.reach) continue;
+    const off = headingTo(gun, s) - gun.heading;
+    if (Math.abs(Math.atan2(Math.sin(off), Math.cos(off))) > CANISTER.spread || battle.ground.isBlocked(gun, s)) continue;
+    if (battle.random() < CANISTER.hit * (1 - CANISTER.lostWithRange * (d / CANISTER.reach)) * aimAt(battle, gun, s)) wound(s);
+  }
+  events.shots.push({ from: gun.id, kind: 'canister', x: gun.x, z: gun.z, heading: gun.heading, reach: CANISTER.reach });
+}
+
 function findTarget(battle: Battle, s: Soldier): Soldier | null {
   if (isMusketeer(s.type) && s.rank > 1) return null; // men behind the second rank have no clear shot
   const { range, minRange } = STATS[s.type];
@@ -603,7 +620,7 @@ function findTarget(battle: Battle, s: Soldier): Soldier | null {
     const d = distance(s, enemy) + ((enemy.id * 7 + s.id * 13) % 10) * 0.25;
     if (d >= bestDistance || d < minRange) continue;
     const off = headingTo(s, enemy) - s.heading;
-    if (Math.abs(Math.atan2(Math.sin(off), Math.cos(off))) > FIRING_ARC) continue;
+    if (Math.abs(Math.atan2(Math.sin(off), Math.cos(off))) > FIRING_ARC || battle.ground.isBlocked(s, enemy)) continue;
     best = enemy;
     bestDistance = d;
   }
@@ -735,23 +752,27 @@ function going(battle: Battle, s: Soldier, to: Point, remaining: number): number
   const climb = ground.rise({ x: s.x + (to.x - s.x) * reach, z: s.z + (to.z - s.z) * reach }) - ground.rise(s);
   const slope = Math.max(CLIMB.least, Math.min(CLIMB.most, 1 - climb * CLIMB.cost));
   const slowed = isMounted(s.type) ? WOODS_RIDING : s.role === 'gun' ? WOODS_HAULING : 1;
-  return slope * (slowed < 1 && ground.inWoods(s) ? slowed : 1);
+  const climbing = ground.wallsNear(s, 0.45).length ? (isMounted(s.type) || s.role === 'gun' ? CLIMBING.others : CLIMBING.foot) : 1;
+  return slope * climbing * (slowed < 1 && ground.inWoods(s) ? slowed : 1);
 }
 
-function walk(battle: Battle, s: Soldier, to: Point, dt: number, multiplier: number): boolean {
+const elbowRoom = (s: Soldier) => (s.role === 'gun' ? ELBOW_ROOM.gun : isMounted(s.type) ? ELBOW_ROOM.horse : ELBOW_ROOM.foot);
+/** Takes a man one step toward `place`, around any building in his way. Returns whether he has arrived. */
+function walk(battle: Battle, s: Soldier, place: Point, dt: number, multiplier: number): boolean {
+  const room = elbowRoom(s), end = battle.ground.outside(place, room), to = battle.ground.wayAround(s, end, room);
   const remaining = distance(s, to);
   const stride = STATS[s.role === 'crew' ? 'infantry' : s.type].speed * s.pace * multiplier * going(battle, s, to, remaining) * dt;
   if (remaining <= stride) {
     s.x = to.x;
     s.z = to.z;
-    return true;
+    return to === end;
   }
   s.heading = headingTo(s, to);
   s.x += ((to.x - s.x) / remaining) * stride;
   s.z += ((to.z - s.z) / remaining) * stride;
   const tree = battle.ground.trunkAt(s);
   if (tree) {
-    if (distance(tree, to) < 1.2) return true; // his place is where the tree stands: close enough
+    if (to === end && distance(tree, to) < 1.2) return true; // his place is where the tree stands: close enough
     // Slide around the trunk, always to the same side so he can't get stuck.
     const away = headingTo(tree, s) + 0.45;
     s.x = tree.x + Math.sin(away) * 0.85;
@@ -763,6 +784,8 @@ function walk(battle: Battle, s: Soldier, to: Point, dt: number, multiplier: num
 /** Keeps bodies from overlapping. */
 function separate(battle: Battle, grid: Grid) {
   const size = (s: Soldier) => (s.role === 'gun' ? 1 : isMounted(s.type) ? 0.8 : 0.38);
+  // The crowd can't push anyone through a wall of a house.
+  for (const s of battle.soldiers) { const { x, z } = battle.ground.outside(s, elbowRoom(s)); s.x = x; s.z = z; }
   for (const a of battle.soldiers) {
     for (const b of grid.near(a, 2)) {
       if (b.id <= a.id || (a.role === 'gun' && b.serves === a.id) || (b.role === 'gun' && a.serves === b.id)) continue;

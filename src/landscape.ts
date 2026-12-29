@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { wind } from './flags';
 import type { FogOfWar } from './fog';
-import { MAP, groundOf, randomFrom, type Ground } from './map';
+import { MAP, distance, groundOf, randomFrom, type Building, type Ground } from './map';
 import { hoop, limb, merge, paint, turned, type V3 } from './shapes';
 
 const GRASS_TUFTS = 15000;
@@ -28,7 +28,7 @@ export function buildLandscape(fog: FogOfWar, ground: Ground): Landscape {
   const surface = buildSurface(fog, ground);
   const grass = buildGrass(fog, ground);
   const snowfall = ground.spec.snowy ? buildSnowfall() : null;
-  group.add(surface, grass, ...buildTrees(fog, ground), buildRocks(fog, ground), ...(snowfall ? [snowfall] : []));
+  group.add(surface, grass, ...buildTrees(fog, ground), buildRocks(fog, ground), buildFarms(fog, ground), ...(snowfall ? [snowfall] : []));
   return { group, surface, grass, snowfall };
 }
 
@@ -148,7 +148,7 @@ function buildGrass(fog: FogOfWar, ground: Ground): THREE.InstancedMesh {
   for (let i = 0; i < mesh.count;) {
     const x = (random() * 2 - 1) * MAP.halfWidth, z = (random() * 2 - 1) * MAP.halfDepth;
     const depth = ground.woodsDepth({ x, z });
-    if (ground.iceDepth({ x, z }) < 1.02) continue;
+    if (ground.iceDepth({ x, z }) < 1.02 || ground.outside({ x, z }, 0.2).x !== x) continue;
     // Thick in patches, thinner under the trees.
     if (random() > (depth > 1 ? 0.35 : 0.4 + 0.6 * Math.sin(x * 0.19 + 2) * Math.cos(z * 0.23))) continue;
     const s = 0.75 + random() * 0.8;
@@ -248,11 +248,74 @@ function buildRocks(fog: FogOfWar, ground: Ground): THREE.InstancedMesh {
   const matrix = new THREE.Matrix4(), turn = new THREE.Quaternion();
   for (let i = 0; i < mesh.count; i++) {
     const x = (random() * 2 - 1) * MAP.halfWidth, z = (random() * 2 - 1) * MAP.halfDepth, s = 0.3 + random() * 0.9;
+    if (ground.outside({ x, z }, 1).x !== x) continue;
     matrix.compose(new THREE.Vector3(x, groundHeight(x, z), z), turn.setFromEuler(new THREE.Euler(random(), random() * 6, random())), new THREE.Vector3(s, s, s));
     mesh.setMatrixAt(i, matrix);
   }
   mesh.castShadow = mesh.receiveShadow = true;
   mesh.frustumCulled = false;
+  return mesh;
+}
+
+const box = (at: V3, size: V3, color: number) => paint(new THREE.BoxGeometry(...size).translate(...at), color);
+/** Two sloping sides that meet along the length of the building, and the wall's triangular ends below them. */
+function roof(length: number, half: number, eaves: number, height: number, color: number, ends: number): THREE.BufferGeometry[] {
+  const over = 0.45, slope = Math.atan2(height, half), side = Math.hypot(half, height) + over;
+  const gable = new THREE.ExtrudeGeometry(new THREE.Shape([new THREE.Vector2(-half, 0), new THREE.Vector2(half, 0), new THREE.Vector2(0, height)]), { depth: length, bevelEnabled: false });
+  return [
+    paint(gable.translate(0, eaves, -length / 2).rotateY(Math.PI / 2), ends),
+    ...[-1, 1].map((s) => paint(new THREE.BoxGeometry(length + over * 2, 0.22, side).translate(0, 0.1, side / 2).rotateX(slope).rotateY(s > 0 ? 0 : Math.PI).translate(0, eaves + height, 0), color)),
+  ];
+}
+const TIMBER = 0x4a3524, PLASTER = 0xd8ccb0, STONE = 0x8f897c;
+function house({ halfWidth: w, halfDepth: d }: Building): THREE.BufferGeometry[] {
+  const tall = 2.9, beam = 0.17;
+  const posts = [-w, -w / 3, w / 3, w].flatMap((x) => [-1, 1].map((s) => box([x, tall / 2, s * d], [beam, tall, beam], TIMBER)));
+  const rails = [0.95, tall - 0.08].flatMap((y) => [-1, 1].flatMap((s) => [box([0, y, s * d], [w * 2, beam, beam], TIMBER), box([s * w, y, 0], [beam, beam, d * 2], TIMBER)]));
+  const windows = [-1, 1].flatMap((s) => [-w * 0.66, w * 0.66].flatMap((x) => [
+    box([x, 1.75, s * (d + 0.01)], [0.8, 0.95, 0.1], 0x1d2329), box([x, 1.75, s * (d + 0.05)], [0.05, 0.95, 0.08], 0xe6dfcc), box([x, 1.75, s * (d + 0.05)], [0.8, 0.05, 0.08], 0xe6dfcc),
+    ...[-1, 1].map((k) => box([x + k * 0.6, 1.75, s * (d + 0.06)], [0.36, 1.02, 0.07], 0x3d5a4a)),
+  ]));
+  return [
+    box([0, tall / 2 - 0.8, 0], [w * 2, tall + 1.6, d * 2], PLASTER), box([0, -0.3, 0], [w * 2 + 0.16, 1.6, d * 2 + 0.16], STONE),
+    ...posts, ...rails, ...windows, box([0, 1.05, d + 0.03], [0.95, 2.1, 0.12], 0x5b3d26), box([0.32, 1.05, d + 0.1], [0.07, 0.07, 0.06], 0x1d1a18),
+    ...roof(w * 2, d, tall, 2.1, 0x84452f, PLASTER),
+    box([w * 0.6, tall + 1.7, -0.5], [0.75, 2.4, 0.75], STONE), box([w * 0.6, tall + 2.95, -0.5], [0.92, 0.16, 0.92], 0x6f695e),
+  ];
+}
+function barn({ halfWidth: w, halfDepth: d }: Building): THREE.BufferGeometry[] {
+  const tall = 2.7, boards = Array.from({ length: 17 }, (_, i) => -w + (i * w) / 8);
+  return [
+    box([0, tall / 2 - 0.8, 0], [w * 2, tall + 1.6, d * 2], 0x6d553a), box([0, -0.25, 0], [w * 2 + 0.2, 1.7, d * 2 + 0.2], STONE),
+    ...boards.flatMap((x) => [-1, 1].map((s) => box([x, tall / 2 + 0.3, s * d], [0.09, tall - 0.6, 0.09], 0x574229))),
+    ...[-1, 1].flatMap((s) => [box([s * 0.72, 1.15, -d - 0.05], [1.36, 2.3, 0.1], 0x4c3723), box([s * 0.72, 1.15, -d - 0.11], [1.6, 0.13, 0.05], 0x33261a)]),
+    ...roof(w * 2, d, tall, 2.5, 0x9a8250, 0x6d553a), // thatch
+  ];
+}
+
+/** Houses, barns and the dry stone walls around their yards. */
+function buildFarms(fog: FogOfWar, ground: Ground): THREE.Mesh {
+  const parts: THREE.BufferGeometry[] = [];
+  for (const building of ground.buildings) {
+    const { x, z, turn, kind } = building;
+    for (const part of kind === 'house' ? house(building) : barn(building)) parts.push(part.rotateY(turn).translate(x, groundHeight(x, z), z));
+  }
+  const random = randomFrom(31);
+  for (const { from, to } of ground.walls) {
+    // Two courses of rough stones, following the lie of the land.
+    const length = distance(from, to), turn = Math.atan2(-(to.z - from.z), to.x - from.x);
+    for (const [y, size, thick] of [[0.18, 0.75, 0.58], [0.62, 0.62, 0.48], [0.97, 0.7, 0.42]]) for (let along = 0; along < length; along += size) {
+      const t = Math.min(1, (along + size / 2) / length), x = from.x + (to.x - from.x) * t, z = from.z + (to.z - from.z) * t;
+      const shade = new THREE.Color(STONE).multiplyScalar(0.72 + random() * 0.5).getHex();
+      const stone = paint(new THREE.BoxGeometry(size * 0.97, y < 0.3 ? 0.8 : 0.42, thick * (0.88 + random() * 0.24)).rotateZ((random() - 0.5) * 0.08), shade);
+      parts.push(stone.rotateY(turn + (random() - 0.5) * 0.1).translate(x, groundHeight(x, z) + y, z));
+    }
+  }
+  const mesh = new THREE.Mesh(merge(parts), fog.apply(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92 }), {
+    color: 'diffuseColor.rgb *= 0.7 + 0.35 * noise(vec2(vField.x + vField.z, vField.y * 1.6) * 3.5) + 0.25 * noise(vField.xz * 9.0 + vField.y * 7.0);',
+    relief: ground.spec.snowy ? SNOW_CAPS : undefined,
+  }));
+  mesh.castShadow = mesh.receiveShadow = true;
   return mesh;
 }
 
