@@ -208,6 +208,8 @@ export class Field {
     this.smoke.shot(new THREE.Vector3(f.x + Math.sin(f.heading) * 1.3, f.y + (cannon ? 1.08 : 3), f.z + Math.cos(f.heading) * 1.3), f.heading, cannon);
     if (cannon) { this.army.fired(f.recruit.id); this.sound.gunshot('cannon', f.x, f.z); } else this.sound.gunshot('musket', f.x, f.z);
   }
+  /** A cannon jolts the camera only when it fires close to where you look. */
+  private feelCannon(x: number, z: number) { this.shake(0.55 * Math.max(0, 1 - Math.hypot(x - this.focus.x, z - this.focus.z) / 32) * Math.min(1, 30 / this.zoom)); }
   private shake(strength: number) { if (!STILL && !this.scenic) this.shaking = Math.max(this.shaking, strength); }
   /** Trembles after thunder, and leans in the wind while a storm blows. It moves with the zoom, so it looks the same from any height. */
   private tremble(dt: number) {
@@ -296,9 +298,11 @@ export class Field {
           this.smoke.dust(new THREE.Vector3(x, groundHeight(x, z), z), 2);
         }
         this.sound.gunshot('cannon', shot.x, shot.z);
+        this.feelCannon(shot.x, shot.z);
       } else if (cannon) {
         const x = shot.x + Math.sin(shot.heading) * shot.reach, z = shot.z + Math.cos(shot.heading) * shot.reach;
         this.army.flinch(x, z);
+        this.feelCannon(shot.x, shot.z);
         this.smoke.cannonball(muzzle, new THREE.Vector3(x, groundHeight(x, z) + 0.3, z));
         this.sound.gunshot('cannon', shot.x, shot.z);
       } else this.sound.gunshot(shooter?.recruit.type === 'riflemen' ? 'rifle' : 'musket', shot.x, shot.z);
