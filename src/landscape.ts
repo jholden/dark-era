@@ -334,7 +334,7 @@ const PANE = 0x1d2329, CHURCH_PANE = 0x20262c;
 /** Candlelight behind the window panes, which are known by their color. */
 const CANDLELIGHT = `
   if (${[PANE, CHURCH_PANE].map((hex) => { const { r, g, b } = new THREE.Color(hex); return `distance(vColor.rgb, vec3(${r.toFixed(5)}, ${g.toFixed(5)}, ${b.toFixed(5)})) < 0.0015`; }).join(' || ')})
-    totalEmissiveRadiance += vec3(1.0, 0.5, 0.16) * (0.9 + 0.8 * hash(floor(vField.xz * 0.15))) * (0.94 + 0.06 * sin(windTime * 7.0 + vField.x));`;
+    totalEmissiveRadiance += vec3(1.0, 0.36, 0.07) * (0.55 + 0.6 * hash(floor(vField.xz * 0.15))) * (0.94 + 0.06 * sin(windTime * 7.0 + vField.x));`;
 function buildFarms(fog: FogOfWar, ground: Ground, lamps: boolean): THREE.Mesh[] {
   if (!ground.buildings.length) return [];
   const parts: THREE.BufferGeometry[] = [];

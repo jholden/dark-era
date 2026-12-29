@@ -14,8 +14,8 @@ const LIGHTS: Record<Exclude<MapId, 'random'>, Light> = {
   snow: { sun: 0xe8efff, sunlight: 2.3, from: [-44, 46, -28], sky: 0xa3c0f4, bounce: 0x7b8fb2, daylight: 1.1, mist: 0xadbccf, clouds: FAIR }, // pale and cold
   lake: { sun: 0xffa27c, sunlight: 3.3, from: [-68, 27, -20], sky: 0xc2a8dc, bounce: 0x877c9c, daylight: 1, mist: 0xc9a5ab, clouds: FAIR }, // sunset on the ice
   river: { sun: 0xfff2da, sunlight: 3.7, from: [-30, 76, 24], sky: 0xbddaff, bounce: 0x5f6238, daylight: 1.15, mist: 0x9db0aa, clouds: FAIR }, // midday
-  ridge: { sun: 0xf6e4b8, sunlight: 3.7, from: [-56, 48, 20], sky: 0x93a6bd, bounce: 0x484a38, daylight: 0.85, mist: 0x7c868b, clouds: { cover: 0.64, shade: 0.4 } }, // sun breaking through a storm
-  village: { sun: 0xffa766, sunlight: 3.8, from: [-66, 30, 30], sky: 0x9fb2e2, bounce: 0x56442e, daylight: 0.95, mist: 0xa98c78, clouds: FAIR, lamps: true }, // warm evening
+  ridge: { sun: 0xeee2c4, sunlight: 3, from: [-60, 42, 20], sky: 0x8a9fbc, bounce: 0x41443a, daylight: 0.85, mist: 0x737f87, clouds: { cover: 0.66, shade: 0.4 } }, // sun breaking through a storm
+  village: { sun: 0xff9c58, sunlight: 3.4, from: [-68, 27, 30], sky: 0x8fa3dc, bounce: 0x4f3f30, daylight: 0.85, mist: 0xa98c78, clouds: FAIR, lamps: true }, // warm evening
 };
 
 /** Random maps borrow the light of one that has the same weather. */
