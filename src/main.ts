@@ -470,14 +470,6 @@ wearColors(nation);
 
 // --- Mouse and keyboard
 const canvas = $('field');
-/** A ring where you gave an order: gold to march, red to attack. */
-function ping({ clientX, clientY }: PointerEvent, attack: boolean) {
-  const ring = $('ping');
-  ring.className = '';
-  Object.assign(ring.style, { left: `${clientX}px`, top: `${clientY}px` });
-  void ring.offsetWidth; // restarts the animation
-  ring.className = attack ? 'attack' : 'march';
-}
 const dragBox = $('drag-box');
 const mouse = { x: innerWidth / 2, y: innerHeight / 2, inside: false };
 const keys = new Set<string>();
@@ -501,13 +493,11 @@ canvas.addEventListener('pointerdown', (event) => {
     const target = field.figureAt(event.clientX, event.clientY);
     if (target && target.recruit.side !== side) {
       orderSelected({ kind: 'attack', regiment: target.recruit.regiment });
-      ping(event, true);
       field.sound.order(chosen().some((f) => isMounted(f.recruit.type) || f.recruit.type === 'mercenaries') ? 'charge' : 'march', nations[side]);
     } else {
       const destination = field.groundAt(event.clientX, event.clientY);
       if (!destination) return;
       orderSelected({ kind: 'move', ...destination });
-      ping(event, false);
       field.sound.order('march', nations[side]);
     }
   }
