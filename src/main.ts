@@ -1,3 +1,4 @@
+import { DIFFICULTIES, type Difficulty } from './ai';
 import type { Figure } from './army';
 import { Field, edgePan, type Graphics } from './field';
 import { MAPS, MAP_IDS, type MapId } from './map';
@@ -31,6 +32,7 @@ let battle: BattleView | null = null; // the latest news, or null outside battle
 let nations: Record<Side, Nation> = { west: 'france', east: 'britain' };
 const groups = new Map<string, number[]>(); // Ctrl+number selections
 let fatalError = false;
+let justStarted = false;
 
 socket.onmessage = (event) => {
   const message: ServerMessage = JSON.parse(event.data);
@@ -49,13 +51,18 @@ socket.onmessage = (event) => {
     field.setScenic(false);
     field.clear();
     field.setMap(message.map);
-    field.lookAt({ x: side === 'west' ? -46 : 46, z: 2 }, 26);
+    justStarted = true;
     lastBeat = 0;
     $('role').textContent = NATIONS[nations[side]].name;
     goTo('battle');
   } else if (message.type === 'state') {
     battle = message.view;
     field.show(battle, side, nations);
+    const you = field.leader(side);
+    if (justStarted && you) {
+      field.lookAt(you, 26);
+      justStarted = false;
+    }
     const commandable = new Set(field.mine(side).map((f) => f.recruit.id));
     for (const id of selected) if (!commandable.has(id)) selected.delete(id);
     showCountdown(battle);
@@ -68,7 +75,8 @@ socket.onmessage = (event) => {
 };
 socket.onclose = () => {
   if (!fatalError) $('status').textContent = 'Connection lost. Press Ctrl+N (Cmd+N on a Mac) for a new game.';
-  for (const id of ['ready', 'computer']) $<HTMLButtonElement>(id).disabled = true;
+  $<HTMLButtonElement>('ready').disabled = true;
+  for (const [, button] of difficultyButtons) button.disabled = true;
   if (battle && !battle.winner) showResult('Connection lost', 'Press Ctrl+N (Cmd+N on a Mac) for a new game.');
   $('rematch').hidden = true;
 };
@@ -152,6 +160,9 @@ const nationButtons = Object.entries(NATIONS).map(([id, { name }]) =>
   [id, choice('nations', name, () => { nation = id as Nation; showSlots(); })] as const);
 const mapButtons = MAP_IDS.map((id) => [id, choice('maps', MAPS[id].name, () => send({ type: 'chooseMap', map: id }))] as const);
 
+const DIFFICULTY_NAMES: Record<Difficulty, string> = { easy: 'Easy', medium: 'Medium', hard: 'Hard', idle: 'Does nothing' };
+const difficultyButtons = DIFFICULTIES.map((id) => [id, choice('computer', DIFFICULTY_NAMES[id], () => send({ type: 'addComputer', difficulty: id }))] as const);
+
 const slotButtons = loadout.map((_, i) => choice('slots', '', () => { loadout[i] = null; showSlots(); }));
 const kindButtons = SLOT_TYPES.map((type) => {
   const button = Object.assign(document.createElement('button'), { type: 'button', className: 'kind' });
@@ -188,7 +199,6 @@ $('join').onsubmit = (event) => {
   if (invite.protocol === 'http:' && invite.searchParams.has('room')) location.href = invite.href;
   else $('status').textContent = 'That is not a Dark Era invite.';
 };
-$('computer').onclick = () => send({ type: 'addComputer' });
 $('ready').onclick = () => send({ type: 'ready', nation, loadout });
 $('rematch').onclick = () => send({ type: 'rematch' });
 
@@ -202,10 +212,14 @@ function showLobby(lobby: Extract<ServerMessage, { type: 'lobby' }>) {
     button.setAttribute('aria-pressed', String(id === map));
     button.disabled = !lobby.host || ready || lobby.opponentNation !== null;
   }
-  $('computer').hidden = $('friend').hidden = lobby.opponent !== 'none';
+  for (const [id, button] of difficultyButtons) {
+    button.setAttribute('aria-pressed', String(id === lobby.difficulty));
+    button.disabled = ready || lobby.opponent === 'human';
+  }
+  $('friend').hidden = lobby.opponent !== 'none';
   $('status').textContent = lobby.opponent === 'none'
-    ? cameFromFailedJoin ? "Couldn't reach that game. Check the invite, and that your friend's game is open." : 'Waiting for an opponent.'
-    : lobby.opponent === 'computer' ? 'You are fighting the computer. Press Ready to start.'
+    ? cameFromFailedJoin ? "Couldn't reach that game. Check the invite, and that your friend's game is open." : 'Pick a difficulty, or play with a friend.'
+    : lobby.opponent === 'computer' ? lobby.difficulty === 'idle' ? 'The enemy army will stand still. Press Ready to start.' : 'You are fighting the computer. Press Ready to start.'
     : lobby.opponentNation ? `Your opponent is ready as ${NATIONS[lobby.opponentNation].name}.`
     : ready ? 'Waiting for your opponent to get ready.' : `Your opponent is here.${lobby.host ? '' : ' They choose the battlefield.'}`;
   if (!$('lobby').hidden) showSlots();

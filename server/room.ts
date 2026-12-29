@@ -1,5 +1,5 @@
 import type { WebSocket } from 'ws';
-import { AI_LOADOUTS, commandArmy } from '../src/ai';
+import { DIFFICULTIES, commandArmy, pickArmy, thinksNow, type Difficulty } from '../src/ai';
 import { FORMATIONS } from '../src/formation';
 import { MAP_IDS, type MapId } from '../src/map';
 import { NATIONS, POSES, poseOf, type BattleView, type ClientMessage, type Nation, type ServerMessage } from '../src/protocol';
@@ -8,7 +8,6 @@ import {
   type Battle, type Command, type Events, type Loadout, type Side,
 } from '../src/sim';
 
-const TICKS_PER_AI_DECISION = 10;
 const QUIET: Events = { shots: [], deaths: [], clashes: [] };
 
 interface Player {
@@ -24,6 +23,7 @@ export class Room {
   private timer: NodeJS.Timeout | undefined;
   private ticks = 0;
   private map: MapId = 'forest';
+  private difficulty: Difficulty = 'medium'; // of the computer, if one is playing
 
   get isEmpty() { return !this.players.some((p) => p.socket); }
 
@@ -69,8 +69,10 @@ export class Room {
     if (this.battle) return;
 
     if (message.type === 'addComputer') {
-      if (this.opponentOf(player)) return;
-      this.players.push({ socket: null, side: otherSide(player.side), choice: null, introduced: new Set() });
+      const opponent = this.opponentOf(player);
+      if (opponent?.socket || player.choice || !DIFFICULTIES.includes(message.difficulty)) return;
+      this.difficulty = message.difficulty; // choosing again changes it
+      if (!opponent) this.players.push({ socket: null, side: otherSide(player.side), choice: null, introduced: new Set() });
       this.sendLobby();
     } else if (message.type === 'chooseMap') {
       const armiesChosen = this.players.some((p) => p.choice);
@@ -89,7 +91,7 @@ export class Room {
       if (opponent && !opponent.socket) {
         opponent.choice = {
           nation: (Object.keys(NATIONS) as Nation[]).find((n) => n !== message.nation)!,
-          loadout: AI_LOADOUTS[Math.floor(Math.random() * AI_LOADOUTS.length)],
+          loadout: pickArmy(this.difficulty),
         };
       }
       this.sendLobby();
@@ -110,8 +112,8 @@ export class Room {
   }
 
   private tick() {
-    if (this.battle!.countdown === 0 && this.ticks++ % TICKS_PER_AI_DECISION === 0) {
-      for (const p of this.players) if (!p.socket) commandArmy(this.battle!, p.side);
+    if (this.battle!.countdown === 0 && thinksNow(this.difficulty, this.ticks++, TICK)) {
+      for (const p of this.players) if (!p.socket) commandArmy(this.battle!, p.side, this.difficulty);
     }
     const events = step(this.battle!, TICK);
     if (this.battle!.winner) this.endBattle(events);
@@ -133,7 +135,7 @@ export class Room {
       send(p, {
         type: 'lobby', side: p.side, ready: p.choice !== null,
         opponent: !opponent ? 'none' : opponent.socket ? 'human' : 'computer', opponentNation: opponent?.choice?.nation ?? null,
-        map: this.map, host: p === this.players[0],
+        difficulty: opponent && !opponent.socket ? this.difficulty : null, map: this.map, host: p === this.players[0],
       });
     }
   }

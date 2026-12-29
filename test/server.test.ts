@@ -92,7 +92,7 @@ it('plays a match against the computer', async () => {
   const a = connect('solo1');
   await a.until('lobby');
   a.send({ type: 'chooseMap', map: 'lake' });
-  a.send({ type: 'addComputer' });
+  a.send({ type: 'addComputer', difficulty: 'medium' });
   await a.until('lobby', (m) => m.opponent === 'computer' && m.map === 'lake');
   a.send({ type: 'ready', nation: 'britain', loadout: army });
   const start = await a.until('start');

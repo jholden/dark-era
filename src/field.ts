@@ -124,7 +124,7 @@ export class Field {
   }
 
   lookAt(p: Point, zoom?: number) {
-    this.focus = { ...p };
+    this.focus = { x: p.x, z: p.z };
     if (zoom) this.zoom = this.zoomGoal = zoom;
   }
   /** Slowly circles the scene, for the title screen. */

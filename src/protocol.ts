@@ -1,3 +1,4 @@
+import type { Difficulty } from './ai';
 import type { MapId, Point } from './map';
 import type { Command, Loadout, Role, Shot, Side, Soldier, UnitType } from './sim';
 
@@ -27,13 +28,13 @@ export interface BattleView {
 
 export type ClientMessage =
   | { type: 'chooseMap'; map: MapId }
-  | { type: 'addComputer' }
+  | { type: 'addComputer'; difficulty: Difficulty }
   | { type: 'ready'; nation: Nation; loadout: Loadout }
   | { type: 'command'; ids: number[]; command: Command }
   | { type: 'rematch' };
 
 export type ServerMessage =
-  | { type: 'lobby'; side: Side; ready: boolean; opponent: 'none' | 'human' | 'computer'; opponentNation: Nation | null; map: MapId; host: boolean }
+  | { type: 'lobby'; side: Side; ready: boolean; opponent: 'none' | 'human' | 'computer'; opponentNation: Nation | null; difficulty: Difficulty | null; map: MapId; host: boolean }
   | { type: 'start'; side: Side; nations: Record<Side, Nation>; map: MapId }
   | { type: 'state'; view: BattleView }
   | { type: 'error'; message: string; fatal: boolean };

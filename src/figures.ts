@@ -95,8 +95,8 @@ const LANCE: Record<FigurePose, Hold> = (() => {
   };
 })();
 
-/** Where a flag's cloth meets its pole, relative to the bearer's feet (or his horse's). */
-export const FLAG_TOP: Record<'foot' | 'horse', V3> = { foot: [-0.02, 3.72, 0.27], horse: [-0.02, 4.47, 0.27] };
+/** Where a flag's cloth meets its pole, relative to the bearer. */
+export const FLAG_TOP: V3 = [-0.02, 3.72, 0.27];
 const POLE_LENGTH = 2.95;
 
 const along = (hold: Hold, distance: number): V3 =>
@@ -326,7 +326,7 @@ function legs(u: Outfit, feet: { left: V3; right: V3 }): THREE.BufferGeometry[] 
 
 // --- Horses
 
-const SADDLE = 0.75; // how much higher a rider sits than a man stands
+export const SADDLE = 0.75; // how much higher a rider sits than a man stands
 interface Stance { front: [V3, V3]; hind: [V3, V3] }
 const STANCES: Record<'stand' | 'reach' | 'gather', Stance> = {
   stand: { front: [[0.17, 0.09, 0.52], [-0.17, 0.09, 0.5]], hind: [[0.18, 0.09, -0.78], [-0.18, 0.09, -0.74]] },
@@ -365,14 +365,21 @@ function horse(u: Outfit, stance: Stance): THREE.BufferGeometry[] {
     ...leg([0.17, 1.26, -0.68], stance.hind[0], [0, 0, -1]), ...leg([-0.17, 1.26, -0.68], stance.hind[1], [0, 0, -1]),
   ];
 }
-function riderLegs(u: Outfit): THREE.BufferGeometry[] {
-  return [1, -1].flatMap((s) => [
-    limb([[s * 0.09, 0.9, -0.05], [s * 0.27, 0.88, 0.12], [s * 0.36, 0.7, 0.24]], [0.1, 0.094, 0.07], u.legs, { rings: 9 }),
-    limb([[s * 0.36, 0.72, 0.24], [s * 0.38, 0.5, 0.17], [s * 0.38, 0.3, 0.1]], [0.074, 0.072, 0.05], u.boots, { rings: 8 }),
-    limb([[s * 0.38, 0.27, 0.07], [s * 0.38, 0.26, 0.26]], [0.046, 0.035], u.boots, { rings: 4 }),
-  ]);
+function riderLegs(u: Outfit, fallen: boolean): THREE.BufferGeometry[] {
+  return [1, -1].flatMap((s) => {
+    // In the saddle, or sprawled on the ground.
+    const [hip, thigh, knee, calf, ankle]: V3[] = fallen
+      ? [[s * 0.09, 0.9, 0], [s * 0.13, 0.7, 0.04], [s * 0.18, 0.5, s > 0 ? 0.05 : 0.16], [s * 0.2, 0.3, 0.05], [s * 0.21, 0.11, 0]]
+      : [[s * 0.09, 0.9, -0.05], [s * 0.27, 0.88, 0.12], [s * 0.36, 0.7, 0.24], [s * 0.38, 0.5, 0.17], [s * 0.38, 0.3, 0.1]];
+    return [
+      limb([hip, thigh, knee], [0.1, 0.094, 0.07], u.legs, { rings: 9 }),
+      limb([knee, calf, ankle], [0.074, 0.072, 0.05], u.boots, { rings: 8 }),
+      limb([[ankle[0], ankle[1] - 0.03, ankle[2] - 0.03], [ankle[0], ankle[1] - 0.04, ankle[2] + 0.16]], [0.046, 0.035], u.boots, { rings: 4 }),
+    ];
+  });
 }
 
+/** A mounted man is sculpted without his horse, so that he can fall off it. */
 export function sculptFigure(nation: Nation, kind: FigureKind, look = 0): THREE.BufferGeometry {
   const u = outfitFor(nation, kind, look);
   const flag = kind === 'infantryFlag' || kind === 'cavalryFlag';
@@ -382,9 +389,16 @@ export function sculptFigure(nation: Nation, kind: FigureKind, look = 0): THREE.
     const tool = flag ? flagPole(hold, nation) : kind === 'lancers' ? lance(hold) : isRider(kind) ? saber(hold) : kind === 'crew' ? rammer(hold) : musket(hold);
     const streaming = pose === 'charge'; // strides are added on top of other poses, so they must not move the cape
     const man = [...upperBody(u, hold, nation, kind === 'infantry', streaming), ...tool];
-    if (!isRider(kind)) return merge([...man, ...legs(u, FEET[pose])]);
+    return merge([...man, ...(isRider(kind) ? riderLegs(u, pose === 'fallen') : legs(u, FEET[pose]))]);
+  }));
+}
+
+/** The horse for a mounted man, with the same list of poses as its rider. */
+export function sculptHorse(nation: Nation, kind: FigureKind, look = 0): THREE.BufferGeometry {
+  const u = outfitFor(nation, kind, look);
+  return posable(FIGURE_POSES.map((pose) => {
     const stance = pose === 'strideLeft' ? 'reach' : pose === 'strideRight' || pose === 'fallen' ? 'gather' : 'stand';
-    return merge([merge([...man, ...riderLegs(u)]).translate(0, SADDLE, 0), ...horse(u, STANCES[stance])]);
+    return merge(horse(u, STANCES[stance]));
   }));
 }
 

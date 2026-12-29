@@ -1,6 +1,6 @@
 // Draws and animates every man, horse, gun and flag. The fallen stay where they drop.
 import * as THREE from 'three';
-import { FIGURE_POSES, FLAG_TOP, LOOKS, sculptFigure, sculptGun, type FigureKind } from './figures';
+import { FIGURE_POSES, FLAG_TOP, LOOKS, SADDLE, isRider, sculptFigure, sculptGun, sculptHorse, type FigureKind } from './figures';
 import { FLAGS, makeFlagMesh, wind } from './flags';
 import type { FogOfWar } from './fog';
 import { groundHeight, selectionRing } from './landscape';
@@ -12,6 +12,9 @@ const CAPACITY = 210; // men who share one look
 const FEW = 110;
 const FAR_DETAIL = 0.42;
 const FALL_SECONDS = 0.75;
+const HORSE_FALL_SECONDS = 1.1;
+const HORSE_LIES_SECONDS = 2.5; // before it starts to sink
+const HORSE_SINKS_SECONDS = 12;
 const BLENDED = FIGURE_POSES.length - 1;
 const poseSlot = (pose: (typeof FIGURE_POSES)[number]) => FIGURE_POSES.indexOf(pose) - 1; // -1 is the base pose
 const LEFT = poseSlot('strideLeft'), RIGHT = poseSlot('strideRight'), FALLEN = poseSlot('fallen');
@@ -42,7 +45,8 @@ export interface Figure {
   flag: { mesh: THREE.InstancedMesh; slot: number } | null;
 }
 type Kind = FigureKind | 'gun';
-interface Squad { person: THREE.InstancedBufferAttribute; mesh: THREE.InstancedMesh; near: THREE.BufferGeometry; far: THREE.BufferGeometry; used: number }
+interface Model { mesh: THREE.InstancedMesh; near: THREE.BufferGeometry; far: THREE.BufferGeometry }
+interface Squad extends Model { person: THREE.InstancedBufferAttribute; horse: Model | null; used: number }
 
 export class Army {
   readonly group = new THREE.Group();
@@ -79,28 +83,41 @@ export class Army {
   }
 
   private muster(nation: Nation, kind: Kind, look: number): Squad {
-    const sculpt = () => (kind === 'gun' ? sculptGun(nation) : sculptFigure(nation, kind, look));
-    const near = sculpt(), far = withDetail(FAR_DETAIL, sculpt);
     const capacity = kind === 'infantry' ? CAPACITY : FEW;
     const person = new THREE.InstancedBufferAttribute(new Float32Array(capacity * 4).fill(1), 4);
-    near.setAttribute('person', person);
-    far.setAttribute('person', person);
-    const material = this.fog.apply(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.7 }), { figure: true });
-    const mesh = new THREE.InstancedMesh(far, material, capacity);
-    mesh.setColorAt(0, new THREE.Color(1, 1, 1));
-    if (kind !== 'gun') mesh.setMorphAt(0, { morphTargetInfluences: new Array(BLENDED).fill(0) } as unknown as THREE.Mesh);
-    mesh.count = 0;
-    mesh.castShadow = mesh.receiveShadow = true;
-    mesh.frustumCulled = false;
-    this.group.add(mesh);
-    const squad = { person, mesh, near, far, used: 0 };
+    const model = (sculpt: () => THREE.BufferGeometry): Model => {
+      const near = sculpt(), far = withDetail(FAR_DETAIL, sculpt);
+      near.setAttribute('person', person);
+      far.setAttribute('person', person);
+      const material = this.fog.apply(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.7 }), { figure: true });
+      const mesh = new THREE.InstancedMesh(far, material, capacity);
+      mesh.setColorAt(0, new THREE.Color(1, 1, 1));
+      if (kind !== 'gun') mesh.setMorphAt(0, { morphTargetInfluences: new Array(BLENDED).fill(0) } as unknown as THREE.Mesh);
+      mesh.count = 0;
+      mesh.castShadow = mesh.receiveShadow = true;
+      mesh.frustumCulled = false;
+      this.group.add(mesh);
+      return { mesh, near, far };
+    };
+    const squad: Squad = {
+      ...model(() => (kind === 'gun' ? sculptGun(nation) : sculptFigure(nation, kind, look))),
+      horse: kind !== 'gun' && isRider(kind) ? model(() => sculptHorse(nation, kind, look)) : null,
+      person, used: 0,
+    };
     this.squads.set([nation, kind, look].join(' '), squad);
     return squad;
+  }
+  private *models(): Generator<Model> {
+    for (const squad of this.squads.values()) {
+      yield squad;
+      if (squad.horse) yield squad.horse;
+    }
   }
 
   clear() {
     this.figures.clear();
-    for (const squad of this.squads.values()) squad.used = squad.mesh.count = 0;
+    for (const squad of this.squads.values()) squad.used = 0;
+    for (const { mesh } of this.models()) mesh.count = 0;
     for (const flag of this.flags.values()) flag.used = flag.mesh.count = 0;
   }
 
@@ -115,11 +132,13 @@ export class Army {
     const look = kind === 'gun' ? 0 : mix % LOOKS[kind];
     const squad = this.squads.get([nation, kind, look].join(' ')) ?? this.muster(nation, kind, look);
     const slot = squad.used++;
-    squad.mesh.count = squad.used;
     // Slightly different shades, so a rank doesn't look like copies.
     const shade = 0.86 + ((recruit.id * 37) % 23) / 100;
-    squad.mesh.setColorAt(slot, new THREE.Color(shade, shade * (0.98 + ((recruit.id * 13) % 5) / 100), shade * 0.98));
-    squad.mesh.instanceColor!.needsUpdate = true;
+    for (const model of squad.horse ? [squad, squad.horse] : [squad]) {
+      model.mesh.count = squad.used;
+      model.mesh.setColorAt(slot, new THREE.Color(shade, shade * (0.98 + ((recruit.id * 13) % 5) / 100), shade * 0.98));
+      model.mesh.instanceColor!.needsUpdate = true;
+    }
     const hair = HAIR_COLORS[(mix >> 5) % HAIR_COLORS.length];
     squad.person.setXYZW(slot, hair.r, hair.g, hair.b, SKIN_TONES[(mix >> 9) % SKIN_TONES.length]);
     squad.person.needsUpdate = true;
@@ -169,7 +188,7 @@ export class Army {
   }
 
   animate(dt: number, selected: Set<number>, closeUp: boolean, side: Side) {
-    for (const squad of this.squads.values()) squad.mesh.geometry = closeUp ? squad.near : squad.far;
+    for (const model of this.models()) model.mesh.geometry = closeUp ? model.near : model.far;
     let rings = 0, shaded = 0;
     for (const f of this.figures.values()) {
       if (f.settled) continue;
@@ -195,7 +214,7 @@ export class Army {
     if (this.rings.instanceColor) this.rings.instanceColor.needsUpdate = true;
     this.contact.count = shaded;
     this.contact.instanceMatrix.needsUpdate = true;
-    for (const { mesh } of this.squads.values()) {
+    for (const { mesh } of this.models()) {
       mesh.instanceMatrix.needsUpdate = true;
       if (mesh.morphTexture) mesh.morphTexture.needsUpdate = true;
     }
@@ -205,7 +224,8 @@ export class Army {
   private move(f: Figure, dt: number) {
     if (f.deadFor !== null) {
       f.deadFor += dt;
-      if (f.deadFor > FALL_SECONDS + 0.4) f.settled = true;
+      const done = f.squad.horse ? HORSE_FALL_SECONDS + HORSE_LIES_SECONDS + HORSE_SINKS_SECONDS : FALL_SECONDS;
+      if (f.deadFor > done + 0.4) f.settled = true;
     } else {
       const blend = 1 - Math.exp(-dt * 9);
       const dx = (f.toX - f.x) * blend, dz = (f.toZ - f.z) * blend;
@@ -235,12 +255,12 @@ export class Army {
   }
 
   private place(f: Figure) {
-    const { mesh } = f.squad;
-    const mounted = isMounted(f.recruit.type);
+    const { mesh, horse } = f.squad;
     const size = f.recruit.height;
     if (!f.visible || Number.isNaN(f.x)) {
       matrix.makeScale(0, 0, 0);
       mesh.setMatrixAt(f.slot, matrix);
+      horse?.mesh.setMatrixAt(f.slot, matrix);
       f.flag?.mesh.setMatrixAt(f.flag.slot, matrix);
       return;
     }
@@ -253,33 +273,54 @@ export class Army {
     let fallen = 0;
     if (f.deadFor === null) {
       const moving = Math.min(1, f.speed / 1.5);
-      position.y += Math.abs(Math.cos(f.stride)) * moving * (mounted ? 0.14 : 0.035);
+      position.y += Math.abs(Math.cos(f.stride)) * moving * (horse ? 0.14 : 0.035);
       // Lean into a run, and rock with the gallop.
-      const pitch = mounted ? Math.sin(f.stride + 0.8) * 0.05 * moving : f.speed * 0.012;
+      const pitch = horse ? Math.sin(f.stride + 0.8) * 0.05 * moving : f.speed * 0.012;
       turn.multiply(tip.setFromAxisAngle(SIDEWAYS, pitch));
+      matrix.compose(position, turn, scale.setScalar(size));
+      if (horse) {
+        horse.mesh.setMatrixAt(f.slot, matrix);
+        matrix.multiply(IN_SADDLE);
+      }
     } else {
+      if (horse) this.placeFallenHorse(f, horse, size);
       const t = Math.min(1, f.deadFor / FALL_SECONDS);
-      fallen = t * t * (1 + 0.12 * Math.sin(t * Math.PI)); // speeds up like a real fall
-      const axis = mounted ? FORWARD : SIDEWAYS;
-      const angle = (mounted ? 1.45 : -Math.PI / 2 * f.fallBack) * Math.min(1, fallen);
-      turn.multiply(tip.setFromAxisAngle(axis, angle));
-      position.y += (mounted ? 0.3 : 0.15) * Math.min(1, fallen);
+      fallen = Math.min(1, t * t * (1 + 0.12 * Math.sin(t * Math.PI))); // speeds up like a real fall
+      turn.setFromAxisAngle(UP, f.heading).multiply(tip.setFromAxisAngle(SIDEWAYS, (-Math.PI / 2) * f.fallBack * fallen));
+      position.set(f.x, f.y + 0.15 * fallen, f.z);
+      if (horse) {
+        // He is thrown clear on the far side from where his horse goes down.
+        const clear = 1.7 * Math.min(1, t * 1.15);
+        position.x += Math.cos(f.heading) * clear;
+        position.z -= Math.sin(f.heading) * clear;
+        position.y = groundHeight(position.x, position.z) + 0.15 * fallen + SADDLE * size * (1 - t * t);
+      }
+      matrix.compose(position, turn, scale.setScalar(size));
     }
-    matrix.compose(position, turn, scale.setScalar(size));
     mesh.setMatrixAt(f.slot, matrix);
-    if (mesh.morphTexture) {
-      const weights = mesh.morphTexture.source.data.data as unknown as Float32Array;
+    for (const model of horse ? [mesh, horse.mesh] : [mesh]) {
+      if (!model.morphTexture) continue;
+      const weights = model.morphTexture.source.data.data as unknown as Float32Array;
       const at = (BLENDED + 1) * f.slot;
       let total = 0;
       for (let i = 0; i < BLENDED; i++) { weights[at + 1 + i] = f.weights[i]; total += f.weights[i]; }
       weights[at] = 1 - total;
     }
-    if (f.flag) this.placeFlag(f, f.flag, size, mounted, Math.min(1, fallen));
+    if (f.flag) this.placeFlag(f.flag, size, fallen);
+  }
+
+  /** The horse goes down on its side, lies a moment, then sinks slowly out of sight. */
+  private placeFallenHorse(f: Figure, horse: Model, size: number) {
+    const t = Math.min(1, f.deadFor! / HORSE_FALL_SECONDS);
+    const sunk = THREE.MathUtils.clamp((f.deadFor! - HORSE_FALL_SECONDS - HORSE_LIES_SECONDS) / HORSE_SINKS_SECONDS, 0, 1);
+    turn.setFromAxisAngle(UP, f.heading).multiply(tip.setFromAxisAngle(FORWARD, 1.45 * t * t));
+    position.set(f.x, f.y + 0.3 * t * t - sunk * 1.6, f.z);
+    horse.mesh.setMatrixAt(f.slot, horseMatrix.compose(position, turn, scale.setScalar(sunk < 1 ? size : 0)));
   }
 
   /** The cloth streams downwind whichever way its bearer faces. */
-  private placeFlag(f: Figure, flag: NonNullable<Figure['flag']>, size: number, mounted: boolean, fallen: number) {
-    position.fromArray(FLAG_TOP[mounted ? 'horse' : 'foot']).applyMatrix4(matrix);
+  private placeFlag(flag: NonNullable<Figure['flag']>, size: number, fallen: number) {
+    position.fromArray(FLAG_TOP).applyMatrix4(matrix);
     const { x, y } = wind.direction.value;
     turn.setFromAxisAngle(UP, Math.atan2(-y, x));
     if (fallen > 0) {
@@ -300,6 +341,7 @@ function contactMaterial() {
   });
 }
 const UP = new THREE.Vector3(0, 1, 0), SIDEWAYS = new THREE.Vector3(1, 0, 0), FORWARD = new THREE.Vector3(0, 0, 1);
-const matrix = new THREE.Matrix4(), flagMatrix = new THREE.Matrix4();
+const matrix = new THREE.Matrix4(), flagMatrix = new THREE.Matrix4(), horseMatrix = new THREE.Matrix4();
+const IN_SADDLE = new THREE.Matrix4().makeTranslation(0, SADDLE, 0);
 const position = new THREE.Vector3(), scale = new THREE.Vector3();
 const turn = new THREE.Quaternion(), tip = new THREE.Quaternion();

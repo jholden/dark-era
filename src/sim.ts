@@ -69,6 +69,9 @@ export const SLOTS = 8;
 export const MOST_BATTERIES = 2;
 export const COUNTDOWN_SECONDS = 5;
 export const LEADER_HP = 16;
+/** Where each army starts from: opposite corners of the map. */
+export const CORNER: Record<Side, Point> = { west: { x: -MAP.halfWidth, z: -MAP.halfDepth }, east: { x: MAP.halfWidth, z: MAP.halfDepth } };
+const CORNER_DISTANCE = Math.hypot(MAP.halfWidth, MAP.halfDepth);
 export const TICK = 0.1;
 export const RELOAD_SECONDS = 4;
 export const DRILL_SECONDS = 0.7; // to go from marching to ready, and from ready to aim
@@ -119,26 +122,30 @@ export function createBattle(loadouts: Record<Side, Loadout>, seed = 1, map: Map
   const battle = emptyBattle(seed, map);
   battle.countdown = COUNTDOWN_SECONDS;
   for (const side of ['west', 'east'] as const) {
-    const rearward = side === 'west' ? -1 : 1;
-    let x = rearward * 38;
-    // Infantry in front, then horsemen, then guns, two regiments to a row, with the general behind them all.
+    // Each army waits in its own corner of the forest, facing the middle of the map.
+    const toCorner = { x: CORNER[side].x / CORNER_DISTANCE, z: CORNER[side].z / CORNER_DISTANCE };
+    const heading = headingTo(CORNER[side], { x: 0, z: 0 });
+    let back = 0;
+    while (battle.ground.woodsDepth({ x: toCorner.x * back, z: toCorner.z * back }) < 1.08) back++;
+    // Infantry in front, then horsemen, then guns, with the general behind them all.
     const slots = loadouts[side].filter((slot) => slot !== null);
-    for (const wanted of [['infantry'], ['sabers', 'lancers'], ['artillery']]) {
-      const types = slots.filter((slot) => wanted.includes(slot));
-      for (let i = 0; i < types.length; i += 2) {
-        const row = types.slice(i, i + 2);
-        row.forEach((type, k) => addRegiment(battle, side, type, x, (k - (row.length - 1) / 2) * 25));
-        x += rearward * (types[i] === 'infantry' ? 3 : 4.5);
+    for (const type of SLOT_TYPES) {
+      for (const _ of slots.filter((slot) => slot === type)) {
+        addRegiment(battle, side, type, toCorner.x * back, toCorner.z * back, heading);
+        back += type === 'infantry' ? 2.6 : 3.6;
       }
     }
-    const [leader] = addRegiment(battle, side, 'general', x + rearward * 3, 0);
+    back = Math.min(back + 3, CORNER_DISTANCE - 9);
+    const [leader] = addRegiment(battle, side, 'general', toCorner.x * back, toCorner.z * back, heading);
     battle.leaders[side] = leader;
   }
   updateSight(battle);
   return battle;
 }
 
-export function addRegiment(battle: Battle, side: Side, type: UnitType, x: number, z: number): Soldier[] {
+export function addRegiment(
+  battle: Battle, side: Side, type: UnitType, x: number, z: number, heading = side === 'west' ? Math.PI / 2 : -Math.PI / 2,
+): Soldier[] {
   const id = battle.regiments.size + 1;
   const size = STATS[type].men + 1;
   battle.regiments.set(id, { id, side, type, size, morale: 100, routing: false, calmFor: 99 });
@@ -148,7 +155,6 @@ export function addRegiment(battle: Battle, side: Side, type: UnitType, x: numbe
     ...Array.from({ length: STATS[type].men }, (): Role => (type === 'artillery' ? 'crew' : type === 'general' ? 'guard' : 'soldier')),
     'flag',
   ];
-  const heading = side === 'west' ? Math.PI / 2 : -Math.PI / 2;
   const men = roles.map((role): Soldier => ({
     id: battle.soldiers.reduce((max, s) => Math.max(max, s.id), 0) + 1,
     side, type, role, regiment: id, x, z, heading,
@@ -168,6 +174,14 @@ export function addRegiment(battle: Battle, side: Side, type: UnitType, x: numbe
     if (s.goal) { s.x = s.goal.x; s.z = s.goal.z; s.heading = s.goal.heading; s.goal = null; }
   }
   attend(battle, true);
+  // Nobody starts inside a tree.
+  for (const s of men) {
+    const tree = battle.ground.trunkAt(s);
+    if (!tree) continue;
+    const away = headingTo(tree, s);
+    s.x = tree.x + Math.sin(away) * 0.9;
+    s.z = tree.z + Math.cos(away) * 0.9;
+  }
   return men;
 }
 

@@ -33,7 +33,7 @@ describe('armies', () => {
     expect(isValidLoadout(slots('artillery', 'artillery', 'artillery'))).toBe(false);
     expect(isValidLoadout(null)).toBe(false);
   });
-  it('starts every man in the open with a general, his guards, and one flag to a regiment', () => {
+  it('starts each army in the woods with a general, his guards, and one flag to a regiment', () => {
     for (const map of MAP_IDS) for (const type of ['infantry', 'lancers'] as const) {
       const battle = createBattle({ west: Array(8).fill(type), east: slots('artillery', 'artillery', 'sabers') as never }, 3, map);
       expect(battle.regiments.size).toBe(13);
@@ -43,7 +43,9 @@ describe('armies', () => {
         expect(battle.soldiers.filter((s) => s.side === side && s.role === 'guard')).toHaveLength(8);
       }
       expect(new Set(battle.soldiers.map((s) => s.id)).size).toBe(battle.soldiers.length);
-      expect(battle.soldiers.filter((s) => battle.ground.inWoods(s))).toHaveLength(0);
+      for (const leader of Object.values(battle.leaders)) expect(battle.ground.inWoods(leader)).toBe(true);
+      expect(battle.leaders.west!.x * battle.leaders.east!.x).toBeLessThan(0);
+      expect(battle.leaders.west!.z * battle.leaders.east!.z).toBeLessThan(0);
     }
   });
   it('waits for the countdown before anyone moves', () => {
