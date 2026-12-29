@@ -44,7 +44,8 @@ export interface Figure {
   pose: Pose;
   routing: boolean;
   atWill: boolean;
-  kneeling: boolean;
+  kneeling: boolean; // in the front rank of a square
+  covering: boolean; // in the rank behind it, musket leveled
   visible: boolean;
   weights: Float32Array;
   horse: { weights: Float32Array; motion: Motion } | null;
@@ -116,7 +117,7 @@ function tumble(f: Figure, fall: Fall, dt: number) {
     fall.tiltSpeed = fall.tiltSpeed > 1.2 ? -fall.tiltSpeed * 0.2 : 0;
   }
 }
-const KNEELS: Pose[] = ['march', 'ready', 'empty'];
+const AT_REST: Pose[] = ['march', 'ready', 'empty'];
 const TRAIL_UP = 0.2; // how far a gun tips when its crew lifts the trail
 const loadingStep = (f: Figure) => (f.recruit.role === 'crew' || f.loading > RAM_AT ? RAM_UP : f.loading > POUR_AT ? POUR : BITE);
 /** The beaten army throws itself toward its own edge of the map. */
@@ -252,7 +253,7 @@ export class Army {
     }
     this.figures.set(recruit.id, {
       recruit, nation, squad, slot, flag, x: NaN, y: 0, z: 0, heading: 0, toX: 0, toZ: 0, toHeading: 0, pose: 'march',
-      routing: false, atWill: false, kneeling: false, visible: false, weights: new Float32Array(BLENDED),
+      routing: false, atWill: false, kneeling: false, covering: false, visible: false, weights: new Float32Array(BLENDED),
       horse: squad.horse && { weights: new Float32Array(HORSE_WEIGHTS), motion: { cycle: (recruit.id * 0.37) % 1, rise: 0, pitch: 0 } }, flagTurn: NaN, stride: recruit.id * 1.7, speed: 0,
       deadFor: null, fall: null, horseAt: null, settled: false, recoil: 0, loading: 0, lifted: 0, kick: 0,
     });
@@ -260,10 +261,10 @@ export class Army {
 
   report(men: Sighting[]) {
     for (const figure of this.figures.values()) if (figure.deadFor === null) figure.visible = false;
-    for (const [id, x, z, heading, pose, routing, atWill, kneeling] of men) {
+    for (const [id, x, z, heading, pose, routing, atWill, duty] of men) {
       const f = this.figures.get(id)!;
       if (Number.isNaN(f.x) || Math.hypot(f.x - x, f.z - z) > 8) { f.x = x; f.z = z; f.heading = heading; }
-      Object.assign(f, { toX: x, toZ: z, toHeading: heading, pose: POSES[pose], routing: routing === 1, atWill: atWill === 1, kneeling: kneeling === 1, visible: true });
+      Object.assign(f, { toX: x, toZ: z, toHeading: heading, pose: POSES[pose], routing: routing === 1, atWill: atWill === 1, kneeling: duty === 1, covering: duty === 2, visible: true });
     }
   }
 
@@ -360,7 +361,7 @@ export class Army {
     const swing = Math.sin(f.stride) * moving;
     // He holds his aim for a moment after firing, while the kick passes, before he starts to reload.
     f.loading = f.pose === 'reload' && f.kick === 0 ? f.loading + dt : 0;
-    const pose = CREW_WORK[f.pose] ?? (f.kneeling && (f.kick > 0 || f.pose === 'aim') ? KNEEL_AIM : f.kneeling && KNEELS.includes(f.pose) ? KNEEL
+    const pose = CREW_WORK[f.pose] ?? (f.kneeling && (f.kick > 0 || f.pose === 'aim') ? KNEEL_AIM : f.kneeling && AT_REST.includes(f.pose) ? KNEEL : f.covering && AT_REST.includes(f.pose) ? AIM
       : f.kick > 0 ? AIM : f.pose === 'empty' ? READY : f.pose === 'reload' ? loadingStep(f) : poseSlot(f.pose as FigurePose));
     const ramming = pose === RAM_UP ? 0.5 + 0.5 * Math.cos(((f.loading - RAM_AT) / RAM_STROKE) * Math.PI * 2) : 0; // 1 with the rod drawn up
     const kicked = f.deadFor === null && f.kick > 0 ? Math.sin(Math.min(1, (KICK_SECONDS - f.kick) / 0.1) * Math.PI / 2) * (f.kick / KICK_SECONDS) : 0;

@@ -653,8 +653,8 @@ function melee(battle: Battle, s: Soldier, grid: Grid, wound: (s: Soldier) => vo
 }
 
 const holdsSquare = (m: Soldier) => isMusketeer(m.type) && m.formation === 'square' && !m.goal && !m.charging;
-/** The front rank of a square kneels with bayonets out, and the rank behind stands to fire over it. */
-export const isKneeling = (s: Soldier) => holdsSquare(s) && s.role === 'soldier' && s.rank === 0;
+/** His part in a square: 1 if he kneels in front with his bayonet out, 2 if he stands behind with his musket leveled over them, 0 if neither. */
+export const squareDuty = (s: Soldier) => (holdsSquare(s) && s.role === 'soldier' ? (s.rank === 0 ? 1 : 2) : 0);
 function meleeChance(battle: Battle, s: Soldier, enemy: Soldier): number {
   if (s.role === 'crew' || s.role === 'flag' || s.type === 'band') return 0.1;
   if (s.role === 'leader' || s.role === 'guard') return holdsSquare(enemy) ? 0.15 : 0.6;
