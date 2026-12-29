@@ -6,7 +6,6 @@ const HEARING = 75;
 const BAND_HEARING = 85;
 const MOST_VOICES = 34;
 const CLASHES = 16, SCRAPES = 4, DRILLS = 6, SHOUTS = 3;
-const MUFFLED = 850; // Hz
 /** Each nation's band has its own march, with brass and drums recorded separately. */
 type Stems = Record<'brass' | 'drums', { source: AudioBufferSourceNode; gain: GainNode; pan: StereoPannerNode }>;
 export interface PlayingBand { nation: Nation; x: number; z: number; brass: boolean; drums: boolean }
@@ -251,19 +250,16 @@ export class Sound {
     if (kind === 'roll') this.announce('order-roll', 0.45);
     else if (kind === 'charge') this.announce(`order-charge-${take}`, 0.65);
     else if (kind === 'fire') this.announce(`order-fire-${NATIONS[nation].language}-${take}`, 0.75);
-    else this.announce(`order-march-${NATIONS[nation].language}-${take}`, 0.3, 0, MUFFLED); // passed along the ranks, under the noise of battle
+    else this.announce(`order-march-${NATIONS[nation].language}-${take}`, 0.45); // you give this one often, so it stays below the others
   }
   /** Plays a recording that belongs to no place on the field. */
-  private announce(name: string, level: number, delay = 0, brightest = 20000) {
+  private announce(name: string, level: number, delay = 0) {
     const recording = this.recordings.get(name);
     if (!this.context || !recording) return; // still loading
     const source = this.context.createBufferSource(), gain = this.context.createGain();
     source.buffer = recording;
     gain.gain.value = level;
-    const muffle = this.context.createBiquadFilter();
-    muffle.type = 'lowpass';
-    muffle.frequency.value = brightest;
-    source.connect(muffle).connect(gain).connect(this.effects);
+    source.connect(gain).connect(this.effects);
     source.start(this.context.currentTime + delay);
   }
   /** Keeps each band's march playing from where the band is. Call every frame with those in sight. */
