@@ -52,6 +52,7 @@ export class FogOfWar {
   private readonly uniforms = {
     mistColor: this.mistColor, mapEdge: { value: new THREE.Vector2(MAP.halfWidth, MAP.halfDepth) },
     fogMap: { value: this.texture }, fogSize: { value: new THREE.Vector2(WIDTH, DEPTH) },
+    clouds: { value: new THREE.Vector2(0.54, 0.66) },
     windTime: wind.time, windDirection: wind.direction, windDrift: wind.drift, // clouds drift with the wind too
   };
 
@@ -75,6 +76,8 @@ export class FogOfWar {
   setMist(color: THREE.Color) {
     this.mistColor.value.copy(color).convertLinearToSRGB(); // it is mixed in after the picture is converted for the screen
   }
+
+  setClouds({ cover, shade }: { cover: number; shade: number }) { this.uniforms.clouds.value.set(cover, shade); }
 
   /** With no men given, the whole field is lit, as behind the menu. */
   look(men: Point[] | null) {
@@ -124,7 +127,7 @@ export class FogOfWar {
           vField = (modelMatrix * fieldPosition).xyz;`);
       shader.fragmentShader = shader.fragmentShader
         .replace('#include <common>', `#include <common>
-          varying vec3 vField; uniform sampler2D fogMap; uniform vec2 fogSize; uniform vec2 windDrift; uniform vec3 mistColor; uniform vec2 mapEdge;
+          varying vec3 vField; uniform sampler2D fogMap; uniform vec2 fogSize; uniform vec2 windDrift; uniform vec3 mistColor; uniform vec2 mapEdge; uniform vec2 clouds;
           ${extra.figure ? 'varying float vShine; varying float vCloth; varying float vSkin; varying float vWear; varying vec3 vBody;' : ''} ${extra.declareFragment ?? ''}
           float bell(float v) { return exp(-v * v); } // pow() of a negative number breaks on some graphics cards
           float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
@@ -142,7 +145,7 @@ export class FogOfWar {
         .replace('#include <normal_fragment_begin>', extra.litFromAbove ? 'vec3 normal = normalize(vNormal); vec3 nonPerturbedNormal = normal;' : '#include <normal_fragment_begin>')
         .replace('#include <opaque_fragment>', `
           float cloud = noise(vField.xz * 0.028 - windDrift * 0.05) * 0.7 + noise(vField.xz * 0.07 - windDrift * 0.08) * 0.3;
-          outgoingLight *= mix(1.0, 0.66, smoothstep(0.46, 0.72, cloud));
+          outgoingLight *= mix(1.0, clouds.y, smoothstep(1.0 - clouds.x, 1.26 - clouds.x, cloud));
           float lit = texture2D(fogMap, vField.xz / fogSize + 0.5).r;
           outgoingLight = mix(outgoingLight * vec3(0.16, 0.19, 0.25), outgoingLight, lit);
           #include <opaque_fragment>`)

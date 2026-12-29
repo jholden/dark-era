@@ -5,6 +5,7 @@ import { Army, type Blow, type Figure } from './army';
 import { blow, newWind } from './flags';
 import { FogOfWar } from './fog';
 import { buildLandscape, groundHeight, setGround, type Landscape } from './landscape';
+import { lightOf, type Light } from './light';
 import { buildMist } from './mist';
 import type { MapId } from './battlefields';
 import { MAP, groundOf, type Ground, type Point } from './map';
@@ -53,7 +54,7 @@ export class Field {
   /** How far through the camera move the title screen is, from 0 to 1. */
   scenicProgress = 0;
   private clock = 0; // runs slowly behind the menus
-  private snowy = false;
+  private light!: Light;
   private turned = 0; // how far the player has turned the camera
   private finale: { seconds: number; nextShot: number; winner: Side } | null = null;
   private nextSculpt = 0;
@@ -92,20 +93,19 @@ export class Field {
     this.ground = ground;
     setGround(ground);
     this.fog.setGround(ground);
+    this.light = lightOf(id, ground.spec);
     let landscape = this.landscapes.get(ground);
     if (!landscape) {
-      landscape = buildLandscape(this.fog, ground);
+      landscape = buildLandscape(this.fog, ground, this.light.lamps ?? false);
       this.landscapes.set(ground, landscape);
       if (id === 'random') this.forgetRandomMap(ground);
       this.scene.add(landscape.group);
     }
     this.landscape = landscape;
     for (const each of this.landscapes.values()) each.group.visible = each === landscape;
-    const { snowy } = ground.spec;
-    this.snowy = snowy;
-    this.sky.color.set(snowy ? 0xbfd4f2 : 0xcfe0ff);
-    this.sky.groundColor.set(snowy ? 0x8f9db0 : 0x5d5a38);
-    this.mist = new THREE.Color(snowy ? 0xb4c0cd : 0x929c8f);
+    this.sky.color.set(this.light.sky);
+    this.sky.groundColor.set(this.light.bounce);
+    this.mist = new THREE.Color(this.light.mist);
     this.showSky();
     this.applyQuality();
   }
@@ -197,11 +197,11 @@ export class Field {
     if (cannon) { this.army.fired(f.recruit.id); this.sound.gunshot('cannon', f.x, f.z); } else this.sound.gunshot('musket', f.x, f.z);
   }
   private showSky() {
-    const { snowy } = this;
     const sky = this.scenic && SKIES[this.scenic.sky];
-    this.sun.color.set(sky ? sky.sun : snowy ? 0xfff0dc : 0xffdfae);
-    this.sun.intensity = sky ? sky.sunlight : snowy ? 2.3 : 3.3;
-    this.sky.intensity = sky ? sky.daylight : snowy ? 0.95 : 1.05;
+    this.sun.color.set(sky ? sky.sun : this.light.sun);
+    this.sun.intensity = sky ? sky.sunlight : this.light.sunlight;
+    this.sky.intensity = sky ? sky.daylight : this.light.daylight;
+    this.fog.setClouds(this.light.clouds);
     this.scene.background = sky ? this.paintSky(this.scenic!.sky) : this.mist;
     this.fog.setMist(sky ? new THREE.Color(sky.horizon) : this.mist);
   }
@@ -355,7 +355,7 @@ export class Field {
     const x = Math.round((this.focus.x - Math.sin(this.turned) * this.zoom * 0.12) / step) * step, z = Math.round((this.focus.z - Math.cos(this.turned) * this.zoom * 0.12) / step) * step;
     // The title screen has the sun low and across from the camera, so the figures stand out against the sky.
     if (this.scenic) this.sun.position.set(x - Math.sin(this.scenic.turn[0] + 1.15) * 82, 34, z - Math.cos(this.scenic.turn[0] + 1.15) * 82);
-    else this.sun.position.set(x - 48, 62, z + 26);
+    else this.sun.position.set(x + this.light.from[0], this.light.from[1], z + this.light.from[2]);
     this.sun.target.position.set(x, 0, z);
     const camera = this.sun.shadow.camera;
     Object.assign(camera, { left: -reach, right: reach, top: reach, bottom: -reach, near: 1, far: 190 });

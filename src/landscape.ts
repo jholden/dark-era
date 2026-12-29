@@ -25,13 +25,13 @@ const sway = (stiffness: string, amount: number) => `
   transformed.xz += lean * bendBy;`;
 
 export interface Landscape { group: THREE.Group; surface: THREE.Mesh; grass: THREE.Object3D; snowfall: THREE.Points | null }
-export function buildLandscape(fog: FogOfWar, ground: Ground): Landscape {
+export function buildLandscape(fog: FogOfWar, ground: Ground, lamps: boolean): Landscape {
   setGround(ground);
   const group = new THREE.Group();
   const surface = buildSurface(fog, ground);
   const grass = buildGrass(fog, ground);
   const snowfall = ground.spec.snowy ? buildSnowfall() : null;
-  group.add(surface, grass, ...buildTrees(fog, ground), buildRocks(fog, ground), ...buildFarms(fog, ground), ...buildRiver(fog, ground), ...(snowfall ? [snowfall] : []));
+  group.add(surface, grass, ...buildTrees(fog, ground), buildRocks(fog, ground), ...buildFarms(fog, ground, lamps), ...buildRiver(fog, ground), ...(snowfall ? [snowfall] : []));
   return { group, surface, grass, snowfall };
 }
 
@@ -281,7 +281,7 @@ function house({ halfWidth: w, halfDepth: d, look }: Building): THREE.BufferGeom
   const posts = [-w, -w / 3, w / 3, w].flatMap((x) => [-1, 1].map((s) => box([x, tall / 2, s * d], [beam, tall, beam], TIMBER)));
   const rails = [0.95, ...(floors === 2 ? [2.65] : []), tall - 0.08].flatMap((y) => [-1, 1].flatMap((s) => [box([0, y, s * d], [w * 2, beam, beam], TIMBER), box([s * w, y, 0], [beam, beam, d * 2], TIMBER)]));
   const windows = Array.from({ length: floors }, (_, floor) => 1.75 + floor * 1.95).flatMap((y) => [-1, 1].flatMap((s) => [-w * 0.66, w * 0.66, ...(y > 2 ? [0] : [])].flatMap((x) => [
-    box([x, y, s * (d + 0.01)], [0.8, 0.95, 0.1], 0x1d2329), box([x, y, s * (d + 0.05)], [0.05, 0.95, 0.08], 0xe6dfcc), box([x, y, s * (d + 0.05)], [0.8, 0.05, 0.08], 0xe6dfcc),
+    box([x, y, s * (d + 0.01)], [0.8, 0.95, 0.1], PANE), box([x, y, s * (d + 0.05)], [0.05, 0.95, 0.08], 0xe6dfcc), box([x, y, s * (d + 0.05)], [0.8, 0.05, 0.08], 0xe6dfcc),
     ...[-1, 1].map((k) => box([x + k * 0.6, y, s * (d + 0.06)], [0.36, 1.02, 0.07], shutter)),
   ])));
   const steep = 2.1 + (look % 3) * 0.35, chimney = (look % 2 ? -1 : 1) * w * 0.6;
@@ -302,12 +302,12 @@ function mill({ halfWidth: w, look }: Building): THREE.BufferGeometry[] {
   return [
     paint(new THREE.CylinderGeometry(w * 0.68, w * 1.05, 9.6, boarded ? 8 : 18).translate(0, 3.3, 0), boarded ? 0x6d5a42 : 0xbcb09a), paint(new THREE.CylinderGeometry(w * 1.12, w * 1.16, 1.6, 18).translate(0, -0.2, 0), STONE),
     paint(new THREE.ConeGeometry(w * 0.86, 1.9, 18).translate(0, 9, 0), 0x4a4038), paint(new THREE.CylinderGeometry(0.16, 0.16, 1.5, 10).rotateX(Math.PI / 2).translate(0, hub, w * 0.6), TIMBER),
-    box([0, 1.1, w * 0.97], [1, 2.2, 0.16], 0x4c3723), ...[3.2, 5.4].map((y) => box([w * 0.82, y, 0], [0.16, 0.8, 0.6], 0x1d2329)), ...sails,
+    box([0, 1.1, w * 0.97], [1, 2.2, 0.16], 0x4c3723), ...[3.2, 5.4].map((y) => box([w * 0.82, y, 0], [0.16, 0.8, 0.6], PANE)), ...sails,
   ];
 }
 /** A stone church: a long nave under a slate roof, and a square tower with a spire at one end. */
 function church({ halfWidth: w, halfDepth: d }: Building): THREE.BufferGeometry[] {
-  const stone = 0xa9a08e, dark = 0x20262c, slate = 0x4a5157, tall = 5.2, side = d * 0.92, tower = -w + side, top = 11.5, nave = w * 2 - side * 2, middle = w - nave / 2;
+  const stone = 0xa9a08e, dark = CHURCH_PANE, slate = 0x4a5157, tall = 5.2, side = d * 0.92, tower = -w + side, top = 11.5, nave = w * 2 - side * 2, middle = w - nave / 2;
   const arch = (x: number, y: number, z: number, wide: number, high: number) => [box([x, y, z], [wide, high, 0.12], dark), paint(new THREE.CylinderGeometry(wide / 2, wide / 2, 0.12, 14).rotateX(Math.PI / 2).translate(x, y + high / 2, z), dark)];
   const spire = paint(new THREE.ConeGeometry(side * 1.5, 7, 4).rotateY(Math.PI / 4).translate(tower, top + 3.5, 0), slate);
   return [
@@ -330,7 +330,12 @@ function barn({ halfWidth: w, halfDepth: d, look }: Building): THREE.BufferGeome
 }
 
 /** Houses, barns and the dry stone walls around their yards. */
-function buildFarms(fog: FogOfWar, ground: Ground): THREE.Mesh[] {
+const PANE = 0x1d2329, CHURCH_PANE = 0x20262c;
+/** Candlelight behind the window panes, which are known by their color. */
+const CANDLELIGHT = `
+  if (${[PANE, CHURCH_PANE].map((hex) => { const { r, g, b } = new THREE.Color(hex); return `distance(vColor.rgb, vec3(${r.toFixed(5)}, ${g.toFixed(5)}, ${b.toFixed(5)})) < 0.0015`; }).join(' || ')})
+    totalEmissiveRadiance += vec3(1.0, 0.5, 0.16) * (0.9 + 0.8 * hash(floor(vField.xz * 0.15))) * (0.94 + 0.06 * sin(windTime * 7.0 + vField.x));`;
+function buildFarms(fog: FogOfWar, ground: Ground, lamps: boolean): THREE.Mesh[] {
   if (!ground.buildings.length) return [];
   const parts: THREE.BufferGeometry[] = [];
   for (const building of ground.buildings) {
@@ -350,7 +355,7 @@ function buildFarms(fog: FogOfWar, ground: Ground): THREE.Mesh[] {
   }
   const mesh = new THREE.Mesh(merge(parts), fog.apply(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92 }), {
     color: 'diffuseColor.rgb *= 0.7 + 0.35 * noise(vec2(vField.x + vField.z, vField.y * 1.6) * 3.5) + 0.25 * noise(vField.xz * 9.0 + vField.y * 7.0);',
-    relief: ground.spec.snowy ? SNOW_CAPS : undefined,
+    declareFragment: 'uniform float windTime;', relief: (ground.spec.snowy ? SNOW_CAPS : '') + (lamps ? CANDLELIGHT : ''),
   }));
   mesh.castShadow = mesh.receiveShadow = true;
   return [mesh];
