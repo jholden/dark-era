@@ -1,11 +1,17 @@
 // Every sound is synthesized here, so the game needs no audio files.
+import { Music } from './music';
+
 const HEARING = 75;
 const MOST_VOICES = 28;
 
 export class Sound {
   private context: AudioContext | null = null;
   private master!: GainNode;
+  private effects!: GainNode;
   private noise!: AudioBuffer;
+  private hall!: ConvolverNode;
+  private music: Music | null = null;
+  private levels = { effects: 0.8, music: 0.6 };
   private voices = 0;
   private nextStep = 0;
   private nextBird = 0;
@@ -19,7 +25,7 @@ export class Sound {
     const context = new AudioContext();
     this.context = context;
     this.master = context.createGain();
-    this.master.gain.value = this.muted ? 0 : 0.7;
+    this.master.gain.value = this.muted ? 0 : 0.85;
     const limiter = context.createDynamicsCompressor();
     limiter.threshold.value = -14;
     limiter.ratio.value = 9;
@@ -27,12 +33,41 @@ export class Sound {
     this.noise = context.createBuffer(1, context.sampleRate * 2, context.sampleRate);
     const samples = this.noise.getChannelData(0);
     for (let i = 0; i < samples.length; i++) samples[i] = Math.random() * 2 - 1;
+    this.effects = context.createGain();
+    this.effects.gain.value = this.levels.effects;
+    this.effects.connect(this.master);
+    // Echoes of a large open space.
+    const echo = context.createBuffer(2, context.sampleRate * 2.6, context.sampleRate);
+    for (const channel of [0, 1]) {
+      const wave = echo.getChannelData(channel);
+      for (let i = 0; i < wave.length; i++) wave[i] = (Math.random() * 2 - 1) * (1 - i / wave.length) ** 3.2;
+    }
+    this.hall = context.createConvolver();
+    this.hall.buffer = echo;
+    this.hall.connect(this.effects);
     this.breeze(context);
+    this.music = new Music(context, this.master, echo, this.noise);
+    this.music.setLevel(this.levels.music);
+    if (this.wantsMusic) this.music.play();
+  }
+
+  private wantsMusic = false;
+  playMusic(on: boolean) {
+    this.wantsMusic = on;
+    if (on) this.music?.play();
+    else this.music?.stop();
+  }
+  /** Volumes from 0 to 1. */
+  setLevels(effects: number, music: number) {
+    this.levels = { effects, music };
+    if (!this.context) return;
+    this.effects.gain.setTargetAtTime(effects, this.context.currentTime, 0.05);
+    this.music?.setLevel(music);
   }
 
   toggle(): boolean {
     this.muted = !this.muted;
-    if (this.context) this.master.gain.setTargetAtTime(this.muted ? 0 : 0.7, this.context.currentTime, 0.05);
+    if (this.context) this.master.gain.setTargetAtTime(this.muted ? 0 : 0.85, this.context.currentTime, 0.05);
     return this.muted;
   }
 
@@ -50,7 +85,7 @@ export class Sound {
     swell.frequency.value = 0.13;
     depth.gain.value = 0.018;
     swell.connect(depth).connect(level.gain);
-    source.connect(filter).connect(level).connect(this.master);
+    source.connect(filter).connect(level).connect(this.effects);
     source.start();
     swell.start();
   }
@@ -65,7 +100,7 @@ export class Sound {
     gain.gain.value = loudness * (1 - far) ** 1.4 * (35 / (20 + this.ear.zoom * 0.6));
     const pan = context.createStereoPanner();
     pan.pan.value = Math.max(-0.8, Math.min(0.8, (x - this.ear.x) / 45));
-    gain.connect(pan).connect(this.master);
+    gain.connect(pan).connect(this.effects);
     this.voices++;
     setTimeout(() => { this.voices--; pan.disconnect(); }, (seconds + delay) * 1000 + 100);
     return { out: gain, when: context.currentTime + delay, far };
@@ -151,6 +186,60 @@ export class Sound {
     if (!v) return;
     for (const t of [0, 0.12]) this.burst(v.out, v.when + t, 0.09, 'bandpass', 3000, 5200, 0.7, 7);
   }
+  /** A great war horn: stacked brass that swells, holds and falls away. */
+  horn() {
+    const context = this.context;
+    if (!context || this.muted) return;
+    const start = context.currentTime + 0.03;
+    const throat = context.createBiquadFilter();
+    throat.type = 'lowpass';
+    throat.Q.value = 1.1;
+    const level = context.createGain();
+    level.gain.value = 0;
+    throat.connect(level);
+    level.connect(this.effects);
+    level.connect(this.hall);
+    for (const [at, pitch, length] of [[0, 87.3, 1.05], [1.15, 116.5, 2.9]]) {
+      level.gain.setValueAtTime(0.0001, start + at);
+      level.gain.exponentialRampToValueAtTime(0.3, start + at + 0.16);
+      level.gain.setValueAtTime(0.32, start + at + length * 0.7);
+      level.gain.exponentialRampToValueAtTime(0.0001, start + at + length);
+      throat.frequency.setValueAtTime(220, start + at);
+      throat.frequency.exponentialRampToValueAtTime(1500, start + at + 0.28);
+      throat.frequency.exponentialRampToValueAtTime(500, start + at + length);
+      for (const [ratio, share, detune] of [[1, 0.6, -7], [1, 0.6, 8], [1.5, 0.34, 3], [2, 0.36, -4], [3, 0.14, 5]]) {
+        const pipe = context.createOscillator(), share_ = context.createGain();
+        pipe.type = 'sawtooth';
+        pipe.frequency.setValueAtTime(pitch * ratio * 0.965, start + at);
+        pipe.frequency.exponentialRampToValueAtTime(pitch * ratio, start + at + 0.14);
+        pipe.detune.value = detune;
+        share_.gain.value = share;
+        pipe.connect(share_).connect(throat);
+        pipe.start(start + at);
+        pipe.stop(start + at + length);
+      }
+    }
+  }
+  /** One beat of the countdown. */
+  beat() { this.drum([0, 0.12]); }
+  /** A roar from the ranks as they break into a charge. */
+  charge(x: number, z: number) {
+    for (let i = 0; i < 7; i++) {
+      const v = this.at(x, z, 0.3, 1.7, Math.random() * 0.25);
+      if (!v) return;
+      const mouth = this.context!.createBiquadFilter();
+      mouth.type = 'bandpass';
+      mouth.Q.value = 1.3;
+      mouth.frequency.setValueAtTime(480, v.when);
+      mouth.frequency.exponentialRampToValueAtTime(950, v.when + 0.35);
+      mouth.connect(v.out);
+      const pitch = 120 + Math.random() * 90;
+      this.tone(mouth, v.when, 1.2 + Math.random() * 0.4, 'sawtooth', pitch, pitch * 1.28, 0.4);
+    }
+    const v = this.at(x, z, 0.12, 1.6);
+    if (v) this.burst(v.out, v.when, 1.5, 'bandpass', 700, 1300, 0.7, 0.7);
+  }
+
   /** Drum taps that answer your orders. */
   drum(beats: number[]) {
     const v = this.at(this.ear.x, this.ear.z, 0.4, 1.2);

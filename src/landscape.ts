@@ -1,22 +1,18 @@
-// The forest clearing: rolling ground, swaying grass, trees and rocks.
+// Draws the battlefields: rolling or frozen ground, swaying grass, trees, rocks and falling snow.
 import * as THREE from 'three';
 import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { wind } from './flags';
 import type { FogOfWar } from './fog';
-import { HILL, MAP, TREES, distance, randomFrom, woodsDepth } from './map';
+import { MAP, groundOf, randomFrom, type Ground } from './map';
 import { hoop, limb, merge, paint, turned, type V3 } from './shapes';
 
-const HILL_HEIGHT = 5.5;
 const GRASS_TUFTS = 15000;
+const DRY_TUFTS = 3500; // what pokes through the snow
 
-export function groundHeight(x: number, z: number): number {
-  const t = Math.min(1, distance({ x, z }, HILL) / (HILL.radius * 1.9));
-  const rolling = Math.sin(x * 0.07 + 1) * Math.cos(z * 0.09) * 0.5 + Math.sin(x * 0.17 + z * 0.13) * 0.16;
-  return HILL_HEIGHT * (1 - t * t * (3 - 2 * t)) + rolling;
-}
+let current = groundOf('forest');
+export const groundHeight = (x: number, z: number) => current.height(x, z);
+export const setGround = (ground: Ground) => { current = ground; };
 
-const SWAY = `uniform float windTime; uniform vec2 windDirection;`;
-const swayUniforms = { windTime: wind.time, windDirection: wind.direction };
 const sway = (stiffness: string, amount: number) => `
   vec3 root = instanceMatrix[3].xyz;
   float gust = sin(windTime * 1.7 - dot(root.xz, windDirection) * 0.22) * 0.5 + 0.65 + sin(windTime * 4.1 + root.x * 1.3) * 0.12;
@@ -25,51 +21,110 @@ const sway = (stiffness: string, amount: number) => `
   vec2 lean = vec2(dot(instanceMatrix[0].xz, windDirection), dot(instanceMatrix[2].xz, windDirection));
   transformed.xz += lean * bendBy;`;
 
-export function buildLandscape(fog: FogOfWar): { group: THREE.Group; ground: THREE.Mesh; grass: THREE.Object3D } {
+export interface Landscape { group: THREE.Group; surface: THREE.Mesh; grass: THREE.Object3D; snowfall: THREE.Points | null }
+export function buildLandscape(fog: FogOfWar, ground: Ground): Landscape {
+  setGround(ground);
   const group = new THREE.Group();
-  const ground = buildGround(fog);
-  const grass = buildGrass(fog);
-  group.add(ground, buildHillMarker(), grass, ...buildTrees(fog), buildRocks(fog));
-  return { group, ground, grass };
+  const surface = buildSurface(fog, ground);
+  const grass = buildGrass(fog, ground);
+  const snowfall = ground.spec.snowy ? buildSnowfall() : null;
+  group.add(surface, grass, ...buildTrees(fog, ground), buildRocks(fog, ground), ...(snowfall ? [snowfall] : []));
+  return { group, surface, grass, snowfall };
 }
 
-function buildGround(fog: FogOfWar): THREE.Mesh {
-  const geometry = new THREE.PlaneGeometry(MAP.halfWidth * 2 + 60, MAP.halfDepth * 2 + 60, 240, 180).rotateX(-Math.PI / 2);
+/** Bumps the surface by a noise pattern, so low sun picks out every tuft and drift. */
+const bumps = (pattern: string, strength: number) => `
+  { vec2 e = vec2(0.14, 0.0); vec2 q = vField.xz;
+    #define BUMP(p) (${pattern})
+    float dx = BUMP(q + e.xy) - BUMP(q - e.xy), dz = BUMP(q + e.yx) - BUMP(q - e.yx);
+    normal = normalize(normal - (viewMatrix * vec4(dx, 0.0, dz, 0.0)).xyz * ${strength.toFixed(2)}); }`;
+
+function buildSurface(fog: FogOfWar, ground: Ground): THREE.Mesh {
+  const { snowy } = ground.spec;
+  const geometry = new THREE.PlaneGeometry(MAP.halfWidth * 2 + 60, MAP.halfDepth * 2 + 60, 280, 210).rotateX(-Math.PI / 2);
   const position = geometry.attributes.position;
-  const colors: number[] = [];
-  const meadow = new THREE.Color(0x66753a), dry = new THREE.Color(0x8b8648), soil = new THREE.Color(0x4a3f2a), mixed = new THREE.Color();
+  const colors: number[] = [], ice: number[] = [];
+  const [open, patchy, woods] = snowy ? [0xc6d1de, 0xa9b8ca, 0x8f9db0] : [0x66753a, 0x8b8648, 0x4a3f2a];
+  const meadow = new THREE.Color(open), dry = new THREE.Color(patchy), soil = new THREE.Color(woods), mixed = new THREE.Color();
   for (let i = 0; i < position.count; i++) {
-    const x = position.getX(i), z = position.getZ(i);
-    position.setY(i, groundHeight(x, z));
+    const x = position.getX(i), z = position.getZ(i), p = { x, z };
+    const height = ground.height(x, z);
+    position.setY(i, height);
     const patch = 0.5 + 0.5 * Math.sin(x * 0.11 + Math.sin(z * 0.17) * 1.7) * Math.cos(z * 0.13 + x * 0.04);
-    mixed.copy(meadow).lerp(dry, patch * 0.65).lerp(soil, THREE.MathUtils.smoothstep(woodsDepth({ x, z }), 0.95, 1.1) * 0.85);
-    colors.push(mixed.r, mixed.g, mixed.b);
+    mixed.copy(meadow).lerp(dry, patch * 0.65).lerp(soil, THREE.MathUtils.smoothstep(ground.woodsDepth(p), 0.95, 1.1) * 0.85);
+    // Soft shade in hollows and under the trees.
+    const around = (ground.height(x + 4, z) + ground.height(x - 4, z) + ground.height(x, z + 4) + ground.height(x, z - 4)) / 4;
+    let light = THREE.MathUtils.clamp(1 - (around - height) * 1.5, 0.62, 1.16);
+    for (const tree of ground.trees) {
+      const d = Math.hypot(tree.x - x, tree.z - z) / (3.4 * tree.size);
+      if (d < 1) light *= 0.56 + 0.44 * d * d;
+    }
+    light = Math.max(light, 0.34);
+    colors.push(mixed.r * light, mixed.g * light, mixed.b * light);
+    ice.push(1 - THREE.MathUtils.smoothstep(ground.iceDepth(p), 0.93, 1.01));
   }
   geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  geometry.setAttribute('ice', new THREE.Float32BufferAttribute(ice, 1));
   geometry.computeVertexNormals();
-  const material = fog.apply(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 }), {
-    color: `
-      float grain = noise(vField.xz * 0.6) * 0.45 + noise(vField.xz * 2.7) * 0.3 + noise(vField.xz * 11.0) * 0.25;
-      diffuseColor.rgb *= 0.72 + grain * 0.58;
-      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.19, 0.145, 0.085), smoothstep(0.62, 0.8, noise(vField.xz * 0.23 + 7.0) * 0.7 + grain * 0.35) * 0.55);`,
+  const grassy = `
+    float grain = noise(vField.xz * 0.6) * 0.45 + noise(vField.xz * 2.7) * 0.3 + noise(vField.xz * 11.0) * 0.25;
+    diffuseColor.rgb *= 0.66 + grain * 0.66;
+    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.19, 0.145, 0.085), smoothstep(0.62, 0.8, noise(vField.xz * 0.23 + 7.0) * 0.7 + grain * 0.35) * 0.55);`;
+  const snowyColor = `
+    float drift = noise(vField.xz * 0.35) * 0.6 + noise(vField.xz * 1.9) * 0.4;
+    diffuseColor.rgb *= 0.84 + drift * 0.24;
+    if (vIce > 0.01) {
+      // Dark, deep ice with white cracks and wind-blown snow lying on it.
+      vec2 w = vField.xz + 0.7 * vec2(noise(vField.xz * 0.5), noise(vField.xz * 0.5 + 9.0));
+      float deep = noise(w * 0.12) * 0.6 + noise(w * 0.5) * 0.4;
+      vec3 frozen = mix(vec3(0.03, 0.095, 0.14), vec3(0.13, 0.27, 0.34), deep);
+      float crackA = abs(noise(w * 0.21 + 3.0) - 0.5), crackB = abs(noise(w * 0.47 + 21.0) - 0.5), crackC = abs(noise(w * 1.1 + 40.0) - 0.5);
+      float cracks = (1.0 - smoothstep(0.0, 0.007, crackA)) * 0.8 + 0.35 * (1.0 - smoothstep(0.0, 0.008, crackB)) + 0.1 * (1.0 - smoothstep(0.0, 0.02, crackC));
+      frozen = mix(frozen, vec3(0.75, 0.86, 0.92), clamp(cracks, 0.0, 1.0) * 0.8);
+      float dusting = smoothstep(0.52, 0.74, noise(vField.xz * 0.16 + 5.0) * 0.65 + noise(vField.xz * vec2(0.5, 1.4)) * 0.35);
+      bare = vIce * (1.0 - dusting);
+      diffuseColor.rgb = mix(diffuseColor.rgb, frozen, bare);
+    }`;
+  const material = fog.apply(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 }), snowy ? {
+    declare: 'attribute float ice; varying float vIce;', vertex: 'vIce = ice;',
+    declareFragment: 'varying float vIce; float bare = 0.0;', color: snowyColor,
+    relief: `roughnessFactor = mix(roughnessFactor, 0.2, bare); if (bare < 0.5) ${bumps('noise(p * 0.8) * 0.75 + noise(p * 2.6) * 0.3', 0.7)}`,
+  } : { color: grassy, relief: bumps('noise(p * 1.1) * 0.6 + noise(p * 3.7) * 0.4', 0.85) });
+  const mesh = new THREE.Mesh(geometry, material);
+  mesh.receiveShadow = true;
+  mesh.renderOrder = -2;
+  return mesh;
+}
+
+/** Flakes drift past the camera in a box that follows it. */
+function buildSnowfall(): THREE.Points {
+  const random = randomFrom(3);
+  const flakes = Array.from({ length: 2600 * 3 }, () => random());
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(flakes, 3));
+  const material = new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false,
+    uniforms: { windTime: wind.time, windDirection: wind.direction, focus: { value: new THREE.Vector3() }, box: { value: 60 }, pixels: { value: 800 } },
+    vertexShader: `
+      uniform float windTime; uniform vec2 windDirection; uniform vec3 focus; uniform float box; uniform float pixels; varying float vFade;
+      void main() {
+        float own = fract(position.x * 7.3 + position.y * 3.1);
+        vec3 drift = vec3(windDirection.x * 2.4, -(1.7 + own * 1.3), windDirection.y * 2.4) * windTime;
+        drift.xz += vec2(sin(windTime * 0.9 + own * 40.0), cos(windTime * 0.7 + own * 30.0)) * 0.5;
+        vec3 p = (fract(position + (drift - focus) / box) - 0.5) * box + focus;
+        vec4 view = viewMatrix * vec4(p, 1.0);
+        gl_Position = projectionMatrix * view;
+        gl_PointSize = max(1.4, (0.035 + own * 0.05) * pixels / -view.z);
+        vFade = smoothstep(2.0, 6.0, -view.z);
+      }`,
+    fragmentShader: 'varying float vFade; void main() { gl_FragColor = vec4(1.0, 1.0, 1.0, 0.75 * vFade * smoothstep(0.5, 0.15, length(gl_PointCoord - 0.5))); }',
   });
-  const ground = new THREE.Mesh(geometry, material);
-  ground.receiveShadow = true;
-  ground.renderOrder = -2;
-  return ground;
+  const points = new THREE.Points(geometry, material);
+  points.frustumCulled = false;
+  return points;
 }
 
-/** The capture zone's ring, draped over the slope. */
-function buildHillMarker(): THREE.Mesh {
-  const geometry = new THREE.RingGeometry(HILL.radius - 0.11, HILL.radius, 120).rotateX(-Math.PI / 2).translate(HILL.x, 0, HILL.z);
-  const position = geometry.attributes.position;
-  for (let i = 0; i < position.count; i++) position.setY(i, groundHeight(position.getX(i), position.getZ(i)) + 0.06);
-  const ring = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ color: 0xc79a3c, depthTest: false, depthWrite: false }));
-  ring.renderOrder = -1;
-  return ring;
-}
-
-function buildGrass(fog: FogOfWar): THREE.InstancedMesh {
+function buildGrass(fog: FogOfWar, ground: Ground): THREE.InstancedMesh {
   const random = randomFrom(7);
   // Flat, curved blades: thousands of tufts have to stay cheap to draw.
   const corners: number[] = [], faces: number[] = [];
@@ -85,20 +140,22 @@ function buildGrass(fog: FogOfWar): THREE.InstancedMesh {
   tuft.setAttribute('normal', new THREE.Float32BufferAttribute(corners.map((_, i) => (i % 3 === 1 ? 1 : 0)), 3)); // lit like the ground
   tuft.setIndex(faces);
   const material = fog.apply(new THREE.MeshStandardMaterial({ roughness: 0.9, side: THREE.DoubleSide }), {
-    declare: SWAY, uniforms: swayUniforms, vertex: sway('position.y * position.y', 0.75), litFromAbove: true,
+    vertex: sway('position.y * position.y', 0.75), litFromAbove: true,
     color: 'diffuseColor.rgb *= 0.75 + 0.5 * noise(vField.xz * 3.0);',
   });
-  const mesh = new THREE.InstancedMesh(tuft, material, GRASS_TUFTS);
+  const mesh = new THREE.InstancedMesh(tuft, material, ground.spec.snowy ? DRY_TUFTS : GRASS_TUFTS);
   const matrix = new THREE.Matrix4(), turn = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), color = new THREE.Color();
-  for (let i = 0; i < GRASS_TUFTS;) {
+  for (let i = 0; i < mesh.count;) {
     const x = (random() * 2 - 1) * MAP.halfWidth, z = (random() * 2 - 1) * MAP.halfDepth;
-    const depth = woodsDepth({ x, z });
+    const depth = ground.woodsDepth({ x, z });
+    if (ground.iceDepth({ x, z }) < 1.02) continue;
     // Thick in patches, thinner under the trees.
     if (random() > (depth > 1 ? 0.35 : 0.4 + 0.6 * Math.sin(x * 0.19 + 2) * Math.cos(z * 0.23))) continue;
     const s = 0.75 + random() * 0.8;
     matrix.compose(new THREE.Vector3(x, groundHeight(x, z), z), turn.setFromAxisAngle(up, random() * 6.28), new THREE.Vector3(s, s, s));
     mesh.setMatrixAt(i, matrix);
-    mesh.setColorAt(i, color.setHSL(0.2 + random() * 0.055, 0.42 + random() * 0.14, 0.075 + random() * 0.055));
+    if (ground.spec.snowy) mesh.setColorAt(i, color.setHSL(0.11 + random() * 0.03, 0.3, 0.2 + random() * 0.12));
+    else mesh.setColorAt(i, color.setHSL(0.2 + random() * 0.055, 0.42 + random() * 0.14, 0.075 + random() * 0.055));
     i++;
   }
   mesh.receiveShadow = true;
@@ -154,17 +211,25 @@ function treeModels(): { wood: THREE.BufferGeometry; leaves: THREE.BufferGeometr
   ];
 }
 
-function buildTrees(fog: FogOfWar): THREE.InstancedMesh[] {
+/** Settles snow on whatever faces the sky. */
+const SNOW_CAPS = `
+  float skyward = inverseTransformDirection(normal, viewMatrix).y;
+  float settled = smoothstep(0.12, 0.55, skyward + (noise(vField.xz * 2.2 + vField.y) - 0.5) * 0.6);
+  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.83, 0.88, 0.94), settled * 0.94);`;
+
+function buildTrees(fog: FogOfWar, ground: Ground): THREE.InstancedMesh[] {
   const random = randomFrom(11);
+  const relief = ground.spec.snowy ? SNOW_CAPS : undefined;
   const matrix = new THREE.Matrix4(), turn = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), color = new THREE.Color();
   return treeModels().flatMap((model, kind) => {
-    const trees = TREES.filter((t) => t.kind === kind);
-    const wood = new THREE.InstancedMesh(model.wood, fog.apply(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 }), { color: 'diffuseColor.rgb *= 0.65 + 0.6 * noise(vec2(vField.x * 9.0 + vField.z * 9.0, vField.y * 2.5));' }), trees.length);
+    const trees = ground.trees.filter((t) => t.kind === kind);
+    const wood = new THREE.InstancedMesh(model.wood, fog.apply(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 }), { color: 'diffuseColor.rgb *= 0.65 + 0.6 * noise(vec2(vField.x * 9.0 + vField.z * 9.0, vField.y * 2.5));', relief }), trees.length);
     const leaves = new THREE.InstancedMesh(model.leaves, fog.apply(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85 }), {
-      declare: SWAY, uniforms: swayUniforms, leaves: true, vertex: sway('max(0.0, position.y - 2.0)', 0.028),
+      leaves: true, relief, vertex: sway('max(0.0, position.y - 2.0)', 0.028),
       color: `
         float leafy = noise(vField.xz * 5.0 + vField.y * 3.0) * 0.55 + noise(vField.zy * 11.0 + vField.x * 5.0) * 0.45;
-        diffuseColor.rgb *= 0.5 + leafy * 0.95;`,
+        // Darker underneath and toward the trunk, like real foliage.
+        diffuseColor.rgb *= (0.45 + leafy * 0.95) * smoothstep(-3.0, 6.0, vField.y);`,
     }), trees.length);
     trees.forEach((tree, i) => {
       matrix.compose(new THREE.Vector3(tree.x, groundHeight(tree.x, tree.z), tree.z), turn.setFromAxisAngle(up, random() * 6.28), new THREE.Vector3(tree.size, tree.size * (0.9 + random() * 0.25), tree.size));
@@ -177,9 +242,9 @@ function buildTrees(fog: FogOfWar): THREE.InstancedMesh[] {
   });
 }
 
-function buildRocks(fog: FogOfWar): THREE.InstancedMesh {
+function buildRocks(fog: FogOfWar, ground: Ground): THREE.InstancedMesh {
   const random = randomFrom(23);
-  const mesh = new THREE.InstancedMesh(leafMass([0, 0, 0], [0.6, 0.4, 0.5], 4, 0x8a867b), fog.apply(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9 }), { color: 'diffuseColor.rgb *= 0.7 + 0.5 * noise(vField.xz * 6.0 + vField.y * 4.0);' }), 70);
+  const mesh = new THREE.InstancedMesh(leafMass([0, 0, 0], [0.6, 0.4, 0.5], 4, 0x8a867b), fog.apply(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9 }), { color: 'diffuseColor.rgb *= 0.7 + 0.5 * noise(vField.xz * 6.0 + vField.y * 4.0);', relief: ground.spec.snowy ? SNOW_CAPS : undefined }), 70);
   const matrix = new THREE.Matrix4(), turn = new THREE.Quaternion();
   for (let i = 0; i < mesh.count; i++) {
     const x = (random() * 2 - 1) * MAP.halfWidth, z = (random() * 2 - 1) * MAP.halfDepth, s = 0.3 + random() * 0.9;

@@ -14,6 +14,11 @@ const fewer = (n: number, least: number) => Math.max(least, Math.round(n * detai
 
 export const vec = (v: V3) => new THREE.Vector3(...v);
 
+/** Hair and skin are painted in these colors, then tinted for each man. Metals are polished. */
+export const HAIR = 0x4a3020, SKIN = 0xd6a07c;
+export const BRASS = 0xd8a93c, STEEL = 0xb9bec6, BLADE = 0xdfe4ea, BRONZE = 0xc08f3a;
+const finishOf = (color: number) => (color === HAIR ? 1 : [BRASS, STEEL, BLADE, BRONZE].includes(color) ? 2 : color === SKIN ? 3 : 0);
+
 export function paint(geometry: THREE.BufferGeometry, color: number): THREE.BufferGeometry {
   let g = geometry;
   g.deleteAttribute('uv');
@@ -22,6 +27,7 @@ export function paint(geometry: THREE.BufferGeometry, color: number): THREE.Buff
   const colors = new Float32Array(g.attributes.position.count * 3);
   for (let i = 0; i < colors.length; i += 3) colors.set([c.r, c.g, c.b], i);
   g.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  g.setAttribute('finish', new THREE.BufferAttribute(new Float32Array(g.attributes.position.count).fill(finishOf(color)), 1));
   return g;
 }
 

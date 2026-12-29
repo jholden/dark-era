@@ -1,6 +1,6 @@
 # Dark Era
 
-A Napoleonic real-time tactics game for Mac and Windows. Pick an army, then attack or defend the hill against the computer or a friend.
+A Napoleonic real-time tactics game for Mac and Windows. You are a general on the field with your army. Fill eight slots with legions, then kill the enemy general before he kills you, against the computer or a friend.
 
 ## Run from source
 
@@ -22,7 +22,9 @@ To play a friend on the same network, one player sends the invite shown in the l
 | Move or attack | Right-click |
 | Ready, aim, fire | R, A, F |
 | Fire at will on or off | V |
+| Charge with bayonets, swords or lances | B |
 | Line, column, square | L, C, Q |
+| Find yourself | Space |
 | Stop | S |
 | Sound on or off | M |
 
@@ -39,13 +41,15 @@ The apps are not signed with a paid developer certificate, so Mac and Windows wa
     npm run serve     # game server only, without the desktop window
 
 - `src/sim.ts`: battle rules and unit stats. Start here to change balance.
-- `src/map.ts`, `src/formation.ts`: the forest clearing, how far men see, and where they stand in formation.
+- `src/map.ts`, `src/formation.ts`: the three battlefields, how far men see, and where they stand in formation.
 - `src/ai.ts`: the computer commander.
 - `src/protocol.ts`: messages between game and server, and the nations.
 - `server/`: matches, the authoritative battle loop, and what each player is allowed to see.
-- `src/main.ts`: lobby, selection and orders.
+- `src/main.ts`: title screen, settings, lobby, selection and orders.
+- `src/portraits.ts`: the pictures in the army slots.
 - `src/field.ts`: camera, light and automatic quality.
 - `src/figures.ts`, `src/shapes.ts`, `src/army.ts`: sculpting and animating the men, horses and guns.
 - `src/flags.ts`, `src/landscape.ts`, `src/fog.ts`, `src/smoke.ts`: flags and wind, forest, fog of war, powder smoke.
-- `src/sound.ts`: every sound, synthesized in code.
+- `src/sound.ts`, `src/music.ts`: every sound and the title music, synthesized in code.
+- `build/icon.png`, `public/icon.png`: the app icon.
 - `electron/main.ts`: the desktop window, which runs the server inside the app.

@@ -1,15 +1,17 @@
 // Powder smoke, muzzle flashes, dust and cannonballs.
 import * as THREE from 'three';
 import { wind } from './flags';
+import { randomFrom } from './map';
 
 const MOST = 2600;
-interface Puff { x: number; y: number; z: number; vx: number; vy: number; vz: number; age: number; life: number; from: number; to: number; shade: number; strength: number }
+interface Puff { x: number; y: number; z: number; vx: number; vy: number; vz: number; age: number; life: number; from: number; to: number; shade: number; strength: number; seed: number }
 
 export class Smoke {
   readonly group = new THREE.Group();
   private readonly puffs: Puff[] = [];
   private readonly places = new Float32Array(MOST * 3);
   private readonly looks = new Float32Array(MOST * 3); // size, opacity, shade (2 means flame)
+  private readonly fates = new Float32Array(MOST * 2); // age from 0 to 1, and what makes each puff different
   private readonly geometry = new THREE.BufferGeometry();
   private readonly material: THREE.ShaderMaterial;
   private readonly balls: { mesh: THREE.Mesh; from: THREE.Vector3; to: THREE.Vector3; t: number }[] = [];
@@ -17,26 +19,43 @@ export class Smoke {
   constructor() {
     this.geometry.setAttribute('position', new THREE.BufferAttribute(this.places, 3));
     this.geometry.setAttribute('look', new THREE.BufferAttribute(this.looks, 3));
+    this.geometry.setAttribute('fate', new THREE.BufferAttribute(this.fates, 2));
     this.material = new THREE.ShaderMaterial({
       transparent: true, depthWrite: false,
-      uniforms: { pixels: { value: 800 } },
+      uniforms: { pixels: { value: 800 }, billows: { value: billowTexture() } },
       vertexShader: `
-        attribute vec3 look; varying vec3 vLook; varying float vSeed; uniform float pixels;
+        attribute vec3 look; attribute vec2 fate; varying vec3 vLook; varying vec2 vFate; uniform float pixels;
         void main() {
-          vLook = look; vSeed = fract(position.x * 3.1 + position.z * 1.7);
+          vLook = look; vFate = fate;
           vec4 view = modelViewMatrix * vec4(position, 1.0);
           gl_PointSize = look.x * pixels / -view.z; gl_Position = projectionMatrix * view;
         }`,
+      // Each puff is a ball of layered noise that churns, thins from the edges and is lit from the upper left.
       fragmentShader: `
-        varying vec3 vLook; varying float vSeed;
+        varying vec3 vLook; varying vec2 vFate; uniform sampler2D billows;
+        float thickness(vec2 p) {
+          float turn = vFate.y * 6.28 + vFate.x * (vFate.y - 0.5) * 1.6;
+          vec2 q = mat2(cos(turn), -sin(turn), sin(turn), cos(turn)) * p;
+          vec2 home = vec2(vFate.y * 7.1, vFate.y * 3.7);
+          float big = texture2D(billows, q * 0.13 + home + vFate.x * 0.035).r;
+          float fine = texture2D(billows, q * 0.37 - home - vFate.x * 0.07).r;
+          float ball = 1.0 - dot(p, p);
+          return ball * 1.15 + (big - 0.5) * 1.5 + (fine - 0.5) * 0.65 - 0.12 - vFate.x * 0.42;
+        }
         void main() {
           vec2 p = gl_PointCoord * 2.0 - 1.0;
-          float a = atan(p.y, p.x);
-          float r = length(p) * (1.0 + 0.12 * sin(a * 3.0 + vSeed * 20.0) + 0.08 * sin(a * 7.0 + vSeed * 50.0));
-          float body = smoothstep(1.0, 0.1, r);
-          vec3 color = vLook.z > 1.5 ? mix(vec3(1.0, 0.45, 0.1), vec3(1.0, 0.95, 0.7), body)
-                                     : vec3(vLook.z) * (0.86 + 0.2 * smoothstep(0.7, -0.8, p.y));
-          gl_FragColor = vec4(color, body * vLook.y);
+          if (vLook.z > 1.5) {
+            float flame = smoothstep(1.0, 0.0, length(p) + (texture2D(billows, p * 0.3 + vFate.y * 5.0).r - 0.5) * 0.9);
+            gl_FragColor = vec4(mix(vec3(1.0, 0.38, 0.07), vec3(1.0, 0.96, 0.75), flame), flame * vLook.y);
+            return;
+          }
+          float here = thickness(p);
+          float edge = 1.0 - smoothstep(0.65, 1.0, length(p));
+          float alpha = smoothstep(0.0, 0.75, here) * edge * vLook.y;
+          if (alpha < 0.004) discard;
+          float lit = clamp((here - thickness(p + vec2(-0.2, -0.24))) * 0.75 + 0.5, 0.0, 1.0);
+          vec3 color = mix(vec3(0.43, 0.45, 0.5), vec3(1.0, 0.97, 0.91), lit) * vLook.z;
+          gl_FragColor = vec4(color, alpha);
         }`,
     });
     const points = new THREE.Points(this.geometry, this.material);
@@ -44,19 +63,23 @@ export class Smoke {
     this.group.add(points);
   }
 
-  private add(puff: Omit<Puff, 'age'>) { if (this.puffs.length < MOST) this.puffs.push({ ...puff, age: 0 }); }
+  private add(puff: Omit<Puff, 'age' | 'seed'>) { if (this.puffs.length < MOST) this.puffs.push({ ...puff, age: 0, seed: Math.random() }); }
 
   shot(at: THREE.Vector3, heading: number, cannon: boolean) {
     const fx = Math.sin(heading), fz = Math.cos(heading);
     const scale = cannon ? 2.4 : 1;
     this.add({ x: at.x + fx * 0.2, y: at.y, z: at.z + fz * 0.2, vx: fx * 2, vy: 0, vz: fz * 2, life: 0.09, from: 0.55 * scale, to: 0.9 * scale, shade: 2, strength: 1 });
-    for (let i = 0; i < (cannon ? 18 : 6); i++) {
-      const push = (1 + Math.random() * 3.4) * (cannon ? 2 : 1), stray = (Math.random() - 0.5) * (cannon ? 2.4 : 0.9);
+    // First a fast jet from the muzzle, then slower rolling smoke that hangs and drifts.
+    for (let i = 0; i < (cannon ? 22 : 7); i++) {
+      const jet = i < (cannon ? 9 : 3);
+      const push = (jet ? 7 + Math.random() * 7 : 1 + Math.random() * 3.6) * (cannon ? 1.7 : 1), stray = (Math.random() - 0.5) * (cannon ? 2.6 : 1);
       this.add({
-        x: at.x + fx * 0.3, y: at.y, z: at.z + fz * 0.3, vx: fx * push + fz * stray, vy: 0.15 + Math.random() * 0.5, vz: fz * push - fx * stray,
-        life: 2.6 + Math.random() * 2.8 * (cannon ? 1.4 : 1), from: 0.3 * scale, to: (2.1 + Math.random() * 1.7) * scale, shade: 0.86 + Math.random() * 0.1, strength: 0.5,
+        x: at.x + fx * 0.3, y: at.y, z: at.z + fz * 0.3, vx: fx * push + fz * stray, vy: 0.1 + Math.random() * 0.45, vz: fz * push - fx * stray,
+        life: (jet ? 2 : 4) + Math.random() * 3.5 * (cannon ? 1.4 : 1), from: (jet ? 0.25 : 0.4) * scale, to: (jet ? 1.8 : 3) * (0.8 + Math.random() * 0.7) * scale,
+        shade: 0.9 + Math.random() * 0.1, strength: jet ? 0.62 : 0.78,
       });
     }
+    if (cannon) this.dust(new THREE.Vector3(at.x, at.y - 1, at.z), 8);
   }
 
   dust(at: THREE.Vector3, amount: number) {
@@ -91,22 +114,52 @@ export class Smoke {
       ball.mesh.removeFromParent();
       this.balls.splice(i, 1);
     }
+    // Far puffs first, so near ones cover them.
+    this.puffs.sort((a, b) => a.z - b.z);
     let n = 0;
-    for (let i = this.puffs.length - 1; i >= 0; i--) {
+    for (let i = 0; i < this.puffs.length; i++) {
       const p = this.puffs[i];
       p.age += dt;
-      if (p.age >= p.life) { this.puffs[i] = this.puffs[this.puffs.length - 1]; this.puffs.pop(); continue; }
-      const slow = Math.exp(-dt * 1.9);
+      if (p.age >= p.life) { this.puffs.splice(i--, 1); continue; }
+      const slow = Math.exp(-dt * 2.4);
       p.vx = p.vx * slow + drift.x * dt * 0.9; p.vz = p.vz * slow + drift.y * dt * 0.9; p.vy *= slow;
       p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt;
       const t = p.age / p.life;
       this.places.set([p.x, p.y, p.z], n * 3);
-      this.looks.set([p.from + (p.to - p.from) * Math.sqrt(t), p.strength * (1 - t) * Math.min(1, p.age * 25 + 0.3), p.shade], n * 3);
+      this.looks.set([p.from + (p.to - p.from) * Math.sqrt(t), p.strength * (1 - t * t) * Math.min(1, p.age * 25 + 0.3), p.shade], n * 3);
+      this.fates.set([t, p.seed], n * 2);
       n++;
     }
     this.geometry.setDrawRange(0, n);
-    this.geometry.attributes.position.needsUpdate = this.geometry.attributes.look.needsUpdate = true;
+    this.geometry.attributes.position.needsUpdate = this.geometry.attributes.look.needsUpdate = this.geometry.attributes.fate.needsUpdate = true;
   }
 }
 const BALL = new THREE.SphereGeometry(0.16, 12, 9);
 const IRON = new THREE.MeshStandardMaterial({ color: 0x1b1b1d, roughness: 0.5 });
+
+/** A repeating cloud pattern: several sizes of smooth noise added together. */
+function billowTexture(): THREE.DataTexture {
+  const size = 256, pixels = new Uint8Array(size * size * 4);
+  const random = randomFrom(99);
+  const layers = [8, 16, 32, 64].map((cells) => ({ cells, values: Array.from({ length: cells * cells }, random) }));
+  const smooth = (t: number) => t * t * (3 - 2 * t);
+  for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+    let sum = 0, weight = 0.5;
+    for (const { cells, values } of layers) {
+      const u = (x / size) * cells, v = (y / size) * cells;
+      const x0 = Math.floor(u), y0 = Math.floor(v), fx = smooth(u - x0), fy = smooth(v - y0);
+      const at = (i: number, j: number) => values[(j % cells) * cells + (i % cells)];
+      const top = at(x0, y0) * (1 - fx) + at(x0 + 1, y0) * fx, bottom = at(x0, y0 + 1) * (1 - fx) + at(x0 + 1, y0 + 1) * fx;
+      sum += (top * (1 - fy) + bottom * fy) * weight;
+      weight /= 2;
+    }
+    pixels.fill((sum / 0.9375) * 255, (y * size + x) * 4, (y * size + x) * 4 + 3);
+  }
+  const texture = new THREE.DataTexture(pixels, size, size);
+  texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+  texture.magFilter = THREE.LinearFilter;
+  texture.minFilter = THREE.LinearMipmapLinearFilter;
+  texture.generateMipmaps = true;
+  texture.needsUpdate = true;
+  return texture;
+}

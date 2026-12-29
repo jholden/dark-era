@@ -4,10 +4,10 @@ import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment
 import { Army, type Figure } from './army';
 import { wind } from './flags';
 import { FogOfWar } from './fog';
-import { buildLandscape, groundHeight } from './landscape';
-import { HILL, MAP, type Point } from './map';
+import { buildLandscape, groundHeight, setGround, type Landscape } from './landscape';
+import { MAP, groundOf, type MapId, type Point } from './map';
 import type { BattleView, Nation } from './protocol';
-import type { Side } from './sim';
+import { isMounted, type Side } from './sim';
 import { Smoke } from './smoke';
 import { Sound } from './sound';
 
@@ -15,12 +15,13 @@ const FIELD_OF_VIEW = 40;
 const NEAREST = 8, FARTHEST = 85;
 const CLOSE_UP = 24; // nearer than this, figures are drawn in full detail
 const EDGE = 12;
-/** Tried in order until the game runs smoothly on this computer. */
+/** On automatic, these are tried in order until the game runs smoothly on this computer. */
 const QUALITY = [
   { sharpness: 1.75, shadows: true, grass: true },
   { sharpness: 1, shadows: true, grass: true },
   { sharpness: 1, shadows: false, grass: false },
 ];
+export type Graphics = 'auto' | 'high' | 'medium' | 'low';
 const TOO_SLOW = 1 / 32; // seconds per frame
 
 export class Field {
@@ -32,18 +33,24 @@ export class Field {
   private readonly army = new Army(this.fog);
   private readonly smoke = new Smoke();
   private readonly sun = new THREE.DirectionalLight(0xffe3b8, 3.1);
-  private readonly ground: THREE.Mesh;
-  private readonly grass: THREE.Object3D;
+  private readonly sky = new THREE.HemisphereLight();
+  private readonly landscapes = new Map<MapId, Landscape>();
+  private landscape!: Landscape;
+  private side: Side = 'west';
+  private orbit = 0; // turns the camera on the title screen
+  private scenic = false;
+  private nextSculpt = 0;
+  private readonly dawn = dawnSky();
+  private automatic = true;
   private readonly raycaster = new THREE.Raycaster();
-  private focus: Point = { ...HILL };
+  private focus: Point = { x: 0, z: 0 };
   private zoom = 30;
   private quality = 0;
   private frames = { count: 0, seconds: 0 };
   private zoomGoal = 30;
   private lookout: Side | 'everywhere' | null = null; // whose view the fog should show, if it needs redoing
 
-  /** `adapt` lets the game lower its quality on slow computers. */
-  constructor(canvas: HTMLCanvasElement, private readonly adapt = true) {
+  constructor(canvas: HTMLCanvasElement) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
     this.renderer.shadowMap.enabled = true;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -51,19 +58,50 @@ export class Field {
     this.scene.background = new THREE.Color(0x10140f);
     const studio = new THREE.PMREMGenerator(this.renderer);
     this.scene.environment = studio.fromScene(new RoomEnvironment(), 0.04).texture;
-    this.scene.environmentIntensity = 0.28; // a gentle sheen on brass and leather
-    this.scene.add(new THREE.HemisphereLight(0xcfe0ff, 0x5d5a38, 1.25));
+    this.scene.environmentIntensity = 0.36; // a gentle sheen on brass and leather
     this.sun.castShadow = true;
     this.sun.shadow.mapSize.set(2048, 2048);
     this.sun.shadow.normalBias = 0.05;
     this.sun.shadow.radius = 3;
-    const { group, ground, grass } = buildLandscape(this.fog);
-    this.ground = ground;
-    this.grass = grass;
-    this.scene.add(this.sun, this.sun.target, group, this.army.group, this.smoke.group);
+    this.scene.add(this.sky, this.sun, this.sun.target, this.army.group, this.smoke.group);
+    this.setMap('forest');
     addEventListener('resize', () => this.resize());
     this.resize();
     this.clear();
+  }
+
+  setMap(id: MapId) {
+    const ground = groundOf(id);
+    setGround(ground);
+    this.fog.setGround(ground);
+    let landscape = this.landscapes.get(id);
+    if (!landscape) {
+      landscape = buildLandscape(this.fog, ground);
+      this.landscapes.set(id, landscape);
+      this.scene.add(landscape.group);
+    }
+    this.landscape = landscape;
+    for (const each of this.landscapes.values()) each.group.visible = each === landscape;
+    const { snowy } = ground.spec;
+    this.sun.color.set(snowy ? 0xfff0dc : 0xffdfae);
+    this.sun.intensity = snowy ? 2.3 : 3.3;
+    this.sky.color.set(snowy ? 0xbfd4f2 : 0xcfe0ff);
+    this.sky.groundColor.set(snowy ? 0x8f9db0 : 0x5d5a38);
+    this.sky.intensity = snowy ? 0.95 : 1.05;
+    if (!this.scenic) this.scene.background = new THREE.Color(snowy ? 0x1b222c : 0x10140f);
+    this.applyQuality();
+  }
+
+  setGraphics(graphics: Graphics) {
+    this.automatic = graphics === 'auto';
+    this.quality = { auto: 0, high: 0, medium: 1, low: 2 }[graphics];
+    this.frames = { count: 0, seconds: 0 };
+    this.applyQuality();
+  }
+  private applyQuality() {
+    this.sun.castShadow = QUALITY[this.quality].shadows;
+    this.landscape.grass.visible = QUALITY[this.quality].grass;
+    this.resize();
   }
 
   private resize() {
@@ -74,7 +112,7 @@ export class Field {
   }
 
   private keepSmooth(frameSeconds: number) {
-    if (!this.adapt || document.hidden || frameSeconds > 1.5) return;
+    if (!this.automatic || document.hidden || frameSeconds > 1.5) return;
     this.frames.count++;
     this.frames.seconds += frameSeconds;
     if (this.frames.seconds < 3) return;
@@ -82,12 +120,19 @@ export class Field {
     this.frames = { count: 0, seconds: 0 };
     if (!slow || this.quality === QUALITY.length - 1) return;
     this.quality++;
-    this.sun.castShadow = QUALITY[this.quality].shadows;
-    this.grass.visible = QUALITY[this.quality].grass;
-    this.resize();
+    this.applyQuality();
   }
 
-  lookAt(p: Point) { this.focus = { ...p }; }
+  lookAt(p: Point, zoom?: number) {
+    this.focus = { ...p };
+    if (zoom) this.zoom = this.zoomGoal = zoom;
+  }
+  /** Slowly circles the scene, for the title screen. */
+  setScenic(on: boolean) {
+    this.scenic = on;
+    this.orbit = 0;
+    this.scene.background = on ? this.dawn : new THREE.Color(0x10140f);
+  }
   zoomBy(wheelDelta: number) {
     this.zoomGoal = THREE.MathUtils.clamp(this.zoomGoal * Math.exp(wheelDelta * 0.0012), NEAREST, FARTHEST);
   }
@@ -101,6 +146,7 @@ export class Field {
 
   /** Takes in the latest news from the server. */
   show(view: BattleView, side: Side, nations: Record<Side, Nation>) {
+    this.side = side;
     for (const recruit of view.recruits) this.army.enlist(recruit, nations);
     const before = new Map(this.mine(side).map((f) => [f.recruit.id, f.pose]));
     this.army.report(view.men);
@@ -113,22 +159,23 @@ export class Field {
       const muzzle = new THREE.Vector3(shot.x + Math.sin(shot.heading) * ahead, 0, shot.z + Math.cos(shot.heading) * ahead);
       muzzle.y = groundHeight(shot.x, shot.z) + (cannon ? 1.08 : 1.47 * (shooter?.recruit.height ?? 1));
       this.smoke.shot(muzzle, shot.heading, cannon);
+      this.army.fired(shot.from);
       if (cannon) {
         const x = shot.x + Math.sin(shot.heading) * shot.reach, z = shot.z + Math.cos(shot.heading) * shot.reach;
         this.smoke.cannonball(muzzle, new THREE.Vector3(x, groundHeight(x, z) + 0.3, z));
-        if (shooter) shooter.recoil = 0.9;
         this.sound.cannon(shot.x, shot.z);
       } else this.sound.musket(shot.x, shot.z);
     }
     for (const id of view.deaths) {
       const fallen = this.army.kill(id);
-      if (fallen) this.sound.fall(fallen.x, fallen.z, fallen.recruit.type === 'cavalry');
+      if (fallen) this.sound.fall(fallen.x, fallen.z, isMounted(fallen.recruit.type));
     }
     for (const at of view.clashes) this.sound.clash(at.x, at.z);
-    let clicks = 0;
+    let clicks = 0, cheered = false;
     for (const f of this.mine(side)) {
       const last = before.get(f.recruit.id);
       if (!last || last === f.pose || clicks > 3) continue;
+      if (f.pose === 'charge' && !cheered) { this.sound.charge(f.x, f.z); cheered = true; }
       if (f.pose === 'ready' || f.pose === 'aim') { this.sound.drill(f.x, f.z); clicks++; }
       if (f.pose === 'reload') { this.sound.ramrod(f.x, f.z); clicks++; }
     }
@@ -136,6 +183,7 @@ export class Field {
 
   private living(): Figure[] { return [...this.army.figures.values()].filter((f) => f.visible && f.deadFor === null); }
   /** The men you can command now. */
+  leader(side: Side): Figure | undefined { return this.living().find((f) => f.recruit.side === side && f.recruit.role === 'leader'); }
   mine(side: Side): Figure[] { return this.living().filter((f) => f.recruit.side === side && !f.routing); }
 
   render(dt: number, time: number, selected: Set<number>, pan: Point) {
@@ -149,7 +197,11 @@ export class Field {
     // Lower the camera as it comes closer, to look along the ranks rather than down on hats.
     const tilt = THREE.MathUtils.degToRad(THREE.MathUtils.mapLinear(Math.sqrt(this.zoom), Math.sqrt(NEAREST), Math.sqrt(FARTHEST), 24, 60));
     const height = groundHeight(this.focus.x, this.focus.z) + 1;
-    this.camera.position.set(this.focus.x, height + Math.sin(tilt) * this.zoom, this.focus.z + Math.cos(tilt) * this.zoom);
+    if (this.scenic) this.orbit += dt * 0.035;
+    const level = this.scenic ? 0.2 : tilt, turn = this.scenic ? 0.75 + Math.sin(this.orbit) * 0.5 : 0;
+    this.camera.position.set(
+      this.focus.x + Math.sin(turn) * Math.cos(level) * this.zoom, height + Math.sin(level) * this.zoom, this.focus.z + Math.cos(turn) * Math.cos(level) * this.zoom,
+    );
     this.camera.lookAt(this.focus.x, height, this.focus.z);
     this.camera.updateMatrixWorld();
     this.aimSun();
@@ -158,11 +210,21 @@ export class Field {
     if (this.lookout) this.fog.look(this.lookout === 'everywhere' ? null : this.living().filter((f) => f.recruit.side === this.lookout && f.recruit.role !== 'gun').map((f) => ({ x: f.toX, z: f.toZ })));
     this.lookout = null;
     this.fog.animate(dt);
-    this.army.animate(dt, selected, this.zoom < CLOSE_UP);
+    if (time > this.nextSculpt) {
+      this.army.prepareOne();
+      this.nextSculpt = time + 0.25;
+    }
+    this.army.animate(dt, selected, this.zoom < CLOSE_UP, this.side);
+    if (this.landscape.snowfall) {
+      const { focus, box, pixels } = (this.landscape.snowfall.material as THREE.ShaderMaterial).uniforms;
+      focus.value.set(this.focus.x, height + this.zoom * 0.25, this.focus.z + this.zoom * 0.35);
+      box.value = Math.max(16, this.zoom * 1.3);
+      pixels.value = this.renderer.domElement.height;
+    }
     this.smoke.animate(dt, this.renderer.domElement.height, FIELD_OF_VIEW);
     this.sound.ear = { ...this.focus, zoom: this.zoom };
     const walkers = this.living().filter((f) => f.speed > 1.2 && Math.hypot(f.x - this.focus.x, f.z - this.focus.z) < 40);
-    this.sound.footsteps(time, walkers.map((f) => ({ x: f.x, z: f.z, mounted: f.recruit.type === 'cavalry' })));
+    this.sound.footsteps(time, walkers.map((f) => ({ x: f.x, z: f.z, mounted: isMounted(f.recruit.type) })));
     this.renderer.render(this.scene, this.camera);
   }
 
@@ -181,7 +243,7 @@ export class Field {
   /** The map position under a screen point, or null if it is off the map. */
   groundAt(screenX: number, screenY: number): Point | null {
     this.raycaster.setFromCamera(new THREE.Vector2((screenX / innerWidth) * 2 - 1, 1 - (screenY / innerHeight) * 2), this.camera);
-    const hit = this.raycaster.intersectObject(this.ground)[0];
+    const hit = this.raycaster.intersectObject(this.landscape.surface)[0];
     return hit ? { x: hit.point.x, z: hit.point.z } : null;
   }
 
@@ -195,7 +257,7 @@ export class Field {
     let best: Figure | null = null;
     let bestDistance = 1;
     for (const f of this.living()) {
-      const big = f.recruit.type === 'cavalry' || f.recruit.role === 'gun';
+      const big = isMounted(f.recruit.type) || f.recruit.role === 'gun';
       const p = this.onScreen(f, big ? 1.2 : 0.95);
       const d = Math.hypot(p.x - screenX, (p.y - screenY) * (big ? 1 : 0.65)) / Math.max(9, unit * (big ? 1.3 : 0.62));
       if (d < bestDistance) { best = f; bestDistance = d; }
@@ -209,6 +271,19 @@ export class Field {
       return p.x >= left && p.x <= right && p.y >= top && p.y <= bottom;
     });
   }
+}
+
+/** A smoky red dawn for the title screen. */
+function dawnSky(): THREE.Texture {
+  const canvas = Object.assign(document.createElement('canvas'), { width: 4, height: 512 });
+  const pen = canvas.getContext('2d')!;
+  const sky = pen.createLinearGradient(0, 0, 0, 512);
+  for (const [at, color] of [[0, '#1a2233'], [0.16, '#4a3a4a'], [0.27, '#a85a3c'], [0.36, '#eba65a'], [1, '#eba65a']] as const) sky.addColorStop(at, color);
+  pen.fillStyle = sky;
+  pen.fillRect(0, 0, 4, 512);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  return texture;
 }
 
 /** Pan direction from the mouse resting at a screen edge. */

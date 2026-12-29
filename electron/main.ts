@@ -33,11 +33,11 @@ app.whenReady().then(async () => {
   const home = `http://${localAddress()}:${port}/`;
 
   // A friend's game is a page from another computer, so it gets no extra powers.
-  session.defaultSession.setPermissionRequestHandler((_contents, _permission, allow) => allow(false));
+  session.defaultSession.setPermissionRequestHandler((_contents, permission, allow) => allow(permission === 'fullscreen'));
   const window = new BrowserWindow({
     width: 1280, height: 800, minWidth: 900, minHeight: 640,
-    title: 'Dark Era', backgroundColor: '#1d2119', autoHideMenuBar: true,
-    webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true },
+    title: 'Dark Era', icon: join(__dirname, '../dist/icon.png'), backgroundColor: '#14181a', autoHideMenuBar: true,
+    webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true, autoplayPolicy: 'no-user-gesture-required' },
   });
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   window.webContents.on('will-navigate', (event) => {

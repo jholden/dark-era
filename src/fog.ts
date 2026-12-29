@@ -1,6 +1,7 @@
 // Fog of war on the ground, grass, trees and fallen men, plus see-through leaves above your own troops.
 import * as THREE from 'three';
-import { MAP, distance, lookouts, sightTo, type Point } from './map';
+import { wind } from './flags';
+import { MAP, distance, lookouts, type Ground, type Point } from './map';
 
 const COLUMNS = 128, ROWS = 88;
 const MARGIN = 10; // the picture reaches a little past the map edge
@@ -17,14 +18,19 @@ export class FogOfWar {
   private readonly cells: (Point & { sight: number })[] = [];
   private readonly uniforms = {
     fogMap: { value: this.texture }, fogSize: { value: new THREE.Vector2(WIDTH, DEPTH) },
+    windTime: wind.time, windDirection: wind.direction, // clouds drift with the wind too
   };
 
   constructor() {
     this.texture.magFilter = this.texture.minFilter = THREE.LinearFilter;
     for (let row = 0; row < ROWS; row++) for (let column = 0; column < COLUMNS; column++) {
       const p = { x: ((column + 0.5) / COLUMNS - 0.5) * WIDTH, z: ((row + 0.5) / ROWS - 0.5) * DEPTH };
-      this.cells.push({ ...p, sight: sightTo(p) });
+      this.cells.push({ ...p, sight: 0 });
     }
+  }
+
+  setGround(ground: Ground) {
+    for (const cell of this.cells) cell.sight = ground.sightTo(cell);
   }
 
   /** With no men given, the whole field is lit, as behind the menu. */
@@ -52,15 +58,23 @@ export class FogOfWar {
     this.texture.needsUpdate = true;
   }
 
-  /** Makes a material darken in the fog. `vertex` and `fragment` add extra shader code. */
-  apply<T extends THREE.Material>(material: T, extra: { declare?: string; vertex?: string; color?: string; leaves?: boolean; litFromAbove?: boolean; uniforms?: Record<string, THREE.IUniform> } = {}): T {
+  /**
+   * Makes a material darken in the fog and under passing clouds. The options add shader code: `vertex` moves points,
+   * `color` changes the base color, `relief` runs once the surface direction is known, and `figure` tints and polishes men.
+   */
+  apply<T extends THREE.Material>(material: T, extra: { declare?: string; declareFragment?: string; vertex?: string; color?: string; relief?: string; figure?: boolean; leaves?: boolean; litFromAbove?: boolean; uniforms?: Record<string, THREE.IUniform> } = {}): T {
     // Three.js reuses compiled shaders unless told that these differ.
-    material.customProgramCacheKey = () => JSON.stringify([extra.vertex, extra.color, extra.leaves, extra.litFromAbove]);
+    material.customProgramCacheKey = () => JSON.stringify([extra.vertex, extra.color, extra.relief, extra.figure, extra.leaves, extra.litFromAbove]);
     material.onBeforeCompile = (shader) => {
       Object.assign(shader.uniforms, this.uniforms, extra.uniforms);
       shader.vertexShader = shader.vertexShader
-        .replace('#include <common>', `#include <common>\nvarying vec3 vField;\n${extra.declare ?? ''}`)
-        .replace('#include <begin_vertex>', `#include <begin_vertex>\n${extra.vertex ?? ''}`)
+        .replace('#include <common>', `#include <common>\nvarying vec3 vField;\nuniform float windTime; uniform vec2 windDirection;\n${extra.declare ?? ''}
+          ${extra.figure ? 'attribute float finish; attribute vec4 person; varying float vShine;' : ''}`)
+        .replace('#include <begin_vertex>', `#include <begin_vertex>\n${extra.vertex ?? ''}
+          ${extra.figure ? `
+          vShine = finish > 1.5 && finish < 2.5 ? 1.0 : 0.0;
+          if (finish > 0.5 && finish < 1.5) vColor.rgb = person.rgb;
+          if (finish > 2.5) vColor.rgb *= person.a;` : ''}`)
         .replace('#include <project_vertex>', `#include <project_vertex>
           vec4 fieldPosition = vec4(transformed, 1.0);
           #ifdef USE_INSTANCING
@@ -69,7 +83,8 @@ export class FogOfWar {
           vField = (modelMatrix * fieldPosition).xyz;`);
       shader.fragmentShader = shader.fragmentShader
         .replace('#include <common>', `#include <common>
-          varying vec3 vField; uniform sampler2D fogMap; uniform vec2 fogSize;
+          varying vec3 vField; uniform sampler2D fogMap; uniform vec2 fogSize; uniform float windTime; uniform vec2 windDirection;
+          ${extra.figure ? 'varying float vShine;' : ''} ${extra.declareFragment ?? ''}
           float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
           float noise(vec2 p) {
             vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
@@ -82,9 +97,14 @@ export class FogOfWar {
           float window = texture2D(fogMap, behind / fogSize + 0.5).g;
           if (hash(floor(gl_FragCoord.xy)) < window * 0.72) discard;` : ''}
           ${extra.color ?? ''}`)
+        .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>\n${extra.figure ? 'roughnessFactor = mix(roughnessFactor, 0.27, vShine);' : ''}`)
+        .replace('#include <metalnessmap_fragment>', `#include <metalnessmap_fragment>\n${extra.figure ? 'metalnessFactor = mix(metalnessFactor, 0.72, vShine);' : ''}`)
+        .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>\n${extra.relief ?? ''}`)
         // Thin blades would otherwise look black from behind.
         .replace('#include <normal_fragment_begin>', extra.litFromAbove ? 'vec3 normal = normalize(vNormal); vec3 nonPerturbedNormal = normal;' : '#include <normal_fragment_begin>')
         .replace('#include <opaque_fragment>', `
+          float cloud = noise(vField.xz * 0.028 - windDirection * windTime * 0.05) * 0.7 + noise(vField.xz * 0.07 - windDirection * windTime * 0.08) * 0.3;
+          outgoingLight *= mix(1.0, 0.66, smoothstep(0.46, 0.72, cloud));
           float lit = texture2D(fogMap, vField.xz / fogSize + 0.5).r;
           outgoingLight = mix(outgoingLight * vec3(0.16, 0.19, 0.25), outgoingLight, lit);
           #include <opaque_fragment>`);

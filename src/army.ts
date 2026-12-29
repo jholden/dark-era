@@ -1,19 +1,24 @@
 // Draws and animates every man, horse, gun and flag. The fallen stay where they drop.
 import * as THREE from 'three';
-import { FIGURE_POSES, FLAG_TOP, sculptFigure, sculptGun, type FigureKind } from './figures';
+import { FIGURE_POSES, FLAG_TOP, LOOKS, sculptFigure, sculptGun, type FigureKind } from './figures';
 import { FLAGS, makeFlagMesh, wind } from './flags';
 import type { FogOfWar } from './fog';
 import { groundHeight, selectionRing } from './landscape';
 import { POSES, type Nation, type Pose, type Recruit, type Sighting } from './protocol';
 import { withDetail } from './shapes';
-import type { Side } from './sim';
+import { isMounted, type Side } from './sim';
 
-const CAPACITY = 260; // men of one kind, per nation
+const CAPACITY = 210; // men who share one look
+const FEW = 110;
 const FAR_DETAIL = 0.42;
 const FALL_SECONDS = 0.75;
 const BLENDED = FIGURE_POSES.length - 1;
 const poseSlot = (pose: (typeof FIGURE_POSES)[number]) => FIGURE_POSES.indexOf(pose) - 1; // -1 is the base pose
 const LEFT = poseSlot('strideLeft'), RIGHT = poseSlot('strideRight'), FALLEN = poseSlot('fallen');
+const AIM = poseSlot('aim'), KICK = poseSlot('kick');
+const KICK_SECONDS = 0.45;
+const HAIR_COLORS = [0x1c1512, 0x3a2416, 0x5a3a20, 0x8a5a2c, 0xa8803f, 0x8c3f1c, 0x77706a].map((c) => new THREE.Color(c));
+const SKIN_TONES = [1.06, 1, 0.97, 0.9, 0.82, 1.03, 0.62];
 
 export interface Figure {
   recruit: Recruit;
@@ -32,22 +37,28 @@ export interface Figure {
   deadFor: number | null;
   fallBack: number; // 1 falls backward, -1 forward
   settled: boolean;
-  recoil: number;
+  recoil: number; // a gun rolling back
+  kick: number; // seconds left of a musket's kick
   flag: { mesh: THREE.InstancedMesh; slot: number } | null;
 }
 type Kind = FigureKind | 'gun';
-interface Squad { mesh: THREE.InstancedMesh; near: THREE.BufferGeometry; far: THREE.BufferGeometry; used: number }
+interface Squad { person: THREE.InstancedBufferAttribute; mesh: THREE.InstancedMesh; near: THREE.BufferGeometry; far: THREE.BufferGeometry; used: number }
 
 export class Army {
   readonly group = new THREE.Group();
   readonly figures = new Map<number, Figure>();
   private readonly squads = new Map<string, Squad>();
   private readonly flags = new Map<string, { mesh: THREE.InstancedMesh; used: number }>();
-  private readonly rings = new THREE.InstancedMesh(selectionRing(), new THREE.MeshBasicMaterial({ color: 0xa5dc86, depthTest: false, depthWrite: false }), 400);
+  private readonly unmade: [Nation, Kind, number][] = [];
+  /** Soft dark patches where feet and hooves meet the ground. */
+  private readonly contact = new THREE.InstancedMesh(new THREE.PlaneGeometry(2, 2).rotateX(-Math.PI / 2), contactMaterial(), 520);
+  private readonly rings = new THREE.InstancedMesh(selectionRing(), new THREE.MeshBasicMaterial({ depthTest: false, depthWrite: false }), 400);
 
   constructor(private readonly fog: FogOfWar) {
     for (const nation of ['france', 'britain'] as const) {
-      for (const kind of ['infantry', 'infantryFlag', 'cavalry', 'cavalryFlag', 'crew', 'gun'] as const) this.muster(nation, kind);
+      for (const kind of ['leader', 'guard', 'infantry', 'infantryFlag', 'sabers', 'lancers', 'cavalryFlag', 'crew', 'gun'] as const) {
+        for (let look = 0; look < (kind === 'gun' ? 1 : LOOKS[kind]); look++) this.unmade.push([nation, kind, look]);
+      }
       FLAGS[nation].forEach((design, i) => {
         const mesh = makeFlagMesh(design, 12);
         mesh.count = 0;
@@ -57,21 +68,34 @@ export class Army {
     }
     this.rings.renderOrder = -1; // after the ground, before the men, so it lies under their feet
     this.rings.frustumCulled = false;
-    this.group.add(this.rings);
+    this.contact.frustumCulled = false;
+    this.group.add(this.rings, this.contact);
   }
 
-  private muster(nation: Nation, kind: Kind) {
-    const sculpt = () => (kind === 'gun' ? sculptGun(nation) : sculptFigure(nation, kind));
+  /** Sculpting takes a moment, so the menu makes one figure at a time while the player looks around. */
+  prepareOne() {
+    const next = this.unmade.shift();
+    if (next && !this.squads.has(next.join(' '))) this.muster(...next);
+  }
+
+  private muster(nation: Nation, kind: Kind, look: number): Squad {
+    const sculpt = () => (kind === 'gun' ? sculptGun(nation) : sculptFigure(nation, kind, look));
     const near = sculpt(), far = withDetail(FAR_DETAIL, sculpt);
-    const material = this.fog.apply(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.68 }));
-    const mesh = new THREE.InstancedMesh(far, material, kind === 'infantry' ? CAPACITY : 80);
+    const capacity = kind === 'infantry' ? CAPACITY : FEW;
+    const person = new THREE.InstancedBufferAttribute(new Float32Array(capacity * 4).fill(1), 4);
+    near.setAttribute('person', person);
+    far.setAttribute('person', person);
+    const material = this.fog.apply(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.7 }), { figure: true });
+    const mesh = new THREE.InstancedMesh(far, material, capacity);
     mesh.setColorAt(0, new THREE.Color(1, 1, 1));
     if (kind !== 'gun') mesh.setMorphAt(0, { morphTargetInfluences: new Array(BLENDED).fill(0) } as unknown as THREE.Mesh);
     mesh.count = 0;
     mesh.castShadow = mesh.receiveShadow = true;
     mesh.frustumCulled = false;
     this.group.add(mesh);
-    this.squads.set(`${nation} ${kind}`, { mesh, near, far, used: 0 });
+    const squad = { person, mesh, near, far, used: 0 };
+    this.squads.set([nation, kind, look].join(' '), squad);
+    return squad;
   }
 
   clear() {
@@ -83,14 +107,22 @@ export class Army {
   enlist(recruit: Recruit, nations: Record<Side, Nation>) {
     const nation = nations[recruit.side];
     const kind: Kind = recruit.role === 'gun' ? 'gun' : recruit.role === 'crew' ? 'crew'
-      : recruit.role === 'flag' ? (recruit.type === 'cavalry' ? 'cavalryFlag' : 'infantryFlag') : recruit.type === 'cavalry' ? 'cavalry' : 'infantry';
-    const squad = this.squads.get(`${nation} ${kind}`)!;
+      : recruit.role === 'leader' || recruit.role === 'guard' ? recruit.role
+      : recruit.role === 'flag' ? (isMounted(recruit.type) ? 'cavalryFlag' : 'infantryFlag')
+      : recruit.type === 'sabers' || recruit.type === 'lancers' ? recruit.type : 'infantry';
+    // Mix the looks unevenly, so no pattern shows along a line.
+    const mix = Math.imul(recruit.id + 11, 2654435761) >>> 8;
+    const look = kind === 'gun' ? 0 : mix % LOOKS[kind];
+    const squad = this.squads.get([nation, kind, look].join(' ')) ?? this.muster(nation, kind, look);
     const slot = squad.used++;
     squad.mesh.count = squad.used;
     // Slightly different shades, so a rank doesn't look like copies.
     const shade = 0.86 + ((recruit.id * 37) % 23) / 100;
     squad.mesh.setColorAt(slot, new THREE.Color(shade, shade * (0.98 + ((recruit.id * 13) % 5) / 100), shade * 0.98));
     squad.mesh.instanceColor!.needsUpdate = true;
+    const hair = HAIR_COLORS[(mix >> 5) % HAIR_COLORS.length];
+    squad.person.setXYZW(slot, hair.r, hair.g, hair.b, SKIN_TONES[(mix >> 9) % SKIN_TONES.length]);
+    squad.person.needsUpdate = true;
     let flag: Figure['flag'] = null;
     if (recruit.role === 'flag') {
       const design = this.flags.get(`${nation} ${recruit.regiment % FLAGS[nation].length}`)!;
@@ -101,7 +133,7 @@ export class Army {
     this.figures.set(recruit.id, {
       recruit, nation, squad, slot, flag, x: NaN, y: 0, z: 0, heading: 0, toX: 0, toZ: 0, toHeading: 0, pose: 'march',
       routing: false, atWill: false, visible: false, weights: new Float32Array(BLENDED), stride: recruit.id * 1.7, speed: 0,
-      deadFor: null, fallBack: recruit.id % 3 ? 1 : -1, settled: false, recoil: 0,
+      deadFor: null, fallBack: recruit.id % 3 ? 1 : -1, settled: false, recoil: 0, kick: 0,
     });
   }
 
@@ -128,21 +160,41 @@ export class Army {
     attribute.needsUpdate = true;
   }
 
-  animate(dt: number, selected: Set<number>, closeUp: boolean) {
+  /** Shows a man's weapon going off. */
+  fired(id: number) {
+    const f = this.figures.get(id);
+    if (!f) return;
+    if (f.recruit.role === 'gun') f.recoil = 1.5;
+    else f.kick = KICK_SECONDS;
+  }
+
+  animate(dt: number, selected: Set<number>, closeUp: boolean, side: Side) {
     for (const squad of this.squads.values()) squad.mesh.geometry = closeUp ? squad.near : squad.far;
-    let rings = 0;
+    let rings = 0, shaded = 0;
     for (const f of this.figures.values()) {
       if (f.settled) continue;
       this.move(f, dt);
       this.place(f);
-      if (selected.has(f.recruit.id) && f.visible && f.deadFor === null && rings < 400) {
-        const size = f.recruit.role === 'gun' ? 2.6 : f.recruit.type === 'cavalry' ? 2 : 0.95;
+      if (!f.visible || f.deadFor !== null) continue;
+      const mounted = isMounted(f.recruit.type);
+      if (shaded < 520) {
+        turn.setFromAxisAngle(UP, f.heading);
+        const big = f.recruit.role === 'gun' ? 1.5 : mounted ? 0.95 : 0.42;
+        this.contact.setMatrixAt(shaded++, matrix.compose(position.set(f.x, f.y + 0.05, f.z), turn, scale.set(big, 1, mounted ? big * 1.7 : big)));
+      }
+      const you = f.recruit.role === 'leader' && f.recruit.side === side;
+      if ((you || selected.has(f.recruit.id)) && rings < 400) {
+        const size = you ? 3 : f.recruit.role === 'gun' ? 2.6 : mounted ? 2 : 0.95;
         matrix.compose(position.set(f.x, f.y + 0.05, f.z), turn.identity(), scale.set(size, 1, size));
+        this.rings.setColorAt(rings, you ? (selected.has(f.recruit.id) ? YOU_SELECTED : YOU) : SELECTED);
         this.rings.setMatrixAt(rings++, matrix);
       }
     }
     this.rings.count = rings;
     this.rings.instanceMatrix.needsUpdate = true;
+    if (this.rings.instanceColor) this.rings.instanceColor.needsUpdate = true;
+    this.contact.count = shaded;
+    this.contact.instanceMatrix.needsUpdate = true;
     for (const { mesh } of this.squads.values()) {
       mesh.instanceMatrix.needsUpdate = true;
       if (mesh.morphTexture) mesh.morphTexture.needsUpdate = true;
@@ -160,27 +212,31 @@ export class Army {
       f.x += dx;
       f.z += dz;
       f.speed += ((dt > 0 ? Math.hypot(dx, dz) / dt : 0) - f.speed) * Math.min(1, dt * 8);
-      f.stride += f.speed * dt * (f.recruit.type === 'cavalry' ? 1.5 : 3.1 / f.recruit.height);
+      f.stride += f.speed * dt * (isMounted(f.recruit.type) ? 1.5 : 3.1 / f.recruit.height);
       const off = f.toHeading - f.heading;
       f.heading += Math.atan2(Math.sin(off), Math.cos(off)) * blend;
     }
     f.y = groundHeight(f.x, f.z);
-    f.recoil *= Math.exp(-dt * 5);
+    f.recoil *= Math.exp(-dt * 1.5); // the crew rolls it slowly back into place
+    f.kick = Math.max(0, f.kick - dt);
 
     const moving = f.deadFor === null ? Math.min(1, f.speed / 1.5) : 0;
     const swing = Math.sin(f.stride) * moving;
-    const pose = f.deadFor === null ? poseSlot(f.pose) : FALLEN;
+    // He holds his aim for a moment after firing, while the kick passes, before he starts to reload.
+    const pose = f.deadFor !== null ? FALLEN : f.kick > 0 ? AIM : poseSlot(f.pose);
+    const kicked = f.deadFor === null && f.kick > 0 ? Math.sin(Math.min(1, (KICK_SECONDS - f.kick) / 0.1) * Math.PI / 2) * (f.kick / KICK_SECONDS) : 0;
     const blend = 1 - Math.exp(-dt * 9);
     for (let i = 0; i < BLENDED; i++) {
       if (i === LEFT) f.weights[i] = Math.max(0, swing);
       else if (i === RIGHT) f.weights[i] = Math.max(0, -swing);
+      else if (f.kick > 0 && f.deadFor === null) f.weights[i] = i === KICK ? kicked : i === AIM ? 1 - kicked : 0;
       else f.weights[i] += ((i === pose ? 1 : 0) - f.weights[i]) * blend;
     }
   }
 
   private place(f: Figure) {
     const { mesh } = f.squad;
-    const mounted = f.recruit.type === 'cavalry';
+    const mounted = isMounted(f.recruit.type);
     const size = f.recruit.height;
     if (!f.visible || Number.isNaN(f.x)) {
       matrix.makeScale(0, 0, 0);
@@ -235,6 +291,14 @@ export class Army {
   }
 }
 
+const SELECTED = new THREE.Color(0xa5dc86), YOU = new THREE.Color(0xe8b23c), YOU_SELECTED = new THREE.Color(0xfff0a8);
+function contactMaterial() {
+  return new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2,
+    vertexShader: 'varying vec2 vAt; void main() { vAt = position.xz; gl_Position = projectionMatrix * modelViewMatrix * instanceMatrix * vec4(position, 1.0); }',
+    fragmentShader: 'varying vec2 vAt; void main() { gl_FragColor = vec4(0.04, 0.05, 0.08, 0.42 * smoothstep(1.0, 0.1, length(vAt))); }',
+  });
+}
 const UP = new THREE.Vector3(0, 1, 0), SIDEWAYS = new THREE.Vector3(1, 0, 0), FORWARD = new THREE.Vector3(0, 0, 1);
 const matrix = new THREE.Matrix4(), flagMatrix = new THREE.Matrix4();
 const position = new THREE.Vector3(), scale = new THREE.Vector3();

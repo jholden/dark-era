@@ -9,7 +9,7 @@ const COLUMN_FILES = 4;
 
 export function formationSlots(count: number, formation: Formation, spacing: number): Slot[] {
   if (formation === 'square' && count >= 8) return squareSlots(count, spacing * 0.85);
-  const files = formation === 'column' ? Math.min(COLUMN_FILES, count) : Math.ceil(count / 2);
+  const files = formation === 'column' ? Math.min(COLUMN_FILES, count) : count;
   const ranks = Math.ceil(count / files);
   return Array.from({ length: count }, (_, i) => {
     const rank = Math.floor(i / files);

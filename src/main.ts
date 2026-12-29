@@ -1,51 +1,64 @@
-import { Field, edgePan } from './field';
 import type { Figure } from './army';
+import { Field, edgePan, type Graphics } from './field';
+import { MAPS, MAP_IDS, type MapId } from './map';
+import { portraits } from './portraits';
 import { NATIONS, type BattleView, type ClientMessage, type Nation, type ServerMessage } from './protocol';
 import {
-  BUDGET, CAPTURE_SECONDS, STATS, UNIT_TYPES, isValidLoadout, loadoutCost, type Command, type Loadout, type Side,
+  MOST_BATTERIES, SLOT_TYPES, addRegiment, emptyBattle, isMounted, isValidLoadout, type Command, type Loadout, type Side, type SlotType,
 } from './sim';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
 // --- Connection. The room name lives in the URL, so the page link is the invite.
 const url = new URL(location.href);
-if (!url.searchParams.has('room')) {
+const invited = url.searchParams.has('room');
+const cameFromFailedJoin = url.searchParams.has('unreachable');
+if (!invited) {
   url.searchParams.set('room', Math.random().toString(36).slice(2, 10).padEnd(4, '0'));
   history.replaceState(null, '', url);
 }
-const invite = new URL(url);
-invite.searchParams.delete('unreachable');
-$<HTMLInputElement>('link').value = invite.href;
+const inviteLink = new URL(url);
+inviteLink.searchParams.delete('unreachable');
+$<HTMLInputElement>('link').value = inviteLink.href;
 const scheme = location.protocol === 'https:' ? 'wss' : 'ws';
 const socket = new WebSocket(`${scheme}://${location.host}/ws?room=${encodeURIComponent(url.searchParams.get('room')!)}`);
 const send = (message: ClientMessage) => socket.send(JSON.stringify(message));
 
-const cameFromFailedJoin = url.searchParams.has('unreachable');
-
 const field = new Field($<HTMLCanvasElement>('field'));
 const selected = new Set<number>();
-let side: Side = 'attacker';
-let battle: BattleView | null = null; // the latest news, or null in the lobby
-let nations: Record<Side, Nation> = { attacker: 'france', defender: 'britain' };
+let side: Side = 'west';
+let battle: BattleView | null = null; // the latest news, or null outside battle
+let nations: Record<Side, Nation> = { west: 'france', east: 'britain' };
 const groups = new Map<string, number[]>(); // Ctrl+number selections
 let fatalError = false;
 
 socket.onmessage = (event) => {
   const message: ServerMessage = JSON.parse(event.data);
-  if (message.type === 'lobby') showLobby(message);
-  else if (message.type === 'start') {
+  if (message.type === 'lobby') {
+    showLobby(message);
+    if (battle) {
+      battle = null;
+      parade();
+      goTo('lobby');
+    }
+  } else if (message.type === 'start') {
     side = message.side;
     nations = message.nations;
     groups.clear();
-    $('role').textContent = `${NATIONS[message.nations[side]].name}, ${side === 'attacker' ? 'take the hill' : 'hold the hill'}`;
-    $('lobby').hidden = true;
-    $('hud').hidden = $('orders').hidden = false;
-    field.lookAt({ x: side === 'attacker' ? -40 : 36, z: 3 });
+    selected.clear();
+    field.setScenic(false);
+    field.clear();
+    field.setMap(message.map);
+    field.lookAt({ x: side === 'west' ? -46 : 46, z: 2 }, 26);
+    lastBeat = 0;
+    $('role').textContent = NATIONS[nations[side]].name;
+    goTo('battle');
   } else if (message.type === 'state') {
     battle = message.view;
     field.show(battle, side, nations);
     const commandable = new Set(field.mine(side).map((f) => f.recruit.id));
     for (const id of selected) if (!commandable.has(id)) selected.delete(id);
+    showCountdown(battle);
     showHud(battle);
     showSelection();
   } else {
@@ -55,56 +68,119 @@ socket.onmessage = (event) => {
 };
 socket.onclose = () => {
   if (!fatalError) $('status').textContent = 'Connection lost. Press Ctrl+N (Cmd+N on a Mac) for a new game.';
-  for (const id of ['ready', 'swap', 'computer']) $<HTMLButtonElement>(id).disabled = true;
+  for (const id of ['ready', 'computer']) $<HTMLButtonElement>(id).disabled = true;
   if (battle && !battle.winner) showResult('Connection lost', 'Press Ctrl+N (Cmd+N on a Mac) for a new game.');
   $('rematch').hidden = true;
 };
 
-// --- Lobby
-const loadout: Loadout = { infantry: 5, cavalry: 2, artillery: 1 };
-const DESCRIPTIONS = {
-  infantry: '24 muskets. Forms squares to stop cavalry',
-  cavalry: '12 riders. Fast, and deadly to anyone not in square',
-  artillery: '2 guns, 8 crew. Long range, helpless up close',
-};
-for (const [id, nation] of Object.entries(NATIONS)) {
-  const label = document.createElement('label');
-  const input = Object.assign(document.createElement('input'), { type: 'radio', name: 'nation', value: id, checked: id === 'france' });
-  label.append(input, ` ${nation.name}`);
-  $('nations').append(label);
+// --- Screens
+type Screen = 'menu' | 'settings' | 'lobby' | 'battle';
+function goTo(screen: Screen) {
+  for (const id of ['menu', 'settings', 'lobby'] as const) $(id).hidden = id !== screen;
+  $('hud').hidden = $('orders').hidden = screen !== 'battle';
+  $('result').hidden = $('countdown').hidden = true;
+  field.sound.playMusic(screen !== 'battle');
+  if (screen === 'lobby') showSlots();
 }
-const refreshers = UNIT_TYPES.map((type) => {
-  const row = document.createElement('div');
-  row.className = 'unit-row';
-  const text = document.createElement('div');
-  const name = type[0].toUpperCase() + type.slice(1);
-  text.append(`${name} (${STATS[type].cost})`, document.createElement('br'), Object.assign(document.createElement('small'), { textContent: DESCRIPTIONS[type] }));
-  const count = document.createElement('output');
-  const change = (by: number, symbol: string, verb: string) => {
-    const button = Object.assign(document.createElement('button'), { type: 'button', textContent: symbol });
-    button.setAttribute('aria-label', `${verb} ${type}`);
-    button.onclick = () => { loadout[type] += by; refreshLoadout(); };
-    return button;
-  };
-  const fewer = change(-1, '−', 'Remove');
-  const more = change(1, '+', 'Add');
-  const controls = document.createElement('div');
-  controls.append(fewer, count, more);
-  row.append(text, controls);
-  $('loadout').append(row);
-  return () => {
-    count.textContent = String(loadout[type]);
-    fewer.disabled = loadout[type] === 0;
-    more.disabled = loadoutCost(loadout) + STATS[type].cost > BUDGET;
-  };
-});
+$('play').onclick = () => goTo('lobby');
+$('back').onclick = () => goTo('menu');
+$('open-settings').onclick = () => goTo('settings');
+$('close-settings').onclick = () => goTo('menu');
+$('quit').onclick = () => window.close();
+$('quit').hidden = !navigator.userAgent.includes('Electron'); // a browser tab can't close itself
+
+/** Draws up a guard of honor behind the menus. */
+function parade() {
+  const scene = emptyBattle(4);
+  const nation = nations[side];
+  const [leader] = addRegiment(scene, 'west', 'general', 1, 0);
+  leader.x += 5; // out in front, where he can be seen
+  for (const [x, z] of [[-9, -13], [-9, 13], [-11, 0]]) addRegiment(scene, 'west', 'infantry', x, z);
+  addRegiment(scene, 'west', 'lancers', -16, -14);
+  addRegiment(scene, 'west', 'sabers', -16, 14);
+  field.clear();
+  field.show({
+    recruits: scene.soldiers.map(({ id, side: s, type, role, regiment, height }) => ({ id, side: s, type, role, regiment, height })),
+    men: scene.soldiers.map((s) => [s.id, s.x, s.z, s.heading, 0, 0, 0]),
+    shots: [], deaths: [], clashes: [], countdown: 0, time: 0, health: 1, winner: 'west', reason: '',
+  }, 'west', { west: nation, east: nation });
+  field.lookAt({ x: -1.5, z: -1.5 }, 13);
+  field.setScenic(true);
+}
+
+// --- Settings, kept between games where the browser allows it
+interface Settings { music: number; effects: number; graphics: Graphics }
+const settings: Settings = { music: 60, effects: 80, graphics: 'auto' };
+try { Object.assign(settings, JSON.parse(localStorage.getItem('settings') ?? '{}')); } catch { /* start with the defaults */ }
+function applySettings() {
+  field.sound.setLevels(settings.effects / 100, settings.music / 100);
+  field.setGraphics(settings.graphics);
+  try { localStorage.setItem('settings', JSON.stringify(settings)); } catch { /* they last until the game closes */ }
+}
+for (const id of ['music', 'effects'] as const) {
+  const slider = $<HTMLInputElement>(id);
+  slider.value = String(settings[id]);
+  slider.oninput = () => { settings[id] = Number(slider.value); applySettings(); };
+}
+$('effects').onchange = () => field.sound.beat();
+const graphics = $<HTMLSelectElement>('graphics');
+graphics.value = settings.graphics;
+graphics.onchange = () => { settings.graphics = graphics.value as Graphics; applySettings(); };
+const fullscreen = $<HTMLInputElement>('fullscreen');
+fullscreen.onchange = () => { if (fullscreen.checked) void document.documentElement.requestFullscreen(); else void document.exitFullscreen(); };
+document.addEventListener('fullscreenchange', () => { fullscreen.checked = document.fullscreenElement !== null; });
+
+// --- Lobby
+const KINDS: Record<SlotType, { name: string; about: string }> = {
+  infantry: { name: 'Infantry', about: '24 muskets with bayonets' },
+  sabers: { name: 'Sword cavalry', about: '12 riders. Best in a long fight' },
+  lancers: { name: 'Lancers', about: '12 spears. Best on the charge' },
+  artillery: { name: 'Artillery', about: `2 cannon, 8 crew. ${MOST_BATTERIES} slots at most` },
+};
+const loadout: Loadout = ['infantry', 'infantry', 'infantry', 'infantry', 'sabers', 'lancers', 'artillery', null];
+let nation: Nation = 'france';
+let map: MapId = 'forest';
 let ready = false;
-function refreshLoadout() {
-  refreshers.forEach((refresh) => refresh());
-  $('budget').textContent = `${BUDGET - loadoutCost(loadout)} of ${BUDGET} points left`;
+
+const choice = (parent: string, label: string, pick: () => void) => {
+  const button = Object.assign(document.createElement('button'), { type: 'button', textContent: label });
+  button.onclick = pick;
+  $(parent).append(button);
+  return button;
+};
+const nationButtons = Object.entries(NATIONS).map(([id, { name }]) =>
+  [id, choice('nations', name, () => { nation = id as Nation; showSlots(); })] as const);
+const mapButtons = MAP_IDS.map((id) => [id, choice('maps', MAPS[id].name, () => send({ type: 'chooseMap', map: id }))] as const);
+
+const slotButtons = loadout.map((_, i) => choice('slots', '', () => { loadout[i] = null; showSlots(); }));
+const kindButtons = SLOT_TYPES.map((type) => {
+  const button = Object.assign(document.createElement('button'), { type: 'button', className: 'kind' });
+  const text = document.createElement('span');
+  text.append(KINDS[type].name, Object.assign(document.createElement('small'), { textContent: KINDS[type].about }));
+  button.append(text, Object.assign(document.createElement('b'), { textContent: '+' }));
+  button.onclick = () => { loadout[loadout.indexOf(null)] = type; showSlots(); };
+  $('palette').append(button);
+  return [type, button] as const;
+});
+
+function showSlots() {
+  const pictures = portraits(nation);
+  const free = loadout.filter((slot) => slot === null).length;
+  slotButtons.forEach((button, i) => {
+    const slot = loadout[i];
+    button.className = slot ? '' : 'empty';
+    button.textContent = slot ? KINDS[slot].name : 'Empty';
+    button.style.backgroundImage = slot ? pictures[slot] : '';
+    button.title = slot ? 'Click to remove' : '';
+    button.disabled = ready || !slot;
+  });
+  for (const [type, button] of kindButtons) {
+    button.disabled = ready || free === 0 || (type === 'artillery' && loadout.filter((slot) => slot === 'artillery').length >= MOST_BATTERIES);
+  }
+  for (const [id, button] of nationButtons) { button.setAttribute('aria-pressed', String(id === nation)); button.disabled = ready; }
+  $('slot-hint').textContent = free ? `${free} of 8 slots empty. Add a legion below.` : 'All 8 slots full. Click one to clear it.';
   $<HTMLButtonElement>('ready').disabled = ready || !isValidLoadout(loadout);
 }
-refreshLoadout();
 
 $('join').onsubmit = (event) => {
   event.preventDefault();
@@ -113,39 +189,53 @@ $('join').onsubmit = (event) => {
   else $('status').textContent = 'That is not a Dark Era invite.';
 };
 $('computer').onclick = () => send({ type: 'addComputer' });
-$('swap').onclick = () => send({ type: 'swapSides' });
-$('ready').onclick = () => {
-  const nation = document.querySelector<HTMLInputElement>('input[name=nation]:checked')!.value as Nation;
-  send({ type: 'ready', nation, loadout });
-};
+$('ready').onclick = () => send({ type: 'ready', nation, loadout });
 $('rematch').onclick = () => send({ type: 'rematch' });
 
 function showLobby(lobby: Extract<ServerMessage, { type: 'lobby' }>) {
-  battle = null;
-  selected.clear();
-  field.clear();
   ready = lobby.ready;
-  $('lobby').hidden = false;
-  $('hud').hidden = $('orders').hidden = $('result').hidden = true;
-  $('side').textContent = lobby.side === 'attacker'
-    ? 'You are attacking. Take the hill before time runs out.'
-    : 'You are defending. Hold the hill until time runs out.';
-  $<HTMLFieldSetElement>('nations').disabled = $<HTMLFieldSetElement>('loadout').disabled = ready;
-  $<HTMLButtonElement>('swap').disabled = ready || lobby.opponentNation !== null;
-  refreshLoadout();
+  if (lobby.map !== map) {
+    map = lobby.map;
+    if (!battle) field.setMap(map);
+  }
+  for (const [id, button] of mapButtons) {
+    button.setAttribute('aria-pressed', String(id === map));
+    button.disabled = !lobby.host || ready || lobby.opponentNation !== null;
+  }
   $('computer').hidden = $('friend').hidden = lobby.opponent !== 'none';
   $('status').textContent = lobby.opponent === 'none'
-    ? cameFromFailedJoin ? "Couldn't reach that game. Check the invite, and that your friend's game is open." : 'Waiting for an opponent to join.'
+    ? cameFromFailedJoin ? "Couldn't reach that game. Check the invite, and that your friend's game is open." : 'Waiting for an opponent.'
     : lobby.opponent === 'computer' ? 'You are fighting the computer. Press Ready to start.'
     : lobby.opponentNation ? `Your opponent is ready as ${NATIONS[lobby.opponentNation].name}.`
-    : ready ? 'Waiting for your opponent to get ready.' : 'Your opponent is here.';
+    : ready ? 'Waiting for your opponent to get ready.' : `Your opponent is here.${lobby.host ? '' : ' They choose the battlefield.'}`;
+  if (!$('lobby').hidden) showSlots();
 }
 
 // --- Battle display
+let lastBeat = 0;
+/** Counts down with a drum beat, then sounds the horn. */
+function showCountdown(b: BattleView) {
+  const seconds = Math.ceil(b.countdown);
+  const big = $('countdown');
+  if (seconds > 0 && seconds !== lastBeat) {
+    lastBeat = seconds;
+    big.hidden = false;
+    big.textContent = String(seconds);
+    big.classList.remove('beat');
+    void big.offsetWidth; // restarts the animation
+    big.classList.add('beat');
+    field.sound.beat();
+  } else if (seconds === 0 && lastBeat > 0) {
+    lastBeat = 0;
+    big.hidden = true;
+    field.sound.horn();
+  }
+}
 function showHud(b: BattleView) {
-  const seconds = Math.ceil(b.timeLeft);
+  const seconds = Math.floor(b.time);
   $('clock').textContent = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
-  $<HTMLProgressElement>('capture').value = b.capture / CAPTURE_SECONDS;
+  $<HTMLProgressElement>('health').value = b.health;
+  $('health').classList.toggle('hurt', b.health < 0.4);
   if (b.winner) showResult(b.winner === side ? 'Victory' : 'Defeat', b.reason);
 }
 function showResult(outcome: string, reason: string) {
@@ -155,16 +245,18 @@ function showResult(outcome: string, reason: string) {
 }
 
 // --- Orders
-type Action = Command['kind'] | 'line' | 'column' | 'square';
+type Action = Command['kind'] | 'line' | 'column' | 'square' | 'general';
 const ACTIONS: { action: Action; key: string; label: string; hint: string }[] = [
   { action: 'ready', key: 'R', label: 'Ready', hint: 'Halt and raise muskets' },
   { action: 'aim', key: 'A', label: 'Aim', hint: 'Take aim. Get ready first' },
   { action: 'fire', key: 'F', label: 'Fire', hint: 'Fire, then reload for 4 seconds. Aim first' },
   { action: 'atWill', key: 'V', label: 'Fire at will', hint: 'Let them work through the drill on their own' },
-  { action: 'line', key: 'L', label: 'Line', hint: 'Two ranks. Most firepower' },
+  { action: 'charge', key: 'B', label: 'Charge', hint: 'Run at the nearest enemy with bayonets, swords or lances' },
+  { action: 'line', key: 'L', label: 'Line', hint: 'Everyone selected forms one line, one man deep' },
   { action: 'column', key: 'C', label: 'Column', hint: 'Marches faster, but few can fire and cannon hurt more' },
   { action: 'square', key: 'Q', label: 'Square', hint: 'Stops cavalry. Slow to move' },
   { action: 'stop', key: 'S', label: 'Stop', hint: 'Halt and shoulder arms' },
+  { action: 'general', key: 'Space', label: 'You', hint: 'Find and select yourself' },
 ];
 const buttons = new Map(ACTIONS.map(({ action, key, label, hint }) => {
   const button = Object.assign(document.createElement('button'), { type: 'button', title: hint });
@@ -181,12 +273,23 @@ const chosen = () => field.mine(side).filter((f) => selected.has(f.recruit.id));
 const allAtWill = (men: Figure[]) => men.length > 0 && men.every((f) => f.atWill);
 const armed = (f: Figure) => f.recruit.role === 'gun' || (f.recruit.type === 'infantry' && f.recruit.role === 'soldier');
 
+/** Selects your general and brings the camera to him. */
+function findGeneral() {
+  const you = field.leader(side);
+  if (!you) return;
+  selected.clear();
+  selected.add(you.recruit.id);
+  field.lookAt({ x: you.x, z: you.z });
+  showSelection();
+}
+
 function perform(action: Action) {
+  if (action === 'general') return findGeneral();
   if (!selected.size) return;
   if (action === 'line' || action === 'column' || action === 'square') orderSelected({ kind: 'form', formation: action });
   else if (action === 'atWill') orderSelected({ kind: 'atWill', on: !allAtWill(chosen().filter(armed)) });
-  else if (action === 'stop' || action === 'ready' || action === 'aim' || action === 'fire') orderSelected({ kind: action });
-  field.sound.drum(action === 'fire' ? [0] : action === 'square' ? [0, 0.1, 0.2, 0.3, 0.4] : [0, 0.14]);
+  else if (action === 'stop' || action === 'ready' || action === 'aim' || action === 'fire' || action === 'charge') orderSelected({ kind: action });
+  field.sound.drum(action === 'fire' ? [0] : action === 'charge' ? [0, 0.08, 0.16, 0.24, 0.32, 0.4] : action === 'square' ? [0, 0.1, 0.2, 0.3, 0.4] : [0, 0.14]);
 }
 
 /** Lists who is selected and lights up the next step of the drill. */
@@ -195,16 +298,17 @@ function showSelection() {
   const guns = men.filter(armed);
   const count = (test: (f: Figure) => boolean) => men.filter(test).length;
   const parts = [
-    [count((f) => f.recruit.type === 'infantry'), 'infantry'], [count((f) => f.recruit.type === 'cavalry'), 'cavalry'],
+    [count((f) => f.recruit.role === 'leader'), 'general'], [count((f) => f.recruit.role === 'guard'), 'bodyguards'],
+    [count((f) => f.recruit.type === 'infantry'), 'infantry'], [count((f) => isMounted(f.recruit.type) && f.recruit.type !== 'general'), 'cavalry'],
     [count((f) => f.recruit.type === 'artillery' && f.recruit.role !== 'gun'), 'crew'], [count((f) => f.recruit.role === 'gun'), 'cannon'],
   ].filter(([n]) => n).map(([n, name]) => `${n} ${name}`);
   const doing = (['ready', 'aim', 'reload'] as const).map((pose) => [guns.filter((f) => f.pose === pose).length, { ready: 'ready', aim: 'aiming', reload: 'reloading' }[pose]] as const)
     .filter(([n]) => n).map(([n, name]) => `${n} ${name}`);
-  $('chosen').textContent = men.length ? parts.join(', ') + (doing.length ? `: ${doing.join(', ')}` : '') : 'Drag to select soldiers. Double-click one to select his legion.';
+  $('chosen').textContent = men.length === 1 && men[0].recruit.role === 'leader' ? 'You, the general. Your bodyguards follow you.' : men.length ? parts.join(', ') + (doing.length ? `: ${doing.join(', ')}` : '') : 'Drag to select soldiers. Double-click one to select his legion.';
   const most = (pose: string) => guns.length > 0 && guns.filter((f) => f.pose === pose).length > guns.length / 2;
   const next: Action | null = most('march') ? 'ready' : most('ready') ? 'aim' : most('aim') ? 'fire' : null;
   for (const [action, button] of buttons) {
-    button.disabled = men.length === 0;
+    button.disabled = men.length === 0 && action !== 'general';
     button.classList.toggle('next', action === next);
   }
   buttons.get('atWill')!.setAttribute('aria-pressed', String(allAtWill(guns)));
@@ -279,7 +383,7 @@ addEventListener('keydown', (event) => {
   if (event.target instanceof HTMLInputElement) return;
   keys.add(event.key);
   if (event.repeat) return;
-  const key = event.key.toUpperCase();
+  const key = event.key === ' ' ? 'SPACE' : event.key.toUpperCase();
   if (/^[1-9]$/.test(key) && battle) {
     if (event.ctrlKey || event.metaKey) { groups.set(key, [...selected]); event.preventDefault(); }
     else if (groups.has(key)) {
@@ -292,8 +396,8 @@ addEventListener('keydown', (event) => {
   }
   if (event.ctrlKey || event.metaKey || event.altKey) return;
   if (key === 'M') toggleSound();
-  const action = ACTIONS.find((a) => a.key === key)?.action;
-  if (action && battle) perform(action);
+  const action = ACTIONS.find((a) => a.key.toUpperCase() === key)?.action;
+  if (action && battle) { event.preventDefault(); perform(action); }
 });
 function toggleSound() { $('sound').textContent = field.sound.toggle() ? 'Sound off' : 'Sound on'; }
 $('sound').onclick = () => { toggleSound(); $('sound').blur(); };
@@ -311,4 +415,8 @@ function frame(now: number) {
   field.render(dt, now / 1000, selected, pan);
   requestAnimationFrame(frame);
 }
+applySettings();
+parade();
+goTo(invited ? 'lobby' : 'menu'); // an invite goes straight to the lobby
+field.sound.start(); // plays at once in the app; a browser waits for the first click
 requestAnimationFrame(frame);

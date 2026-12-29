@@ -1,19 +1,58 @@
 // Sculpts the soldiers, horses and guns. Figures face +z, stand on y = 0 and are about 1.8 tall.
 import type * as THREE from 'three';
 import type { Nation } from './protocol';
-import { ball, bend, hoop, limb, merge, pad, posable, turned, vec, type V3 } from './shapes';
+import { BLADE, BRASS, BRONZE, HAIR, SKIN, STEEL, ball, bend, hoop, limb, merge, pad, posable, turned, vec, type V3 } from './shapes';
 
 /** Every figure has these poses, in this order. The first is the base; the rest are blended in. */
-export const FIGURE_POSES = ['march', 'ready', 'aim', 'reload', 'strike', 'strideLeft', 'strideRight', 'fallen'] as const;
+export const FIGURE_POSES = ['march', 'ready', 'aim', 'reload', 'strike', 'charge', 'kick', 'strideLeft', 'strideRight', 'fallen'] as const;
 type FigurePose = (typeof FIGURE_POSES)[number];
-export type FigureKind = 'infantry' | 'infantryFlag' | 'cavalry' | 'cavalryFlag' | 'crew';
+export type FigureKind = 'infantry' | 'infantryFlag' | 'sabers' | 'lancers' | 'cavalryFlag' | 'crew' | 'leader' | 'guard';
+/** How many different looks each kind of man has. */
+export const LOOKS: Record<FigureKind, number> = { infantry: 6, infantryFlag: 1, sabers: 3, lancers: 3, cavalryFlag: 1, crew: 2, leader: 1, guard: 1 };
+export const isRider = (kind: FigureKind) => !['infantry', 'infantryFlag', 'crew'].includes(kind);
 
-interface Uniform { coat: number; front: number; trim: number; legs: number; boots: number; hat: number; plume: number; cloth: number; horse: number }
-const UNIFORMS: Record<Nation, Uniform> = {
-  france: { coat: 0x24386b, front: 0xf0ebdd, trim: 0xb3262b, legs: 0xf0ebdd, boots: 0x201d1c, hat: 0x1c1b1d, plume: 0xc42a2c, cloth: 0x234a35, horse: 0x5b3820 },
-  britain: { coat: 0xa3262b, front: 0xa3262b, trim: 0xd0ac4a, legs: 0x8d9096, boots: 0x26221f, hat: 0x1c1b1d, plume: 0xf3efe4, cloth: 0x27386e, horse: 0x3f2a1c },
+type Hat = 'shako' | 'bearskin' | 'covered' | 'dragoon' | 'tarleton' | 'czapka' | 'colpack' | 'guardHelmet' | 'bicorne';
+interface Outfit {
+  coat: number; front: number; trim: number; legs: number; boots: number; plume: number; cloth: number; horse: number;
+  hat: Hat; greatcoat: boolean; fringed: boolean; armor: number; cape: number; hair: number;
+}
+const DARK = 0x1f1a18, LEATHER = 0xefe9da, WOOD = 0x6a4023, FUR = 0x1a1512;
+const GRENADE_RED = 0xb3262b, GOLD_LACE = 0xd0ac4a;
+const PLAIN = { boots: 0x201d1c, plume: 0xc42a2c, cloth: 0x234a35, horse: 0x5b3820, greatcoat: false, fringed: false, armor: 0, cape: 0, hair: 0 };
+const FRANCE: Outfit = { ...PLAIN, coat: 0x24386b, front: 0xf0ebdd, trim: GRENADE_RED, legs: 0xf0ebdd, hat: 'shako' };
+const BRITAIN: Outfit = { ...PLAIN, coat: 0xa3262b, front: 0xa3262b, trim: GOLD_LACE, legs: 0x8d9096, plume: 0xf3efe4, cloth: 0x27386e, horse: 0x3f2a1c, hat: 'shako' };
+
+/** Three outfits for each kind of soldier. Infantry also cycles through six hairstyles. */
+const INFANTRY: Record<Nation, Partial<Outfit>[]> = {
+  france: [{}, { hat: 'bearskin', fringed: true }, { greatcoat: true, coat: 0x77706a, front: 0x77706a, hat: 'covered', legs: 0x5d5a63, plume: 0x3f7a3a }],
+  britain: [{}, { hat: 'bearskin', fringed: true, trim: 0x2b3f77, plume: 0xf3efe4 }, { greatcoat: true, coat: 0x5c6068, front: 0x5c6068, hat: 'covered', legs: 0x6b5b4a }],
 };
-const SKIN = 0xd6a07c, LEATHER = 0xefe9da, BRASS = 0xd8a93c, STEEL = 0xb9bec6, WOOD = 0x6a4023, DARK = 0x1f1a18;
+const SABERS: Record<Nation, Partial<Outfit>[]> = {
+  france: [{ coat: 0x2c5a3f, front: GRENADE_RED, hat: 'dragoon' }, { coat: 0x2c5a3f, front: 0xd9a441, hat: 'dragoon', horse: 0x2a1c15, cape: 0x3a5a48 }, { coat: 0x24386b, front: GRENADE_RED, hat: 'shako', horse: 0x8a5a35, fringed: true }],
+  britain: [{ coat: 0x26386c, front: LEATHER, legs: 0xe9e4d6, hat: 'tarleton' }, { coat: 0x26386c, front: 0xd9a441, legs: 0x8d9096, hat: 'shako', horse: 0x6b4327 }, { coat: 0xa3262b, front: 0x26386c, legs: 0xe9e4d6, hat: 'tarleton', horse: 0x231914, cape: 0x7c2024 }],
+};
+const LANCERS: Record<Nation, Partial<Outfit>[]> = {
+  france: [{ coat: 0xb0282d, front: 0x24386b, legs: 0xb0282d, hat: 'czapka', cloth: 0x24386b }, { coat: 0x24386b, front: GRENADE_RED, legs: 0x24386b, hat: 'czapka', horse: 0x8a857c, cloth: 0x7c2024 }, { coat: 0x2c5a3f, front: 0xd9a441, legs: 0x2c5a3f, hat: 'czapka', horse: 0x2a1c15 }],
+  britain: [{ coat: 0x26386c, front: 0xa3262b, legs: 0x8d9096, hat: 'czapka' }, { coat: 0x26386c, front: LEATHER, legs: 0x26386c, hat: 'czapka', horse: 0x8a857c }, { coat: 0x4a4f58, front: 0xa3262b, legs: 0x4a4f58, hat: 'czapka', horse: 0x6b4327, cape: 0x3a3f48 }],
+};
+const GENERAL: Record<Nation, Partial<Outfit>> = {
+  france: { coat: 0x1d2b57, front: GOLD_LACE, trim: GOLD_LACE, hat: 'bicorne', horse: 0xd9d5cc, cloth: 0x8e1f28, cape: 0x8e1f28, fringed: true, plume: 0xf3efe4 },
+  britain: { coat: 0xa3262b, front: GOLD_LACE, trim: GOLD_LACE, legs: 0xf0ebdd, hat: 'bicorne', horse: 0xd9d5cc, cloth: 0x1d2b57, cape: 0x1d2b57, fringed: true, plume: 0xf3efe4 },
+};
+const GUARD: Record<Nation, Partial<Outfit>> = {
+  france: { coat: 0x24543c, front: GRENADE_RED, trim: 0xe0a030, legs: 0xf0ebdd, hat: 'colpack', armor: BRASS, cape: 0xb0282d, horse: 0x1c1512, cloth: 0x8e1f28, fringed: true, hair: 5 },
+  britain: { coat: 0x9c1f28, front: 0x9c1f28, trim: 0xe0a030, legs: 0xf0ebdd, hat: 'guardHelmet', armor: STEEL, cape: 0x1d2b57, horse: 0x15110f, cloth: 0x1d2b57, fringed: true, hair: 5 },
+};
+function outfitFor(nation: Nation, kind: FigureKind, look: number): Outfit {
+  const base = { ...(nation === 'france' ? FRANCE : BRITAIN), hair: look };
+  if (kind === 'infantry') return { ...base, ...INFANTRY[nation][look % 3] };
+  if (kind === 'sabers' || kind === 'cavalryFlag') return { ...base, ...SABERS[nation][look] };
+  if (kind === 'lancers') return { ...base, ...LANCERS[nation][look], hair: look + 3 };
+  if (kind === 'leader') return { ...base, ...GENERAL[nation], hair: 0 };
+  if (kind === 'guard') return { ...base, ...GUARD[nation] };
+  if (kind === 'crew') return { ...base, coat: 0x22305c, front: 0x22305c, trim: GRENADE_RED, legs: nation === 'france' ? 0x22305c : 0x8d9096, hat: look ? 'covered' : 'shako', hair: look * 3 + 1 };
+  return { ...base, hair: 5 };
+}
 
 /** What the hands do in each pose. A long tool runs from `butt` in direction `along`; hands grip it. */
 interface Hold { butt: V3; along: V3; right: number | V3; left: number | V3; lean?: number; tilt?: V3 }
@@ -25,21 +64,34 @@ const MUSKET: Record<FigurePose, Hold> = (() => {
     aim: { butt: [-0.15, 1.45, 0.08], along: [0.03, 0.01, 1], right: 0.3, left: 0.74, lean: 0.05, tilt: [-0.05, -0.02, 0.03] },
     reload: { butt: [0.1, 0.03, 0.34], along: [-0.04, 1, 0.04], left: 1.18, right: [0.03, 1.68, 0.4] },
     strike: { butt: [-0.2, 1.02, -0.22], along: [0.12, 0.08, 1], right: 0.34, left: 0.82, lean: 0.12 },
+    charge: { butt: [-0.19, 1.04, -0.3], along: [0.1, 0.13, 1], right: 0.34, left: 0.82, lean: 0.16 },
+    // The shot throws the muzzle up and the butt back into his shoulder.
+    kick: { butt: [-0.16, 1.44, -0.05], along: [0.03, 0.34, 1], right: 0.3, left: 0.7, lean: -0.1, tilt: [-0.03, 0, -0.06] },
     fallen: { butt: [-0.62, 0.35, -0.09], along: [-0.12, 1, 0], right: [-0.52, 1.15, -0.03], left: [0.55, 1.72, -0.03] },
   };
 })();
 const POLE: Record<FigurePose, Hold> = (() => {
   const carry: Hold = { butt: [-0.02, 0.86, 0.27], along: [0, 1, 0], right: 0.2, left: 0.58 };
   return {
-    march: carry, ready: carry, aim: carry, reload: carry, strike: carry, strideLeft: carry, strideRight: carry,
+    march: carry, ready: carry, aim: carry, reload: carry, strike: carry, charge: carry, kick: carry, strideLeft: carry, strideRight: carry,
     fallen: { butt: [-0.5, 0.3, -0.09], along: [-0.1, 1, 0], right: [-0.5, 1.15, -0.03], left: [0.55, 1.6, -0.03] },
   };
 })();
 const SABER: Record<FigurePose, Hold> = (() => {
   const carry: Hold = { butt: [-0.3, 1.06, 0.3], along: [-0.02, 1, -0.12], right: 0.02, left: [0.08, 1.06, 0.34] };
   return {
-    march: carry, ready: carry, aim: carry, reload: carry, strideLeft: carry, strideRight: carry, fallen: { ...carry, right: 0.02 },
+    march: carry, ready: carry, aim: carry, reload: carry, kick: carry, strideLeft: carry, strideRight: carry, fallen: { ...carry, right: 0.02 },
+    charge: { butt: [-0.27, 1.5, 0.52], along: [0.02, 0.06, 1], right: 0.02, left: [0.08, 1.06, 0.38], lean: 0.18 },
     strike: { butt: [-0.34, 1.62, 0.42], along: [0.1, 0.25, 1], right: 0.02, left: [0.08, 1.06, 0.34], lean: 0.16 },
+  };
+})();
+
+const LANCE: Record<FigurePose, Hold> = (() => {
+  const carry: Hold = { butt: [-0.44, 0.22, 0.2], along: [0.02, 1, -0.05], right: 0.98, left: [0.08, 1.06, 0.34] };
+  return {
+    march: carry, ready: carry, aim: carry, reload: carry, kick: carry, strideLeft: carry, strideRight: carry, fallen: carry,
+    charge: { butt: [-0.31, 1.13, -0.95], along: [0.03, -0.05, 1], right: 0.98, left: [0.08, 1.06, 0.38], lean: 0.2 },
+    strike: { butt: [-0.3, 1.2, -0.45], along: [0.05, -0.13, 1], right: 0.9, left: [0.08, 1.06, 0.38], lean: 0.24 },
   };
 })();
 
@@ -56,7 +108,7 @@ function musket(hold: Hold): THREE.BufferGeometry[] {
   return [
     limb([at(0, 0.05), at(0.18, 0.03), at(0.36), at(1.3)], [0.045, 0.036, 0.024, 0.017], WOOD, { sides: 7, rings: 9 }),
     limb([at(0.38, -0.02), at(1.48, -0.02)], [0.014, 0.011], STEEL, { sides: 6, rings: 2 }),
-    limb([at(1.46, -0.02), at(1.88, -0.02)], [0.009, 0.002], 0xdfe4ea, { sides: 5, rings: 2 }),
+    limb([at(1.46, -0.02), at(1.88, -0.02)], [0.009, 0.002], BLADE, { sides: 5, rings: 2 }),
     ball(at(0.4, -0.03), [0.025, 0.03, 0.025], STEEL, 5),
   ];
 }
@@ -77,7 +129,17 @@ function saber(hold: Hold): THREE.BufferGeometry[] {
   return [
     limb([along(hold, -0.06), along(hold, 0.08)], [0.022, 0.02], DARK, { sides: 6, rings: 2 }),
     hoop(along(hold, 0.09), 0.045, 0.012, BRASS),
-    limb([along(hold, 0.1), curve(0.5, 0.02), curve(0.95, 0.12)], [0.02, 0.019, 0.004], 0xdfe4ea, { sides: 6, rings: 7, flatten: 0.3 }),
+    limb([along(hold, 0.1), curve(0.5, 0.02), curve(0.95, 0.12)], [0.02, 0.019, 0.004], BLADE, { sides: 6, rings: 7, flatten: 0.3 }),
+  ];
+}
+function lance(hold: Hold): THREE.BufferGeometry[] {
+  const drop = (d: number, down: number): V3 => { const p = along(hold, d); return [p[0], p[1] - down * Math.abs(hold.along[2]), p[2] - down * Math.abs(hold.along[1])]; };
+  return [
+    limb([along(hold, 0), along(hold, 3.05)], [0.02, 0.016], WOOD, { sides: 6, rings: 2 }),
+    limb([along(hold, 3.03), along(hold, 3.14), along(hold, 3.36)], [0.017, 0.03, 0.003], BLADE, { sides: 6, rings: 4 }),
+    // A swallow-tailed pennon, red over white.
+    limb([drop(2.95, 0.05), drop(2.7, 0.08), drop(2.36, 0.05)], [0.055, 0.06, 0.012], GRENADE_RED, { sides: 6, rings: 5, flatten: 0.25 }),
+    limb([drop(2.95, 0.14), drop(2.7, 0.18), drop(2.36, 0.2)], [0.05, 0.055, 0.012], 0xf3efe4, { sides: 6, rings: 5, flatten: 0.25 }),
   ];
 }
 function rammer(hold: Hold): THREE.BufferGeometry[] {
@@ -88,7 +150,7 @@ function rammer(hold: Hold): THREE.BufferGeometry[] {
 }
 
 /** Body from the waist up, with arms reaching for whatever is held. */
-function upperBody(u: Uniform, hold: Hold, nation: Nation, hat: 'shako' | 'helmet', pack: boolean): THREE.BufferGeometry[] {
+function upperBody(u: Outfit, hold: Hold, nation: Nation, pack: boolean, streaming: boolean): THREE.BufferGeometry[] {
   const lean = hold.lean ?? 0;
   const tilt = hold.tilt ?? [0, 0, 0];
   const torso = [
@@ -99,11 +161,21 @@ function upperBody(u: Uniform, hold: Hold, nation: Nation, hat: 'shako' | 'helme
     hoop([0, 1.2, 0], 0.254, 0.017, LEATHER, [0, 0, -0.86], [1, 1.6, 0.6]),
     ball([0, 1.2, 0.153], [0.028, 0.034, 0.012], BRASS, 6),
     hoop([0, 1.49, 0], 0.078, 0.028, u.trim, [0, 0, 0], [1, 1.3, 0.9]),
-    // Coat tails with turned-back corners.
+    ...(u.armor ? [
+      // A polished breastplate and backplate.
+      turned([[0.15, 0.97], [0.158, 1.05], [0.185, 1.2], [0.212, 1.32], [0.19, 1.42], [0.1, 1.47]], u.armor, { depth: 0.84, steps: 18 }),
+      hoop([0, 1.0, 0], 0.158, 0.016, BRASS, [0, 0, 0], [1, 1.6, 0.84]),
+    ] : []),
+    ...(u.cape ? [limb(streaming
+      ? [[0, 1.45, -0.08], [0, 1.4, -0.42], [0, 1.28, -0.82], [0, 1.3, -1.2]]
+      : [[0, 1.46, -0.08], [0, 1.26, -0.23], [0, 0.98, -0.36], [0, 0.72, -0.46]], [0.16, 0.25, 0.33, 0.38], u.cape, { sides: 14, rings: 10, flatten: 0.14 })] : []),
+    ...(u.greatcoat ? [turned([[0.235, 0.46], [0.24, 0.5], [0.205, 0.72], [0.168, 0.95]], u.coat, { depth: 0.86, steps: 9 })] : []),
+    // Coat tails with turned-back corners, and epaulettes.
     ...[-1, 1].flatMap((s) => [
       limb([[s * 0.075, 0.95, -0.085], [s * 0.095, 0.76, -0.125], [s * 0.085, 0.58, -0.135]], [0.075, 0.07, 0.035], u.coat, { flatten: 0.42 }),
       limb([[s * 0.04, 0.78, -0.15], [s * 0.055, 0.6, -0.158]], [0.022, 0.028], u.trim, { sides: 6, rings: 3, flatten: 0.4 }),
-      ball([s * 0.215, 1.435, 0], [0.078, 0.034, 0.07], u.trim, 8),
+      ball([s * 0.215, 1.435, 0], u.fringed ? [0.092, 0.042, 0.084] : [0.078, 0.034, 0.07], u.trim, 8),
+      ...(u.fringed ? [turned([[0.1, 1.355], [0.098, 1.41], [0.08, 1.43]], u.trim, { sides: 10 }).translate(s * 0.215, 0, 0)] : []),
     ]),
     pad([-0.19, 0.88, -0.07], [0.1, 0.13, 0.17], DARK),
     ...(pack ? [
@@ -115,13 +187,9 @@ function upperBody(u: Uniform, hold: Hold, nation: Nation, hat: 'shako' | 'helme
     ball([0, 1.655, 0.005], [0.094, 0.122, 0.106], SKIN, 13),
     ball([0, 1.63, 0.105], [0.018, 0.026, 0.026], SKIN, 6),
     ball([0, 1.565, 0.05], [0.052, 0.034, 0.048], SKIN, 7),
-    ...[-1, 1].flatMap((s) => [
-      ball([s * 0.036, 1.665, 0.095], [0.013, 0.01, 0.01], DARK, 5),
-      limb([[s * 0.086, 1.7, 0.03], [s * 0.09, 1.62, 0.035], [s * 0.075, 1.58, 0.05]], [0.016, 0.017, 0.008], 0x4a3020, { sides: 6, rings: 4 }),
-      limb([[0, 1.608, 0.112], [s * 0.032, 1.6, 0.104]], [0.009, 0.005], 0x4a3020, { sides: 5, rings: 3 }),
-    ]),
-    ball([0, 1.665, -0.03], [0.099, 0.11, 0.095], 0x4a3020, 9),
-    ...(hat === 'shako' ? shako(u, nation) : helmet(nation)),
+    ...[-1, 1].map((s) => ball([s * 0.036, 1.665, 0.095], [0.013, 0.01, 0.01], DARK, 5)),
+    ...hair(u.hair),
+    ...hatOf(u, nation),
   ];
   for (const g of head) g.translate(...tilt);
   if (lean) for (const g of [...torso, ...head]) g.translate(0, -0.9, 0).rotateX(lean * 1.5).translate(0, 0.9, 0);
@@ -140,30 +208,94 @@ function upperBody(u: Uniform, hold: Hold, nation: Nation, hat: 'shako' | 'helme
   return [...torso, ...head, ...arm(-1, grip(hold, hold.right)), ...arm(1, grip(hold, hold.left))];
 }
 
-function shako(u: Uniform, nation: Nation): THREE.BufferGeometry[] {
-  const top = nation === 'france' ? 0.142 : 0.118;
-  return [
-    turned([[0.104, 1.7], [0.108, 1.74], [top - 0.012, 1.9], [top, 1.955], [top - 0.012, 1.97], [0.001, 1.965]], u.hat, { steps: 16 }),
-    ball([0, 1.715, 0.085], [0.09, 0.011, 0.068], 0x0f0f10, 8),
-    hoop([0, 1.725, 0], 0.108, 0.01, BRASS),
-    ball([0, 1.82, 0.108], [0.042, 0.05, 0.018], BRASS, 7),
-    // White cords looped across the front.
-    limb([[-0.115, 1.89, 0.02], [0, 1.79, 0.128], [0.115, 1.89, 0.02]], [0.009, 0.01, 0.009], LEATHER, { sides: 5, rings: 9 }),
-    ...(nation === 'france'
-      ? [ball([0, 1.99, 0.1], [0.035, 0.035, 0.035], u.plume, 7), limb([[0, 2, 0.1], [0, 2.1, 0.1], [0, 2.21, 0.09]], [0.022, 0.036, 0.012], u.plume, { rings: 6 })]
-      : [limb([[0.105, 1.9, 0.04], [0.112, 2.0, 0.04]], [0.024, 0.03], 0xc42a2c, { rings: 4 }), limb([[0.112, 2.0, 0.04], [0.112, 2.13, 0.035]], [0.032, 0.012], u.plume, { rings: 4 })]),
-  ];
+/** Six ways to wear hair and whiskers. */
+function hair(style: number): THREE.BufferGeometry[] {
+  const both = (make: (s: 1 | -1) => THREE.BufferGeometry[]) => [...make(-1), ...make(1)];
+  const crop = ball([0, 1.665, -0.03], [0.099, 0.11, 0.095], HAIR, 9);
+  const sideburns = (length: number) => both((s) => [limb([[s * 0.086, 1.7, 0.03], [s * 0.09, 1.62, 0.035], [s * 0.078, 1.62 - length, 0.05]], [0.016, 0.018, 0.008], HAIR, { sides: 6, rings: 4 })]);
+  const moustache = (width: number, lift: number) => both((s) => [limb([[0, 1.608, 0.112], [s * width * 0.6, 1.6, 0.108], [s * width, 1.6 + lift, 0.09]], [0.01, 0.009, 0.003], HAIR, { sides: 5, rings: 4 })]);
+  switch (style) {
+    case 0: return [crop, ...sideburns(0.04), ...moustache(0.036, -0.004)];
+    case 1: return [crop, ...sideburns(0.04), ...moustache(0.034, -0.01), ball([0, 1.567, 0.058], [0.066, 0.052, 0.054], HAIR, 9)]; // full beard
+    case 2: return [ // clean shaven, with a ribboned queue
+      crop, limb([[0, 1.66, -0.11], [0, 1.54, -0.155], [0, 1.36, -0.15]], [0.034, 0.026, 0.01], HAIR, { rings: 7 }), ball([0, 1.575, -0.15], [0.036, 0.016, 0.026], DARK, 6),
+    ];
+    case 3: return [ // shoulder length
+      crop, ball([0, 1.59, -0.055], [0.112, 0.125, 0.07], HAIR, 9),
+      ...both((s) => [limb([[s * 0.095, 1.7, 0.0], [s * 0.108, 1.58, 0.0], [s * 0.1, 1.49, 0.01]], [0.024, 0.032, 0.012], HAIR, { rings: 6 })]),
+    ];
+    case 4: return [ // curls and a goatee
+      crop, ...both((s) => [ball([s * 0.095, 1.68, 0.02], [0.028, 0.03, 0.03], HAIR, 6), ball([s * 0.1, 1.63, -0.02], [0.03, 0.03, 0.03], HAIR, 6), ball([s * 0.07, 1.6, -0.08], [0.032, 0.03, 0.03], HAIR, 6)]),
+      ball([0, 1.548, 0.09], [0.018, 0.028, 0.018], HAIR, 6),
+    ];
+    default: return [crop, ...sideburns(0.02), ...moustache(0.062, 0.03)]; // a grand curled moustache
+  }
 }
-function helmet(nation: Nation): THREE.BufferGeometry[] {
-  const [shell, crest] = nation === 'france' ? [BRASS, 0x15120f] : [0x1d1c1f, 0x2a211b];
-  return [
-    turned([[0.112, 1.68], [0.118, 1.73], [0.108, 1.81], [0.06, 1.87], [0.001, 1.885]], shell, { steps: 14, depth: 1.12 }),
-    ball([0, 1.7, 0.1], [0.085, 0.012, 0.06], shell, 8),
-    limb([[0, 1.79, 0.13], [0, 1.95, 0.06], [0, 1.94, -0.08], [0, 1.78, -0.16]], [0.028, 0.05, 0.05, 0.028], crest, { rings: 12, flatten: 0.8 }),
-    ...(nation === 'france'
-      ? [limb([[0, 1.86, -0.14], [0, 1.68, -0.21], [0, 1.44, -0.19]], [0.04, 0.045, 0.012], crest, { rings: 8 })]
-      : [limb([[0.1, 1.78, 0.02], [0.13, 1.95, 0.0], [0.12, 2.06, -0.02]], [0.018, 0.028, 0.01], 0xf3efe4, { rings: 6 })]),
-  ];
+
+const upright = (at: V3, height: number, width: number, color: number) =>
+  limb([at, [at[0], at[1] + height * 0.5, at[2]], [at[0], at[1] + height, at[2] - 0.01]], [width * 0.65, width, width * 0.35], color, { rings: 6 });
+const visor = (color = 0x0f0f10) => ball([0, 1.715, 0.085], [0.09, 0.011, 0.068], color, 8);
+
+function hatOf(u: Outfit, nation: Nation): THREE.BufferGeometry[] {
+  const top = nation === 'france' ? 0.142 : 0.118;
+  const crest = (color: number, size: number) => limb([[0, 1.79, 0.13], [0, 1.95, 0.06], [0, 1.94, -0.08], [0, 1.78, -0.16]], [0.028 * size, 0.05 * size, 0.05 * size, 0.028 * size], color, { rings: 12, flatten: 0.8 });
+  const shell = (color: number) => turned([[0.112, 1.68], [0.118, 1.73], [0.108, 1.81], [0.06, 1.87], [0.001, 1.885]], color, { steps: 14, depth: 1.12 });
+  switch (u.hat) {
+    case 'shako': return [
+      turned([[0.104, 1.7], [0.108, 1.74], [top - 0.012, 1.9], [top, 1.955], [top - 0.012, 1.97], [0.001, 1.965]], 0x1c1b1d, { steps: 16 }),
+      visor(), hoop([0, 1.725, 0], 0.108, 0.01, BRASS), ball([0, 1.82, 0.108], [0.042, 0.05, 0.018], BRASS, 7),
+      // White cords looped across the front.
+      limb([[-0.115, 1.89, 0.02], [0, 1.79, 0.128], [0.115, 1.89, 0.02]], [0.009, 0.01, 0.009], LEATHER, { sides: 5, rings: 9 }),
+      ...(nation === 'france' ? [ball([0, 1.99, 0.1], [0.035, 0.035, 0.035], u.plume, 7), upright([0, 2, 0.1], 0.21, 0.034, u.plume)]
+        : [limb([[0.105, 1.9, 0.04], [0.112, 2.0, 0.04]], [0.024, 0.03], 0xc42a2c, { rings: 4 }), limb([[0.112, 2.0, 0.04], [0.112, 2.13, 0.035]], [0.032, 0.012], u.plume, { rings: 4 })]),
+    ];
+    case 'covered': return [ // a shako in its oilskin cover, with a pompon
+      turned([[0.106, 1.7], [0.112, 1.74], [top - 0.01, 1.88], [top, 1.93], [top - 0.02, 1.955], [0.001, 1.96]], 0x3a372f, { steps: 14 }),
+      visor(), ball([0, 1.975, 0.095], [0.032, 0.032, 0.032], u.plume, 7),
+      limb([[-0.09, 1.72, 0.05], [0, 1.548, 0.075], [0.09, 1.72, 0.05]], [0.007, 0.007, 0.007], DARK, { sides: 5, rings: 7 }),
+    ];
+    case 'bearskin': return [
+      turned([[0.105, 1.69], [0.13, 1.75], [0.142, 1.87], [0.128, 1.99], [0.075, 2.06], [0.001, 2.075]], FUR, { steps: 16, depth: 1.05 }),
+      ball([0, 1.8, 0.128], [0.055, 0.06, 0.022], BRASS, 8),
+      limb([[-0.12, 1.96, 0.05], [0.02, 1.86, 0.15], [0.13, 1.8, 0.03]], [0.01, 0.012, 0.01], LEATHER, { sides: 5, rings: 8 }),
+      upright([0.135, 1.9, 0], 0.26, 0.032, u.plume),
+    ];
+    case 'dragoon': return [shell(BRASS), visor(BRASS), crest(0x15120f, 1),
+      limb([[0, 1.86, -0.14], [0, 1.68, -0.21], [0, 1.44, -0.19]], [0.04, 0.045, 0.012], 0x15120f, { rings: 8 })];
+    case 'tarleton': return [shell(0x1d1c1f), visor(), crest(0x2a211b, 1.25), hoop([0, 1.76, 0], 0.116, 0.014, u.trim, [0, 0, 0], [1, 1.4, 1.1]),
+      limb([[0.1, 1.78, 0.02], [0.13, 1.95, 0.0], [0.12, 2.06, -0.02]], [0.018, 0.028, 0.01], u.plume, { rings: 6 })];
+    case 'czapka': return [ // the lancer's square-topped cap, softened at the corners
+      turned([[0.106, 1.7], [0.108, 1.79], [0.085, 1.85]], 0x1c1b1d, { steps: 8 }), visor(), hoop([0, 1.8, 0], 0.104, 0.011, BRASS),
+      paintSquare(u.front === 0xefe9da ? GRENADE_RED : u.front), ball([0, 1.775, 0.108], [0.05, 0.04, 0.016], BRASS, 7),
+      upright([-0.09, 1.99, 0.07], 0.24, 0.034, u.plume),
+    ];
+    case 'colpack': return [ // a fur busby with a scarlet bag and a tall plume
+      turned([[0.108, 1.69], [0.13, 1.74], [0.14, 1.87], [0.136, 1.93], [0.11, 1.955], [0.001, 1.96]], 0x2e1d12, { steps: 14 }),
+      limb([[0, 1.95, 0], [-0.13, 1.96, -0.02], [-0.17, 1.8, -0.03], [-0.165, 1.7, -0.03]], [0.07, 0.055, 0.035, 0.008], GRENADE_RED, { rings: 9, flatten: 0.6 }),
+      ball([-0.165, 1.68, -0.03], [0.02, 0.028, 0.02], BRASS, 6), upright([0.05, 1.92, 0.1], 0.36, 0.036, 0xc42a2c), ball([0.05, 1.95, 0.1], [0.042, 0.03, 0.04], BRASS, 6),
+    ];
+    case 'guardHelmet': return [ // polished steel with a brass comb and a flowing red-and-black crest
+      shell(STEEL), visor(BRASS), hoop([0, 1.725, 0], 0.118, 0.012, BRASS, [0, 0, 0], [1, 1.5, 1.12]),
+      limb([[0, 1.84, 0.12], [0, 1.98, 0.02], [0, 1.88, -0.13]], [0.022, 0.03, 0.02], BRASS, { rings: 8, flatten: 0.6 }),
+      limb([[0, 1.93, 0.13], [0, 2.05, 0.03], [0, 1.99, -0.12], [0, 1.7, -0.23], [0, 1.44, -0.24]], [0.035, 0.055, 0.055, 0.045, 0.01], 0x9c1f28, { rings: 14, flatten: 0.75 }),
+      upright([0.13, 1.78, 0], 0.32, 0.034, 0xf3efe4), ball([0, 1.79, 0.13], [0.04, 0.045, 0.016], BRASS, 7),
+    ];
+    case 'bicorne': {
+      const lace = (z: number) => limb([[-0.3, 1.745, z], [-0.15, 1.89, z * 1.2], [0, 1.955, z * 1.3], [0.15, 1.89, z * 1.2], [0.3, 1.745, z]], [0.008, 0.013, 0.013, 0.013, 0.008], BRASS, { sides: 5, rings: 14 });
+      const across = [
+        ball([0, 1.745, 0], [0.118, 0.08, 0.122], 0x17161a, 10),
+        limb([[-0.3, 1.735, 0], [-0.15, 1.8, 0], [0, 1.83, 0], [0.15, 1.8, 0], [0.3, 1.735, 0]], [0.03, 0.085, 0.112, 0.085, 0.03], 0x17161a, { sides: 12, rings: 14, flatten: 0.72 }),
+        lace(0.05), lace(-0.05),
+        ball([0.03, 1.85, 0.09], [0.03, 0.03, 0.012], nation === 'france' ? GRENADE_RED : 0x111114, 7), ball([0.03, 1.85, 0.097], [0.016, 0.016, 0.01], 0xf3efe4, 6),
+        // White ostrich feathers along the top.
+        limb([[-0.24, 1.81, 0], [-0.1, 1.91, 0], [0.1, 1.91, 0], [0.24, 1.81, 0]], [0.02, 0.036, 0.036, 0.02], u.plume, { rings: 10 }),
+      ];
+      return nation === 'france' ? across : across.map((g) => g.rotateY(Math.PI / 2)); // the British wore it fore and aft
+    }
+  }
+}
+function paintSquare(color: number) {
+  return pad([0, 1.925, 0], [0.24, 0.11, 0.24], color).translate(0, -1.925, 0).rotateY(Math.PI / 4).translate(0, 1.925, 0);
 }
 
 const FEET: Record<FigurePose, { left: V3; right: V3 }> = (() => {
@@ -174,11 +306,12 @@ const FEET: Record<FigurePose, { left: V3; right: V3 }> = (() => {
     strike: { left: [0.1, 0.09, 0.36], right: [-0.13, 0.1, -0.3] },
     strideLeft: { left: [0.09, 0.11, 0.36], right: [-0.09, 0.2, -0.34] },
     strideRight: { left: [0.09, 0.2, -0.34], right: [-0.09, 0.11, 0.36] },
+    charge: stand, kick: braced,
     fallen: { left: [0.24, 0.12, 0.02], right: [-0.12, 0.24, 0.2] },
   };
 })();
 
-function legs(u: Uniform, feet: { left: V3; right: V3 }): THREE.BufferGeometry[] {
+function legs(u: Outfit, feet: { left: V3; right: V3 }): THREE.BufferGeometry[] {
   return ([[1, feet.left], [-1, feet.right]] as const).flatMap(([side, ankle]) => {
     const hip: V3 = [side * 0.085, 0.9, 0];
     const knee = bend(hip, ankle, 0.42, 0.42, [0, 0, 1]);
@@ -200,8 +333,8 @@ const STANCES: Record<'stand' | 'reach' | 'gather', Stance> = {
   reach: { front: [[0.16, 0.42, 1.08], [-0.16, 0.6, 0.98]], hind: [[0.17, 0.32, -1.32], [-0.17, 0.2, -1.22]] },
   gather: { front: [[0.16, 0.2, 0.18], [-0.16, 0.42, 0.3]], hind: [[0.17, 0.2, -0.2], [-0.17, 0.32, -0.34]] },
 };
-function horse(u: Uniform, stance: Stance): THREE.BufferGeometry[] {
-  const coat = u.horse, mane = 0x1d1511;
+function horse(u: Outfit, stance: Stance): THREE.BufferGeometry[] {
+  const coat = u.horse, mane = u.horse === 0xd9d5cc ? 0xa9a498 : 0x1d1511;
   const leg = (hip: V3, hoof: V3, pole: V3) => {
     const joint = bend(hip, hoof, 0.56, 0.6, pole);
     const fetlock = vec(joint).lerp(vec(hoof), 0.85).toArray() as V3;
@@ -226,13 +359,13 @@ function horse(u: Uniform, stance: Stance): THREE.BufferGeometry[] {
     limb([[0, 2.17, 0.98], [0, 1.98, 0.76], [0, 1.7, 0.54], [0, 1.58, 0.36]], [0.045, 0.085, 0.09, 0.03], mane, { rings: 12, flatten: 0.42 }),
     limb([[0, 1.5, -1.03], [0, 1.38, -1.26], [0, 0.98, -1.34], [0, 0.62, -1.28]], [0.05, 0.085, 0.1, 0.02], mane, { rings: 12 }),
     // Saddlecloth with a colored edge, and the saddle.
-    ball([0, 1.36, -0.24], [0.352, 0.3, 0.5], u.trim, 18), ball([0, 1.385, -0.24], [0.366, 0.288, 0.455], u.cloth, 18),
+    ball([0, 1.36, -0.24], [0.352, 0.3, 0.5], u.fringed ? BRASS : u.trim, 18), ball([0, 1.385, -0.24], [0.366, 0.288, 0.455], u.cloth, 18),
     limb([[0, 1.64, -0.34], [0, 1.6, -0.08], [0, 1.68, 0.17]], [0.13, 0.17, 0.09], 0x3c2417, { rings: 8, flatten: 0.55 }),
     ...leg([0.15, 1.24, 0.48], stance.front[0], [0, 0, 1]), ...leg([-0.15, 1.24, 0.48], stance.front[1], [0, 0, 1]),
     ...leg([0.17, 1.26, -0.68], stance.hind[0], [0, 0, -1]), ...leg([-0.17, 1.26, -0.68], stance.hind[1], [0, 0, -1]),
   ];
 }
-function riderLegs(u: Uniform): THREE.BufferGeometry[] {
+function riderLegs(u: Outfit): THREE.BufferGeometry[] {
   return [1, -1].flatMap((s) => [
     limb([[s * 0.09, 0.9, -0.05], [s * 0.27, 0.88, 0.12], [s * 0.36, 0.7, 0.24]], [0.1, 0.094, 0.07], u.legs, { rings: 9 }),
     limb([[s * 0.36, 0.72, 0.24], [s * 0.38, 0.5, 0.17], [s * 0.38, 0.3, 0.1]], [0.074, 0.072, 0.05], u.boots, { rings: 8 }),
@@ -240,17 +373,16 @@ function riderLegs(u: Uniform): THREE.BufferGeometry[] {
   ]);
 }
 
-export function sculptFigure(nation: Nation, kind: FigureKind): THREE.BufferGeometry {
-  const u = { ...UNIFORMS[nation] };
-  const mounted = kind === 'cavalry' || kind === 'cavalryFlag';
-  if (kind === 'crew') Object.assign(u, { coat: 0x22305c, front: 0x22305c, legs: nation === 'france' ? 0x22305c : 0x8d9096, trim: nation === 'france' ? 0xb3262b : 0xb3262b });
-  if (mounted) Object.assign(u, nation === 'france' ? { coat: 0x2c5a3f, front: 0xb3262b } : { coat: 0x26386c, front: 0xf0ebdd, legs: 0xe9e4d6 });
-
+export function sculptFigure(nation: Nation, kind: FigureKind, look = 0): THREE.BufferGeometry {
+  const u = outfitFor(nation, kind, look);
+  const flag = kind === 'infantryFlag' || kind === 'cavalryFlag';
+  const holds = flag ? POLE : kind === 'lancers' ? LANCE : isRider(kind) ? SABER : MUSKET;
   return posable(FIGURE_POSES.map((pose) => {
-    const hold = (kind.endsWith('Flag') ? POLE : kind === 'cavalry' ? SABER : MUSKET)[pose];
-    const tool = kind.endsWith('Flag') ? flagPole(hold, nation) : kind === 'cavalry' ? saber(hold) : kind === 'crew' ? rammer(hold) : musket(hold);
-    const man = [...upperBody(u, hold, nation, mounted ? 'helmet' : 'shako', kind === 'infantry'), ...tool];
-    if (!mounted) return merge([...man, ...legs(u, FEET[pose])]);
+    const hold = holds[pose];
+    const tool = flag ? flagPole(hold, nation) : kind === 'lancers' ? lance(hold) : isRider(kind) ? saber(hold) : kind === 'crew' ? rammer(hold) : musket(hold);
+    const streaming = pose === 'charge'; // strides are added on top of other poses, so they must not move the cape
+    const man = [...upperBody(u, hold, nation, kind === 'infantry', streaming), ...tool];
+    if (!isRider(kind)) return merge([...man, ...legs(u, FEET[pose])]);
     const stance = pose === 'strideLeft' ? 'reach' : pose === 'strideRight' || pose === 'fallen' ? 'gather' : 'stand';
     return merge([merge([...man, ...riderLegs(u)]).translate(0, SADDLE, 0), ...horse(u, STANCES[stance])]);
   }));
@@ -261,8 +393,8 @@ export function sculptGun(nation: Nation): THREE.BufferGeometry {
   const paintwork = nation === 'france' ? 0x5d6b46 : 0x6c7682;
   const iron = 0x2c2c30;
   const barrel = [
-    turned([[0.001, -0.98], [0.055, -0.96], [0.06, -0.9], [0.045, -0.87], [0.16, -0.82], [0.172, -0.78], [0.16, -0.74], [0.15, -0.2], [0.162, -0.16], [0.15, -0.12], [0.125, 0.75], [0.14, 0.8], [0.155, 0.9], [0.13, 0.95], [0.075, 0.95], [0.07, 0.7]], 0xc08f3a, { sides: 22 }),
-    limb([[-0.27, -0.1, 0], [0.27, -0.1, 0]], [0.045, 0.045], 0xc08f3a, { rings: 3 }),
+    turned([[0.001, -0.98], [0.055, -0.96], [0.06, -0.9], [0.045, -0.87], [0.16, -0.82], [0.172, -0.78], [0.16, -0.74], [0.15, -0.2], [0.162, -0.16], [0.15, -0.12], [0.125, 0.75], [0.14, 0.8], [0.155, 0.9], [0.13, 0.95], [0.075, 0.95], [0.07, 0.7]], BRONZE, { sides: 22 }),
+    limb([[-0.27, -0.1, 0], [0.27, -0.1, 0]], [0.045, 0.045], BRONZE, { rings: 3 }),
   ].map((g) => g.rotateX(Math.PI / 2 - 0.05).translate(0, 1.0, 0.25));
   const wheels = [-1, 1].flatMap((s) => {
     const spokes = Array.from({ length: 12 }, (_, i) => {

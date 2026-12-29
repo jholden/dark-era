@@ -10,39 +10,74 @@
   <canvas id="field"></canvas>
   <div id="drag-box" hidden></div>
 
+  <main id="menu">
+    <h1>Dark Era</h1>
+    <button id="play">Play</button>
+    <button id="open-settings">Settings</button>
+    <button id="quit">Quit Game</button>
+  </main>
+
+  <section id="settings" class="panel" hidden>
+    <h2>Settings</h2>
+    <label>Music <input id="music" type="range" min="0" max="100"></label>
+    <label>Sound effects <input id="effects" type="range" min="0" max="100"></label>
+    <label>Graphics
+      <select id="graphics">
+        <option value="auto">Automatic</option>
+        <option value="high">High</option>
+        <option value="medium">Medium</option>
+        <option value="low">Low</option>
+      </select>
+    </label>
+    <label>Full screen <input id="fullscreen" type="checkbox"></label>
+    <button id="close-settings">Done</button>
+  </section>
+
+  <section id="lobby" class="panel" hidden>
+    <h2>Prepare for battle</h2>
+    <p>You ride with your army. Kill the enemy general to win. If you die, the battle is lost.</p>
+    <div class="columns">
+      <div>
+        <h3>Nation</h3>
+        <div id="nations" class="choices"></div>
+        <h3>Battlefield</h3>
+        <div id="maps" class="choices"></div>
+        <h3>Opponent</h3>
+        <button id="computer">Play against the computer</button>
+        <details id="friend">
+          <summary>Play with a friend on your network</summary>
+          <label>Send them this invite <input id="link" readonly></label>
+          <form id="join">
+            <label>Or paste their invite here <input id="join-link" type="url" required placeholder="http://192.168.1.5:3000/?room=..."></label>
+            <button>Join</button>
+          </form>
+        </details>
+        <p id="status" role="status">Connecting…</p>
+      </div>
+      <div>
+        <h3>Your army</h3>
+        <div id="slots"></div>
+        <p id="slot-hint"></p>
+        <div id="palette"></div>
+      </div>
+    </div>
+    <div class="actions"><button id="back" class="quiet">Back</button><button id="ready">Ready</button></div>
+  </section>
+
   <header id="hud" hidden>
     <span id="role"></span>
     <strong id="clock"></strong>
-    <span id="hill">Hill <progress id="capture" value="0" max="1"></progress></span>
+    <span>You <progress id="health" value="1" max="1"></progress></span>
   </header>
   <button id="sound" type="button" title="M">Sound on</button>
+  <div id="countdown" hidden aria-live="assertive"></div>
   <footer id="orders" hidden>
     <p id="chosen"></p>
     <div id="buttons"></div>
     <p id="help">Right-click to move or attack. Shift adds to a selection. Ctrl+1 to 9 saves a group. Arrow keys or edges to pan, wheel to zoom.</p>
   </footer>
 
-  <main id="lobby">
-    <h1>Dark Era</h1>
-    <p id="side"></p>
-    <button id="swap">Swap sides</button>
-    <fieldset id="nations"><legend>Nation</legend></fieldset>
-    <fieldset id="loadout"><legend>Army</legend></fieldset>
-    <p id="budget"></p>
-    <button id="ready">Ready</button>
-    <p id="status" role="status">Connecting…</p>
-    <button id="computer">Play against the computer</button>
-    <details id="friend">
-      <summary>Play with a friend on your network</summary>
-      <label>Send them this invite <input id="link" readonly></label>
-      <form id="join">
-        <label>Or paste their invite here <input id="join-link" type="url" required placeholder="http://192.168.1.5:3000/?room=..."></label>
-        <button>Join</button>
-      </form>
-    </details>
-  </main>
-
-  <section id="result" hidden>
+  <section id="result" class="panel" hidden>
     <h1 id="outcome"></h1>
     <p id="reason"></p>
     <button id="rematch">Back to the lobby</button>
