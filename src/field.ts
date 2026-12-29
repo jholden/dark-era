@@ -373,12 +373,10 @@ export class Field {
     return { x: ((p.x + 1) / 2) * innerWidth, y: ((1 - p.y) / 2) * innerHeight };
   }
 
-  /** How many of a side's flag bearers are among those who just fell. */
-  flagsLost(deaths: number[], side: Side): number {
-    return deaths.filter((id) => { const r = this.army.figures.get(id)?.recruit; return r?.side === side && r.role === 'flag'; }).length;
+  /** The regiments of a side's flag bearers among these men. */
+  flagsAmong(ids: number[], side: Side): number[] {
+    return ids.map((id) => this.army.figures.get(id)?.recruit).filter((r) => r?.side === side && r.role === 'flag').map((r) => r!.regiment);
   }
-
-  isMine(id: number, side: Side): boolean { return this.army.figures.get(id)?.recruit.side === side; }
 
   figureAt(screenX: number, screenY: number): Figure | null {
     const unit = innerHeight / (2 * Math.tan(THREE.MathUtils.degToRad(FIELD_OF_VIEW) / 2) * this.zoom); // pixels per map unit

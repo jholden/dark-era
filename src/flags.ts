@@ -384,15 +384,16 @@ export function makeFlagMesh(design: Design, count: number): THREE.InstancedMesh
   return mesh;
 }
 
-/** A nation's flag as a picture, for buttons and the battle display. */
-const pictures = new Map<Nation, string>();
-export function flagPicture(nation: Nation): string {
-  const made = pictures.get(nation);
+const pictures = new Map<string, string>();
+/** A regiment's flag as a picture. Without a regiment, its nation's first flag, for buttons and the battle display. */
+export function flagPicture(nation: Nation, regiment = 0): string {
+  const design = regiment % FLAGS[nation].length, key = `${nation} ${design}`;
+  const made = pictures.get(key);
   if (made) return made;
-  const { width, height, draw } = FLAGS[nation][0];
+  const { width, height, draw } = FLAGS[nation][design];
   const canvas = Object.assign(document.createElement('canvas'), { width: 150, height: Math.round((150 * height) / width) });
   draw(canvas.getContext('2d')!, canvas.width, canvas.height);
   const picture = canvas.toDataURL();
-  pictures.set(nation, picture);
+  pictures.set(key, picture);
   return picture;
 }

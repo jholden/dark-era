@@ -74,9 +74,9 @@ socket.onmessage = (event) => {
   } else if (message.type === 'state') {
     battle = message.view;
     field.show(battle, side, nations);
-    const flagsLost = field.flagsLost(battle.deaths, side);
-    if (flagsLost && !battle.winner) announce(flagsLost > 1 ? `You have lost ${flagsLost} flag bearers` : 'You have lost a flag bearer');
-    else if (battle.flags.some(({ by }) => field.isMine(by, side)) && !battle.winner) announce('Your flag is flying again');
+    const lost = field.flagsAmong(battle.deaths, side), raised = field.flagsAmong(battle.flags.map(({ by }) => by), side);
+    if (lost.length && !battle.winner) announce(lost.length > 1 ? `You have lost ${lost.length} flag bearers` : 'You have lost a flag bearer', 'bad', lost);
+    else if (raised.length && !battle.winner) announce('Your flag is flying again', 'good', raised);
     const you = field.leader(side);
     if (justStarted && you) {
       field.lookAt(you, 26);
@@ -235,10 +235,20 @@ function showLobby(lobby: Extract<ServerMessage, { type: 'lobby' }>) {
 }
 
 // --- Battle display
-/** Shows news across the screen for a few seconds. */
-function announce(text: string, news: 'good' | 'bad' = 'bad') {
+/** Half a golden laurel wreath, curving up from the bottom. */
+const LAUREL = `<svg class="laurel" viewBox="0 0 60 120" aria-hidden="true"><path d="M56 114C22 104 8 66 26 10" />${Array.from({ length: 8 }, (_, i) => {
+  const t = 0.1 + i * 0.12, u = 1 - t; // along the stem
+  const x = u ** 3 * 56 + 3 * u * u * t * 22 + 3 * u * t * t * 8 + t ** 3 * 26, y = u ** 3 * 114 + 3 * u * u * t * 104 + 3 * u * t * t * 66 + t ** 3 * 10;
+  return [-1, 1].map((side) => `<ellipse cx="0" cy="-10" rx="4.6" ry="11" transform="translate(${x.toFixed(1)} ${y.toFixed(1)}) rotate(${(-62 + t * 78 + side * 40).toFixed(0)})" />`).join('');
+}).join('')}</svg>`;
+/** Shows news across the screen for a few seconds, under the flags of the regiments it is about. */
+function announce(text: string, news: 'good' | 'bad' = 'bad', regiments: number[] = []) {
   const notice = $('notice');
   notice.textContent = text;
+  if (regiments.length) {
+    const flags = regiments.slice(0, 3).map((regiment) => `<span class="colors"><img src="${flagPicture(nations[side], regiment)}" alt=""></span>`).join('');
+    notice.insertAdjacentHTML('afterbegin', `<div class="trophy">${LAUREL}${flags}${LAUREL}</div>`);
+  }
   notice.classList.remove('shown');
   notice.classList.toggle('good', news === 'good');
   void notice.offsetWidth; // restarts the animation

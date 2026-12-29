@@ -104,11 +104,23 @@ kbd { font: 12px/1 monospace; opacity: .75; }
 #help { font-size: 14px; color: var(--muted); }
 #notice { position: fixed; top: 21%; left: 50%; transform: translateX(-50%); padding: 9px 46px; font: 700 27px var(--display); color: #ffc9b8; white-space: nowrap; text-shadow: 0 2px 10px #000; background: linear-gradient(90deg, #7f1a1b00, #7f1a1bd0 22%, #7f1a1bd0 78%, #7f1a1b00); opacity: 0; pointer-events: none; }
 #notice.good { color: var(--bright); background: linear-gradient(90deg, #2c3a2200, #2c3a22d8 22%, #2c3a22d8 78%, #2c3a2200); }
+#notice .trophy { display: flex; justify-content: center; align-items: center; gap: 12px; margin: -4px 0 10px; }
+#notice .colors { position: relative; padding: 4px; background: var(--brass); box-shadow: 0 0 0 1px #000, 0 0 30px #f3cf8088, 0 8px 22px #000a; }
+#notice .colors::before { content: ''; position: absolute; inset: -7px; border: 1px solid #f3cf80; }
+#notice .colors::after { content: ''; position: absolute; top: -15px; left: 50%; width: 13px; height: 13px; background: var(--brass); box-shadow: 0 0 0 1px #000; transform: translateX(-50%) rotate(45deg); }
+#notice .colors img { display: block; height: 84px; }
+#notice .laurel { height: 124px; fill: #dcae50; stroke: #6d4a14; stroke-width: 1; filter: drop-shadow(0 2px 5px #000); }
+#notice .laurel path { fill: none; stroke: #c08c34; stroke-width: 3; }
+#notice .laurel:last-child { transform: scaleX(-1); }
+#notice.shown .colors { animation: colors-fall 4s ease-out; }
+#notice.good.shown .colors { animation: colors-rise .9s ease-out; }
 #notice.shown { animation: notice 4s ease-out; }
 #countdown { position: fixed; top: 36%; left: 50%; transform: translate(-50%, -50%); font: 700 170px/1 var(--display); color: var(--bright); text-shadow: 0 4px 34px #000; pointer-events: none; }
 #countdown.beat { animation: beat .9s ease-out; }
 @keyframes beat { from { transform: translate(-50%, -50%) scale(1.5); opacity: 0; } 25% { opacity: 1; } to { transform: translate(-50%, -50%) scale(1); } }
 @keyframes notice { from { opacity: 0; transform: translateX(-50%) scale(1.12); } 8% { opacity: 1; transform: translateX(-50%); } 75% { opacity: 1; } to { opacity: 0; } }
+@keyframes colors-fall { from { transform: translateY(-16px); } 14% { transform: none; } 45% { transform: none; filter: none; } to { transform: rotate(5deg) translateY(7px); filter: brightness(.6); } }
+@keyframes colors-rise { from { transform: translateY(34px); opacity: 0; } }
 @keyframes appear { from { opacity: 0; } }
 @keyframes arrive { from { opacity: 0; letter-spacing: .35em; transform: scale(1.25); } }
 @keyframes glow { from { filter: brightness(1); } to { filter: brightness(1.22); } }
