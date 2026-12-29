@@ -27,7 +27,9 @@ export class Sound {
   /** Silences the battlefield, for the battles behind the menus. */
   quiet = false;
   /** Where the camera looks and how far away it is. Sounds fade with distance from here. */
-  ear = { x: 0, z: 0, zoom: 50 };
+  ear = { x: 0, z: 0, zoom: 50, turned: 0 };
+  /** How far to the player's right something is. */
+  private toRight(x: number, z: number) { return (x - this.ear.x) * Math.cos(this.ear.turned) - (z - this.ear.z) * Math.sin(this.ear.turned); }
 
   /** Browsers only allow sound after a click, so call this from one. */
   start() {
@@ -119,7 +121,7 @@ export class Sound {
     const gain = context.createGain();
     gain.gain.value = loudness * (1 - far) ** 1.4 * (35 / (20 + this.ear.zoom * 0.6));
     const pan = context.createStereoPanner();
-    pan.pan.value = Math.max(-0.8, Math.min(0.8, (x - this.ear.x) / 45));
+    pan.pan.value = Math.max(-0.8, Math.min(0.8, this.toRight(x, z) / 45));
     gain.connect(pan).connect(this.effects);
     this.voices++;
     setTimeout(() => { this.voices--; pan.disconnect(); }, (seconds + delay) * 1000 + 100);
@@ -277,7 +279,7 @@ export class Sound {
         const far = near ? Math.hypot(near.x - this.ear.x, near.z - this.ear.z) / BAND_HEARING : 1;
         const loud = near?.[part] ? 0.62 * Math.max(0, 1 - far) ** 1.5 * (35 / (24 + this.ear.zoom * 0.5)) : 0;
         gain.gain.setTargetAtTime(loud, context.currentTime, 0.12);
-        if (near) pan.pan.setTargetAtTime(Math.max(-0.7, Math.min(0.7, (near.x - this.ear.x) / 50)), context.currentTime, 0.12);
+        if (near) pan.pan.setTargetAtTime(Math.max(-0.7, Math.min(0.7, this.toRight(near.x, near.z) / 50)), context.currentTime, 0.12);
       }
     }
   }

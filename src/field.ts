@@ -17,6 +17,7 @@ const NEAREST = 8, FARTHEST = 85;
 const CLOSE_UP = 19; // nearer than this, figures are drawn in full detail
 const NOBODY = new Set<number>();
 const EDGE = 12;
+const TURN_SPEED = 1.5; // radians a second
 /** How fast time runs behind the menus. */
 export const SLOW_MOTION = 0.22;
 /** A camera move behind the menus: from the first of each pair to the second. */
@@ -50,6 +51,7 @@ export class Field {
   scenicProgress = 0;
   private clock = 0; // runs slowly behind the menus
   private snowy = false;
+  private turned = 0; // how far the player has turned the camera
   private finale: { seconds: number; nextShot: number; winner: Side } | null = null;
   private nextSculpt = 0;
   private readonly skies = new Map<keyof typeof SKIES, THREE.Texture>();
@@ -198,6 +200,7 @@ export class Field {
 
   clear() {
     this.finale = null;
+    this.turned = 0;
     this.army.clear();
     this.sound.stopBands();
     this.smoke.clear();
@@ -247,7 +250,7 @@ export class Field {
   leader(side: Side): Figure | undefined { return this.living().find((f) => f.recruit.side === side && f.recruit.role === 'leader'); }
   mine(side: Side): Figure[] { return this.living().filter((f) => f.recruit.side === side && !f.routing); }
 
-  render(dt: number, time: number, selected: Set<number>, pan: Point) {
+  render(dt: number, time: number, selected: Set<number>, pan: Point, spin = 0) {
     this.keepSmooth(dt);
     dt = Math.min(dt, 0.1);
     const pace = dt * (this.scenic ? SLOW_MOTION : 1);
@@ -257,7 +260,12 @@ export class Field {
     if (this.finale) {
       this.salute(this.finale, dt);
       pan = { x: 0, z: 0 };
+      spin = 0;
     }
+    this.turned += spin * TURN_SPEED * dt;
+    // Right and back as the player sees them, whichever way the camera faces.
+    const cos = Math.cos(this.turned), sin = Math.sin(this.turned);
+    pan = { x: pan.x * cos + pan.z * sin, z: pan.z * cos - pan.x * sin };
     const speed = 12 + this.zoom * 0.75;
     this.focus.x = THREE.MathUtils.clamp(this.focus.x + pan.x * speed * dt, -MAP.halfWidth, MAP.halfWidth);
     this.focus.z = THREE.MathUtils.clamp(this.focus.z + pan.z * speed * dt, -MAP.halfDepth, MAP.halfDepth);
@@ -271,7 +279,7 @@ export class Field {
     const settled = this.finale ? 1 - Math.exp(-this.finale.seconds * 0.8) : 0; // eases into the closing shot
     const along = this.scenicProgress, between = ([from, to]: [number, number]) => from + (to - from) * along;
     const level = this.scenic ? between(this.scenic.level) : tilt + (0.42 - tilt) * settled;
-    const turn = this.scenic ? between(this.scenic.turn) : this.finale ? this.finale.seconds * 0.14 * settled : 0;
+    const turn = this.scenic ? between(this.scenic.turn) : this.turned + (this.finale ? this.finale.seconds * 0.14 * settled : 0);
     this.camera.position.set(
       this.focus.x + Math.sin(turn) * Math.cos(level) * this.zoom, height + Math.sin(level) * this.zoom, this.focus.z + Math.cos(turn) * Math.cos(level) * this.zoom,
     );
@@ -291,12 +299,12 @@ export class Field {
     this.army.animate(pace, this.scenic ? NOBODY : selected, this.zoom < CLOSE_UP, this.scenic ? null : this.side);
     if (this.landscape.snowfall) {
       const { focus, box, pixels } = (this.landscape.snowfall.material as THREE.ShaderMaterial).uniforms;
-      focus.value.set(this.focus.x, height + this.zoom * 0.25, this.focus.z + this.zoom * 0.35);
+      focus.value.set(this.focus.x + sin * this.zoom * 0.35, height + this.zoom * 0.25, this.focus.z + cos * this.zoom * 0.35);
       box.value = Math.max(16, this.zoom * 1.3);
       pixels.value = this.renderer.domElement.height;
     }
     this.smoke.animate(pace, this.renderer.domElement.height, FIELD_OF_VIEW);
-    this.sound.ear = { ...this.focus, zoom: this.zoom };
+    this.sound.ear = { ...this.focus, zoom: this.zoom, turned: this.turned };
     const walkers = this.living().filter((f) => f.speed > 1.2 && Math.hypot(f.x - this.focus.x, f.z - this.focus.z) < 40);
     this.sound.footsteps(time, walkers.map((f) => ({ x: f.x, z: f.z, mounted: isMounted(f.recruit.type) })));
     this.playBands();
@@ -318,7 +326,7 @@ export class Field {
   private aimSun() {
     const reach = Math.min(95, 14 + this.zoom * 1.05);
     const step = (reach * 2) / 2048 * 8; // move in steps so shadow edges don't shimmer
-    const x = Math.round(this.focus.x / step) * step, z = Math.round((this.focus.z - this.zoom * 0.12) / step) * step;
+    const x = Math.round((this.focus.x - Math.sin(this.turned) * this.zoom * 0.12) / step) * step, z = Math.round((this.focus.z - Math.cos(this.turned) * this.zoom * 0.12) / step) * step;
     // The title screen has the sun low and across from the camera, so the figures stand out against the sky.
     if (this.scenic) this.sun.position.set(x - Math.sin(this.scenic.turn[0] + 1.15) * 82, 34, z - Math.cos(this.scenic.turn[0] + 1.15) * 82);
     else this.sun.position.set(x - 48, 62, z + 26);

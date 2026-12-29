@@ -287,7 +287,7 @@ const labelled = (id: string, icon: string, label: string, key = '') => {
   if (key) button.append(Object.assign(document.createElement('kbd'), { textContent: key }));
   return button;
 };
-const reinforce = labelled('reinforce', 'reinforce', 'Call reinforcements', 'G');
+const reinforce = labelled('reinforce', 'reinforce', 'Call reinforcements', 'H');
 function callReinforcements() {
   if (!battle || battle.winner || battle.countdown > 0 || !battle.reserves) return;
   send({ type: 'command', ids: [], command: { kind: 'reinforce' } });
@@ -307,15 +307,15 @@ surrender.onclick = () => {
 
 const ACTIONS: { action: Action; key: string; label: string; hint: string }[] = [
   { action: 'ready', key: 'R', label: 'Ready', hint: 'Halt and raise muskets' },
-  { action: 'aim', key: 'A', label: 'Aim', hint: 'Take aim. Get ready first' },
+  { action: 'aim', key: 'T', label: 'Aim', hint: 'Take aim. Get ready first' },
   { action: 'fire', key: 'F', label: 'Fire', hint: 'Fire. Aim first' },
-  { action: 'reload', key: 'E', label: 'Reload', hint: 'Load again after firing. Takes about 4 seconds' },
+  { action: 'reload', key: 'G', label: 'Reload', hint: 'Load again after firing. Takes about 4 seconds' },
   { action: 'atWill', key: 'V', label: 'Fire at will', hint: 'Let them aim, fire and reload on their own' },
   { action: 'charge', key: 'B', label: 'Charge', hint: 'Run at the nearest enemy with bayonets, swords or lances' },
   { action: 'line', key: 'L', label: 'Line', hint: 'Everyone selected forms one line, one man deep' },
   { action: 'column', key: 'C', label: 'Column', hint: 'Marches faster, but few can fire and cannon hurt more' },
-  { action: 'square', key: 'Q', label: 'Square', hint: 'Stops cavalry. Slow to move' },
-  { action: 'stop', key: 'S', label: 'Stop', hint: 'Halt and shoulder arms' },
+  { action: 'square', key: 'Z', label: 'Square', hint: 'Stops cavalry. Slow to move' },
+  { action: 'stop', key: 'X', label: 'Stop', hint: 'Halt and shoulder arms' },
   { action: 'general', key: 'Space', label: 'You', hint: 'Find and select yourself' },
 ];
 const DRILL_ACTIONS: Action[] = ['ready', 'aim', 'fire', 'reload'];
@@ -451,10 +451,10 @@ canvas.addEventListener('contextmenu', (event) => event.preventDefault());
 canvas.addEventListener('wheel', (event) => { event.preventDefault(); field.zoomBy(event.deltaY); }, { passive: false });
 document.addEventListener('mouseleave', () => { mouse.inside = false; });
 addEventListener('blur', () => keys.clear());
-addEventListener('keyup', (event) => keys.delete(event.key));
+addEventListener('keyup', (event) => keys.delete(event.key.toLowerCase()));
 addEventListener('keydown', (event) => {
   if (event.target instanceof HTMLInputElement) return;
-  keys.add(event.key);
+  if (!event.ctrlKey && !event.metaKey) keys.add(event.key.toLowerCase());
   if (event.repeat) return;
   const key = event.key === ' ' ? 'SPACE' : event.key.toUpperCase();
   if (/^[1-9]$/.test(key) && battle) {
@@ -469,22 +469,25 @@ addEventListener('keydown', (event) => {
   }
   if (event.ctrlKey || event.metaKey || event.altKey) return;
   if (key === 'M') field.sound.toggle();
-  if (key === 'G') callReinforcements();
+  if (key === 'H') callReinforcements();
   const action = ACTIONS.find((a) => a.key.toUpperCase() === key)?.action;
   if (action && battle) { event.preventDefault(); perform(action); }
 });
+const held = (...names: string[]) => Number(names.some((name) => keys.has(name)));
 let last = performance.now();
 function frame(now: number) {
   const dt = (now - last) / 1000;
   last = now;
   const pan = { x: 0, z: 0 };
+  let spin = 0;
   if (battle) {
     const edge = mouse.inside && !dragStart ? edgePan(mouse) : pan;
-    pan.x = Math.sign(edge.x + Number(keys.has('ArrowRight')) - Number(keys.has('ArrowLeft')));
-    pan.z = Math.sign(edge.z + Number(keys.has('ArrowDown')) - Number(keys.has('ArrowUp')));
+    pan.x = Math.sign(edge.x + held('d', 'arrowright') - held('a', 'arrowleft'));
+    pan.z = Math.sign(edge.z + held('s', 'arrowdown') - held('w', 'arrowup'));
+    spin = held('q') - held('e');
   }
   title.play(dt);
-  field.render(dt, now / 1000, selected, pan);
+  field.render(dt, now / 1000, selected, pan, spin);
   requestAnimationFrame(frame);
 }
 applySettings();

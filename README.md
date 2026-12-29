@@ -20,13 +20,15 @@ To play a friend on the same network, one player sends the invite shown in the l
 | Add to the selection | Shift |
 | Save or recall a group | Ctrl+1 to 9, then 1 to 9 |
 | Move or attack | Right-click |
-| Ready, aim, fire, reload | R, A, F, E |
+| Move the camera | W, A, S, D, the arrow keys, or the screen edges |
+| Turn the camera | Q, E |
+| Ready, aim, fire, reload | R, T, F, G |
 | Fire at will on or off | V |
 | Charge with bayonets, swords or lances | B |
-| Line, column, square | L, C, Q |
-| Call in your reinforcements, once | G |
+| Line, column, square | L, C, Z |
+| Call in your reinforcements, once | H |
 | Find yourself | Space |
-| Stop | S |
+| Stop | X |
 | Sound on or off | M |
 
 ## Ground
