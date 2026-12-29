@@ -46,6 +46,7 @@ export interface Soldier extends Point {
   reloadLeft: number; // seconds until he has finished loading, once he has begun
   strikeLeft: number;
   striking: number; // seconds left of the strike animation
+  post: Point | null; // the spot he stands on, so he can step back after letting someone pass
   stumble: number; // seconds left of tripping over his feet and catching up again
   fatigue: number; // from 0 to 1
   heard: { at: number; changes: Partial<Soldier> } | null; // an order that he is about to act on
@@ -68,6 +69,7 @@ export interface Events { shots: Shot[]; deaths: number[]; clashes: Point[]; fla
 export interface Battle {
   weather: Weather;
   soldiers: Soldier[];
+  crowd: Grid; // where everyone was when this step began
   fallenFlags: (Point & { from: number; regiment: number; at: number })[]; // lying on the ground, and when someone notices
   regiments: Map<number, Regiment>;
   /** Ids of the enemies each side can see right now. */
@@ -193,7 +195,7 @@ const DEPLOYMENT: { types: SlotType[]; abreast: number; width: number; depth: nu
 
 export function emptyBattle(seed = 1, map: MapId = 'forest', mapSeed?: number): Battle {
   return {
-    weather: CLEAR, soldiers: [], fallenFlags: [], regiments: new Map(), seen: { west: new Set(), east: new Set() }, ground: groundOf(map, mapSeed).fresh(),
+    weather: CLEAR, soldiers: [], crowd: new Grid([]), fallenFlags: [], regiments: new Map(), seen: { west: new Set(), east: new Set() }, ground: groundOf(map, mapSeed).fresh(),
     reserves: { west: [], east: [] }, countdown: 0, time: 0, leaders: {}, winner: null, reason: '', random: randomFrom(seed),
   };
 }
@@ -267,7 +269,7 @@ export function addRegiment(
     pace: role === 'gun' ? 1 : 0.88 + battle.random() * 0.24,
     hp: role === 'leader' ? LEADER_HP : STATS[type].hp, formation: 'line', rank: 0, goal: null, chase: null, attacking: false, charging: false, route: null, arriving: false, through: null, momentum: 0, serves: null, task: null,
     drill: 'march', wanted: 'march', stageLeft: 0, fireIn: null, atWill: false,
-    loaded: true, reloadLeft: 0, strikeLeft: 0, striking: 0, stumble: 0, fatigue: 0, heard: null,
+    loaded: true, reloadLeft: 0, strikeLeft: 0, striking: 0, post: null, stumble: 0, fatigue: 0, heard: null,
   }));
   men.forEach((s, i) => { s.id += i; });
   const guns = men.filter((s) => s.role === 'gun');
@@ -574,7 +576,7 @@ export function step(battle: Battle, dt: number): Events {
   }
   battle.time += dt;
   const byId = new Map(battle.soldiers.map((s) => [s.id, s]));
-  const grid = new Grid(battle.soldiers);
+  const grid = battle.crowd = new Grid(battle.soldiers);
   const wounds = new Map<Soldier, number>();
   const wound = (s: Soldier) => wounds.set(s, (wounds.get(s) ?? 0) + 1);
 
@@ -588,6 +590,7 @@ export function step(battle: Battle, dt: number): Events {
     s.strikeLeft = Math.max(0, s.strikeLeft - dt);
     s.striking = Math.max(0, s.striking - dt);
     s.stumble = Math.max(0, s.stumble - dt);
+    if (s.goal || s.charging) s.post = null;
     s.fatigue = Math.max(0, Math.min(1, s.fatigue + (s.charging ? dt / TIRED.after : -dt / TIRED.rested)));
     actOnOrder(battle, s);
     if (isRouting(battle, s)) {
@@ -614,7 +617,10 @@ export function step(battle: Battle, dt: number): Events {
         s.heading = s.goal.heading;
         s.goal = null;
       }
-    } else if (hasGun(s)) workGun(battle, s, dt, wound, events);
+    } else {
+      standAside(battle, s, dt);
+      if (hasGun(s)) workGun(battle, s, dt, wound, events);
+    }
   }
   separate(battle, new Grid(battle.soldiers));
 
@@ -966,6 +972,46 @@ function nextStop(battle: Battle, s: Soldier, end: Point, room: number): Point {
   s.route = next === end ? null : { to: end, next, until: battle.time + 0.8 + (s.id % 5) * 0.1 };
   return next;
 }
+/** Men look a little way ahead and step around comrades, instead of walking into them. */
+const SIDESTEP = { ahead: 2.6, aheadRiding: 5.5, gap: 0.2, turn: 0.75, near: 1.6 }; // `turn` is how sharply, `near` how close to his place he stops bothering
+const bulk = (s: Soldier) => (s.role === 'gun' ? 1 : isMounted(s.type) ? 0.8 : 0.38);
+/** How far a man turns from `heading`, in radians, to pass the comrades in front of him. */
+function sidestep(battle: Battle, s: Soldier, heading: number): number {
+  const sight = isMounted(s.type) ? SIDESTEP.aheadRiding : SIDESTEP.ahead, fx = Math.sin(heading), fz = Math.cos(heading);
+  let turn = 0;
+  for (const b of battle.crowd.within(s, sight)) {
+    if (b === s || b.side !== s.side || b.serves === s.id || s.serves === b.id) continue;
+    if ((b.goal || b.charging) && Math.cos(b.heading - heading) > 0.3) continue; // going the same way
+    const dx = b.x - s.x, dz = b.z - s.z, ahead = dx * fx + dz * fz, aside = dx * fz - dz * fx, room = bulk(s) + bulk(b) + SIDESTEP.gap;
+    if (ahead <= 0 || Math.abs(aside) >= room) continue;
+    const way = Math.abs(aside) < 0.05 ? 1 : Math.sign(aside); // straight ahead: everyone keeps to the same side
+    turn -= way * (1 - Math.abs(aside) / room) * (1 - ahead / sight) * 1.8;
+  }
+  return Math.max(-SIDESTEP.turn, Math.min(SIDESTEP.turn, turn));
+}
+/** A man at rest makes room for comrades marching past, then steps back to his spot. Nobody does in a square, or while taking aim. */
+const STAND_ASIDE = { reach: 2.4, step: 1.5, most: 0.9 };
+function standAside(battle: Battle, s: Soldier, dt: number) {
+  if (s.role === 'gun' || s.serves !== null || standsFast(s) || holdsSquare(s) || s.drill === 'aim') return;
+  const post = s.post ??= { x: s.x, z: s.z };
+  let x = 0, z = 0, passing = false;
+  for (const m of battle.crowd.within(s, isMounted(s.type) ? STAND_ASIDE.reach * 1.6 : STAND_ASIDE.reach)) {
+    if (m === s || m.side !== s.side || !(m.goal || m.charging) || m.serves !== null) continue;
+    const fx = Math.sin(m.heading), fz = Math.cos(m.heading), dx = s.x - m.x, dz = s.z - m.z, ahead = dx * fx + dz * fz, aside = dx * fz - dz * fx;
+    if (ahead < -0.6 || Math.abs(aside) > bulk(m) + bulk(s) + 0.3) continue;
+    passing = true;
+    const way = Math.abs(aside) < 0.05 ? 1 : Math.sign(aside);
+    x += fz * way;
+    z -= fx * way;
+  }
+  const off = distance(s, post), length = Math.hypot(x, z);
+  if (passing && length > 0.01 && off < STAND_ASIDE.most) { s.x += (x / length) * STAND_ASIDE.step * dt; s.z += (z / length) * STAND_ASIDE.step * dt; }
+  else if (!passing && off > 0.05) {
+    const back = Math.min(1, (STAND_ASIDE.step * dt) / off);
+    s.x += (post.x - s.x) * back;
+    s.z += (post.z - s.z) * back;
+  }
+}
 const elbowRoom = (s: Soldier) => (s.role === 'gun' ? ELBOW_ROOM.gun : isMounted(s.type) ? ELBOW_ROOM.horse : ELBOW_ROOM.foot);
 /** Whether he has tripped and isn't back on his feet yet. */
 export const isDown = (s: Soldier) => s.stumble > STUMBLE.catchUp;
@@ -983,8 +1029,9 @@ function walk(battle: Battle, s: Soldier, place: Point, dt: number, multiplier: 
     return to === end;
   }
   s.heading = headingTo(s, to);
-  s.x += ((to.x - s.x) / remaining) * stride;
-  s.z += ((to.z - s.z) / remaining) * stride;
+  if (s.role !== 'gun' && s.role !== 'crew' && remaining > SIDESTEP.near) s.heading += sidestep(battle, s, s.heading);
+  s.x += Math.sin(s.heading) * stride;
+  s.z += Math.cos(s.heading) * stride;
   const tree = battle.ground.trunkAt(s);
   if (tree) {
     if (to === end && distance(tree, to) < 1.2) return true; // his place is where the tree stands: close enough
@@ -1003,13 +1050,12 @@ const standsFast = (s: Soldier) => s.role === 'gun' || (s.role === 'flag' && !s.
 const ridesOver = (rider: Soldier, man: Soldier) => rider.through !== null && rider.side !== man.side && !isMounted(man.type) && man.role !== 'gun' && !holdsSquare(man);
 /** Keeps bodies from overlapping. */
 function separate(battle: Battle, grid: Grid) {
-  const size = (s: Soldier) => (s.role === 'gun' ? 1 : isMounted(s.type) ? 0.8 : 0.38);
   // The crowd can't push anyone through a wall of a house.
   for (const s of battle.soldiers) { const { x, z } = battle.ground.outside(s, elbowRoom(s)); s.x = x; s.z = z; }
   for (const a of battle.soldiers) {
     for (const b of grid.near(a, 2)) {
       if (b.id <= a.id || (a.role === 'gun' && b.serves === a.id) || (b.role === 'gun' && a.serves === b.id)) continue;
-      const room = size(a) + size(b);
+      const room = bulk(a) + bulk(b);
       const gap = distance(a, b);
       if (gap >= room) continue;
       if (ridesOver(a, b) || ridesOver(b, a)) continue;
