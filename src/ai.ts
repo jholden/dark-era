@@ -8,7 +8,7 @@ import {
 
 export const AI_LOADOUTS: Loadout[] = [
   ['infantry', 'infantry', 'infantry', 'mercenaries', 'sabers', 'lancers', 'artillery', 'band'],
-  ['infantry', 'infantry', 'infantry', 'infantry', 'band', 'sabers', 'artillery', 'infantry'],
+  ['infantry', 'infantry', 'infantry', 'infantry', 'band', 'sabers', 'artillery', 'riflemen'],
   ['infantry', 'infantry', 'infantry', 'infantry', 'sabers', 'sabers', 'lancers', 'lancers'],
 ];
 
@@ -79,7 +79,7 @@ export function commandArmy(battle: Battle, side: Side, difficulty: Difficulty =
     const away = target ? distance(target.at, group.at) : Infinity;
     if (isMusketeer(group.type) && cavalryNear !== (group.formation === 'square')) {
       give({ kind: 'form', formation: cavalryNear ? 'square' : 'line' });
-    } else if (target && skill.bayonets && isMusketeer(group.type) && away < BAYONET_DISTANCE && !cavalryNear && target.men.length < group.men.length * 0.8) {
+    } else if (target && skill.bayonets && isMusketeer(group.type) && group.type !== 'riflemen' && away < BAYONET_DISTANCE && !cavalryNear && target.men.length < group.men.length * 0.8) {
       give({ kind: 'charge' });
     } else if (target && away <= STATS[group.type].range * 0.75) {
       // Halt an advance once in range, then work through the drill one step at a time.

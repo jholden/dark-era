@@ -15,9 +15,9 @@ const isDead = (pose: FigurePose) => (DEATH_POSES as readonly string[]).includes
 type MusketOnly = 'bite' | 'ramUp' | 'ramDown' | 'kneel' | 'kneelAim';
 type PerPose<T> = Record<Exclude<FigurePose, MusketOnly>, T> & Partial<Record<MusketOnly, T>>;
 type Musician = (typeof MUSICIANS)[number];
-export type FigureKind = 'infantry' | 'infantryFlag' | 'mercenary' | 'sabers' | 'lancers' | 'cavalryFlag' | 'crew' | 'leader' | 'guard' | Musician;
+export type FigureKind = 'infantry' | 'infantryFlag' | 'rifleman' | 'mercenary' | 'sabers' | 'lancers' | 'cavalryFlag' | 'crew' | 'leader' | 'guard' | Musician;
 /** How many different looks each kind of man has. */
-export const LOOKS: Record<FigureKind, number> = { infantry: 6, infantryFlag: 1, mercenary: 4, sabers: 3, lancers: 3, cavalryFlag: 1, crew: 2, leader: 1, guard: 1, drummer: 1, bugler: 1, hornist: 1, trumpeter: 1 };
+export const LOOKS: Record<FigureKind, number> = { infantry: 6, infantryFlag: 1, rifleman: 3, mercenary: 4, sabers: 3, lancers: 3, cavalryFlag: 1, crew: 2, leader: 1, guard: 1, drummer: 1, bugler: 1, hornist: 1, trumpeter: 1 };
 export const isRider = (kind: FigureKind) => ['sabers', 'lancers', 'cavalryFlag', 'leader', 'guard'].includes(kind);
 const isMusician = (kind: FigureKind): kind is Musician => (MUSICIANS as readonly string[]).includes(kind);
 
@@ -87,10 +87,19 @@ const MERCENARIES: Record<Nation, Partial<Outfit>[]> = {
     { ...VISTULA, plume: 0xf3efe4 }, { ...VISTULA, plume: 0xc42a2c, trim: GRENADE_RED, fringed: true }, // fusilier, grenadier
     { ...VISTULA, plume: 0x3f7a3a, trim: 0x3f7a3a, fringed: true }, { ...VISTULA, plume: 0xf3efe4, legs: 0x24386b }, // voltigeur, campaign trousers
   ],
-  britain: [GERMAN, { ...GERMAN, hat: 'covered' }, { ...GERMAN, legs: 0x1f4a30, fringed: true }, { ...GERMAN, hat: 'covered', legs: 0x1f4a30 }],
+  britain: [GERMAN, { ...GERMAN, hat: 'covered' }, { ...GERMAN, fringed: true }, { ...GERMAN, hat: 'covered', fringed: true }],
   prussia: [LUTZOW, { ...LUTZOW, hat: 'shako' }, { ...LUTZOW, legs: 0x5f666d }, { ...LUTZOW, hat: 'shako', fringed: true }],
   russia: [RUSSO_GERMAN, { ...RUSSO_GERMAN, hat: 'covered' }, { ...RUSSO_GERMAN, legs: 0x5f666d, fringed: true }, { ...RUSSO_GERMAN, hat: 'covered', legs: 0x5f666d }],
   austria: [GRENZER, { ...GRENZER, hat: 'covered' }, { ...GRENZER, trim: 0xe0b040 }, { ...GRENZER, trim: 0x3f7a3a, hat: 'covered' }],
+};
+/** Sharpshooters: France's voltigeurs, the 95th Rifles, and the Jägers of Prussia, Russia and Austria, most of them in huntsmen's green or gray. */
+const BLACK_BELTS = 0x17181a;
+const RIFLEMEN: Record<Nation, Partial<Outfit>> = {
+  france: { trim: 0xd9b13a, front: 0x24386b, legs: 0x24386b, plume: 0x3f7a3a, fringed: true },
+  britain: { coat: 0x22402c, front: 0x22402c, trim: 0x17181a, legs: 0x22402c, plume: 0x2f6b3c, belts: BLACK_BELTS },
+  prussia: { coat: 0x355a3c, front: 0x355a3c, belts: BLACK_BELTS },
+  russia: { trim: 0x3a5f94, legs: 0x23492f, belts: BLACK_BELTS },
+  austria: { coat: 0x8b979c, front: 0x8b979c, trim: 0x3f7a3a, legs: 0x8b979c, plume: 0x3f7a3a, belts: BLACK_BELTS },
 };
 const MERCENARY_HAIR = [5, 1, 0, 4];
 /** Flag bearers wear their army's ordinary uniform in a color of their own. */
@@ -104,6 +113,7 @@ const GUNNERS: Record<Nation, Partial<Outfit>> = {
 function outfitFor(nation: Nation, kind: FigureKind, look: number): Outfit {
   const base = { ...ARMY[nation], hair: look };
   if (kind === 'infantry') return { ...base, ...INFANTRY[nation][look % 3] };
+  if (kind === 'rifleman') return { ...base, ...RIFLEMEN[nation], hat: look === 1 ? 'shako' : 'covered', hair: look * 2, sidearm: true };
   if (kind === 'mercenary') return { ...base, ...MERCENARIES[nation][look], hair: MERCENARY_HAIR[look], sidearm: true };
   if (kind === 'infantryFlag' || kind === 'cavalryFlag') {
     const uniform = kind === 'infantryFlag' ? INFANTRY[nation][0] : SABERS[nation][0];
@@ -622,29 +632,36 @@ export function sculptHorse(nation: Nation, kind: FigureKind, look = 0): THREE.B
   return paintHorse(isDetailed() ? 1 : 0.42, { coat: u.horse, cloth: u.cloth, trim: u.fringed ? 0xc99a35 : u.trim, markings });
 }
 
-/** A bronze field gun on its carriage. The muzzle points along +z. */
+const PAINTWORK: Record<Nation, number> = { france: 0x5d6b46, britain: 0x6c7682, prussia: 0x6f8ea3, russia: 0x3d5e3c, austria: 0xb8923e };
+const IRON = 0x2c2c30;
+/** Where a gun's wheels sit on it, and how big they are. */
+export const WHEELS: V3[] = [[-0.62, 0.7, 0], [0.62, 0.7, 0]];
+export const WHEEL_RADIUS = 0.7;
+/** One wheel, turning about the x axis. */
+export function sculptWheel(nation: Nation): THREE.BufferGeometry {
+  const color = PAINTWORK[nation];
+  const spokes = Array.from({ length: 12 }, (_, i) => {
+    const a = (i / 12) * Math.PI * 2;
+    return limb([[0, Math.cos(a) * 0.08, Math.sin(a) * 0.08], [0, Math.cos(a) * 0.62, Math.sin(a) * 0.62]], [0.034, 0.024], color, { sides: 6, rings: 2 });
+  });
+  return merge([
+    hoop([0, 0, 0], 0.63, 0.046, color, [0, 0, Math.PI / 2]), hoop([0, 0, 0], 0.675, 0.022, IRON, [0, 0, Math.PI / 2], [1, 2.2, 1]),
+    limb([[-0.12, 0, 0], [0, 0, 0], [0.12, 0, 0]], [0.07, 0.105, 0.07], color, { rings: 6 }), ...spokes,
+  ]);
+}
+
+/** A bronze field gun on its carriage, without its wheels. The muzzle points along +z. */
 export function sculptGun(nation: Nation): THREE.BufferGeometry {
-  const paintwork = { france: 0x5d6b46, britain: 0x6c7682, prussia: 0x6f8ea3, russia: 0x3d5e3c, austria: 0xb8923e }[nation];
-  const iron = 0x2c2c30;
+  const paintwork = PAINTWORK[nation];
   const barrel = [
     turned([[0.001, -0.98], [0.055, -0.96], [0.06, -0.9], [0.045, -0.87], [0.16, -0.82], [0.172, -0.78], [0.16, -0.74], [0.15, -0.2], [0.162, -0.16], [0.15, -0.12], [0.125, 0.75], [0.14, 0.8], [0.155, 0.9], [0.13, 0.95], [0.075, 0.95], [0.07, 0.7]], BRONZE, { sides: 22 }),
     limb([[-0.27, -0.1, 0], [0.27, -0.1, 0]], [0.045, 0.045], BRONZE, { rings: 3 }),
   ].map((g) => g.rotateX(Math.PI / 2 - 0.05).translate(0, 1.0, 0.25));
-  const wheels = [-1, 1].flatMap((s) => {
-    const spokes = Array.from({ length: 12 }, (_, i) => {
-      const a = (i / 12) * Math.PI * 2;
-      return limb([[0, Math.cos(a) * 0.08, Math.sin(a) * 0.08], [0, Math.cos(a) * 0.62, Math.sin(a) * 0.62]], [0.034, 0.024], paintwork, { sides: 6, rings: 2 });
-    });
-    return [
-      hoop([0, 0, 0], 0.63, 0.046, paintwork, [0, 0, Math.PI / 2]), hoop([0, 0, 0], 0.675, 0.022, iron, [0, 0, Math.PI / 2], [1, 2.2, 1]),
-      limb([[-0.12, 0, 0], [0, 0, 0], [0.12, 0, 0]], [0.07, 0.105, 0.07], paintwork, { rings: 6 }), ...spokes,
-    ].map((g) => g.translate(s * 0.62, 0.7, 0));
-  });
   return merge([
-    ...barrel, ...wheels,
-    limb([[-0.6, 0.7, 0], [0.6, 0.7, 0]], [0.055, 0.055], iron, { rings: 3 }),
+    ...barrel,
+    limb([[-0.6, 0.7, 0], [0.6, 0.7, 0]], [0.055, 0.055], IRON, { rings: 3 }),
     ...[-1, 1].map((s) => limb([[s * 0.21, 0.9, 0.35], [s * 0.2, 0.84, -0.2], [s * 0.14, 0.5, -1.0], [s * 0.09, 0.14, -1.85]], [0.07, 0.1, 0.085, 0.07], paintwork, { rings: 12, flatten: 0.6 })),
-    limb([[-0.13, 0.42, -1.2], [0.13, 0.42, -1.2]], [0.04, 0.04], iron, { rings: 2 }),
-    hoop([0, 0.16, -1.95], 0.08, 0.02, iron),
+    limb([[-0.13, 0.42, -1.2], [0.13, 0.42, -1.2]], [0.04, 0.04], IRON, { rings: 2 }),
+    hoop([0, 0.16, -1.95], 0.08, 0.02, IRON),
   ]);
 }

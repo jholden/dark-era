@@ -1,6 +1,6 @@
 # Dark Era
 
-A Napoleonic real-time tactics game for Mac and Windows. You are a general on the field with your army. Lead France, Britain, Prussia, Russia or Austria. Fill eight slots with infantry, mercenaries, cavalry, artillery or a band, choose one more legion as reinforcements, then kill the enemy general before he kills you, against the computer or a friend.
+A Napoleonic real-time tactics game for Mac and Windows. You are a general on the field with your army. Lead France, Britain, Prussia, Russia or Austria. Fill eight slots with infantry, riflemen, mercenaries, cavalry, artillery or a band, choose one more legion as reinforcements, then kill the enemy general before he kills you, against the computer or a friend.
 
 ## Run from source
 
@@ -80,6 +80,7 @@ Everything in `public/audio` comes from public domain (CC0) sources:
 
 - Sword clashes: "Weapons and Apparel SFX Library" and "Tinysized SFX Library" by Jan Schupke (vehiclemusic.eu).
 - Victory cheer: "Male Grunt/Yelling Sounds" (OpenGameArt), layered into a crowd. The fanfare uses the same instrument recordings as the bands.
+- Gunshots: real black powder shots and shotgun and rifle reports from "The Free Firearm Sound Library" and "Gunshots", and the cannon of "Battle at Sea" (all OpenGameArt).
 - Musket drill: layered from "RPG Audio" by Kenney, "100 CC0 metal and wood SFX" (OpenGameArt) and the Weapons and Apparel library above.
 - Bands: played with recorded trumpets, horns, trombone and drums from VSCO 2 Community Edition by Versilian Studios.
 - Marches: "The British Grenadiers" (traditional), "La Marseillaise" (Rouget de Lisle, 1792), "Heil dir im Siegerkranz" (Prussia's royal anthem from 1795), "Gott erhalte Franz den Kaiser" (Haydn, 1797) and "Slava" (Russian traditional, printed 1790).

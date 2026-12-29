@@ -139,13 +139,14 @@ document.addEventListener('fullscreenchange', () => { fullscreen.checked = docum
 // --- Lobby
 const KINDS: Record<SlotType, { name: string; about: string }> = {
   infantry: { name: 'Infantry', about: '24 muskets with bayonets' },
+  riflemen: { name: 'Riflemen', about: '16 rifles. Shoot far and straight, load slowly' },
   mercenaries: { name: 'Mercenaries', about: '12 foreign veterans. Fast, tough and deadly' },
   sabers: { name: 'Sword cavalry', about: '12 riders. Best in a long fight' },
   lancers: { name: 'Lancers', about: '12 spears. Best on the charge' },
   artillery: { name: 'Artillery', about: `2 cannon, 8 crew. ${MOST_BATTERIES} slots at most` },
   band: { name: 'Band', about: 'Men nearby march faster and stay brave' },
 };
-const loadout: Loadout = ['infantry', 'infantry', 'infantry', 'mercenaries', 'sabers', 'lancers', 'artillery', 'band'];
+const loadout: Loadout = ['infantry', 'infantry', 'riflemen', 'mercenaries', 'sabers', 'lancers', 'artillery', 'band'];
 const reserves: Loadout = ['infantry'];
 let nation: Nation = 'france';
 let map: MapId = 'forest';
@@ -322,7 +323,7 @@ const ACTIONS: { action: Action; key: string; label: string; hint: string }[] = 
   { action: 'ready', key: 'R', label: 'Ready', hint: 'Halt and raise muskets' },
   { action: 'aim', key: 'T', label: 'Aim', hint: 'Take aim. Get ready first' },
   { action: 'fire', key: 'F', label: 'Fire', hint: 'Fire. Aim first' },
-  { action: 'reload', key: 'G', label: 'Reload', hint: 'Load again after firing. Takes about 4 seconds' },
+  { action: 'reload', key: 'G', label: 'Reload', hint: 'Load again after firing. Muskets take about 4 seconds, rifles longer' },
   { action: 'atWill', key: 'V', label: 'Fire at will', hint: 'Let them aim, fire and reload on their own' },
   { action: 'charge', key: 'B', label: 'Charge', hint: 'Run at the nearest enemy with bayonets, swords or lances' },
   { action: 'line', key: 'L', label: 'Line', hint: 'Everyone selected forms one line, one man deep' },
@@ -384,7 +385,7 @@ function showSelection() {
   const count = (test: (f: Figure) => boolean) => men.filter(test).length;
   const parts = [
     [count((f) => f.recruit.role === 'leader'), 'general'], [count((f) => f.recruit.role === 'guard'), 'bodyguards'],
-    [count((f) => f.recruit.type === 'infantry'), 'infantry'], [count((f) => f.recruit.type === 'mercenaries'), 'mercenaries'], [count((f) => isMounted(f.recruit.type) && f.recruit.type !== 'general'), 'cavalry'],
+    [count((f) => f.recruit.type === 'infantry'), 'infantry'], [count((f) => f.recruit.type === 'riflemen'), 'riflemen'], [count((f) => f.recruit.type === 'mercenaries'), 'mercenaries'], [count((f) => isMounted(f.recruit.type) && f.recruit.type !== 'general'), 'cavalry'],
     [count((f) => f.recruit.type === 'artillery' && f.recruit.role !== 'gun'), 'crew'], [count((f) => f.recruit.role === 'gun'), 'cannon'],
     [count((f) => f.recruit.type === 'band'), 'bandsmen'],
   ].filter(([n]) => n).map(([n, name]) => `${n} ${name}`);

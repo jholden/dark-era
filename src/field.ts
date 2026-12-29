@@ -178,7 +178,7 @@ export class Field {
     if (!f) return;
     const cannon = f.recruit.role === 'gun';
     this.smoke.shot(new THREE.Vector3(f.x + Math.sin(f.heading) * 1.3, f.y + (cannon ? 1.08 : 3), f.z + Math.cos(f.heading) * 1.3), f.heading, cannon);
-    if (cannon) { this.army.fired(f.recruit.id); this.sound.cannon(f.x, f.z); } else this.sound.musket(f.x, f.z);
+    if (cannon) { this.army.fired(f.recruit.id); this.sound.gunshot('cannon', f.x, f.z); } else this.sound.gunshot('musket', f.x, f.z);
   }
   private showSky() {
     const { snowy } = this;
@@ -231,12 +231,12 @@ export class Field {
           const a = shot.heading + (Math.random() - 0.5) * 0.5, d = shot.reach * (0.35 + Math.random() * 0.75), x = shot.x + Math.sin(a) * d, z = shot.z + Math.cos(a) * d;
           this.smoke.dust(new THREE.Vector3(x, groundHeight(x, z), z), 2);
         }
-        this.sound.cannon(shot.x, shot.z);
+        this.sound.gunshot('cannon', shot.x, shot.z);
       } else if (cannon) {
         const x = shot.x + Math.sin(shot.heading) * shot.reach, z = shot.z + Math.cos(shot.heading) * shot.reach;
         this.smoke.cannonball(muzzle, new THREE.Vector3(x, groundHeight(x, z) + 0.3, z));
-        this.sound.cannon(shot.x, shot.z);
-      } else this.sound.musket(shot.x, shot.z);
+        this.sound.gunshot('cannon', shot.x, shot.z);
+      } else this.sound.gunshot(shooter?.recruit.type === 'riflemen' ? 'rifle' : 'musket', shot.x, shot.z);
     }
     for (const id of view.deaths) {
       const fallen = this.army.kill(id, (f) => blowFrom(view, f));

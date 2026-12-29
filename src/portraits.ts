@@ -1,6 +1,6 @@
 // Small pictures of each kind of unit for the army slots.
 import * as THREE from 'three';
-import { SADDLE, sculptFigure, sculptGun, sculptHorse } from './figures';
+import { SADDLE, WHEELS, sculptFigure, sculptGun, sculptHorse, sculptWheel } from './figures';
 import type { Nation } from './protocol';
 import type { SlotType } from './sim';
 
@@ -37,11 +37,12 @@ export function portraits(nation: Nation): Record<SlotType, string> {
   };
   const pictures = {
     infantry: take([sculptFigure(nation, 'infantry')], [0, 1.35, 0], 3.6),
+    riflemen: take([sculptFigure(nation, 'rifleman')], [0, 1.35, 0], 3.6),
     mercenaries: take([sculptFigure(nation, 'mercenary')], [0, 1.35, 0], 3.6),
     sabers: take(mounted('sabers'), [0.15, 1.7, 0], 6.6),
     lancers: take(mounted('lancers'), [0.15, 1.95, 0], 7.4),
     band: take([sculptFigure(nation, 'drummer')], [0, 1.25, 0], 4.2),
-    artillery: take([sculptGun(nation)], [0, 0.65, 0], 5.6),
+    artillery: take([sculptGun(nation), ...WHEELS.map((at) => sculptWheel(nation).translate(...at))], [0, 0.65, 0], 5.6),
   };
   renderer.dispose();
   renderer.forceContextLoss();

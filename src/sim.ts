@@ -4,7 +4,7 @@ import { formationSlots, type Formation, type Slot } from './formation';
 import { MAP, clampToMap, distance, groundOf, lookouts, randomFrom, type Ground, type MapId, type Point } from './map';
 
 export type Side = 'west' | 'east';
-export const SLOT_TYPES = ['infantry', 'mercenaries', 'sabers', 'lancers', 'artillery', 'band'] as const;
+export const SLOT_TYPES = ['infantry', 'riflemen', 'mercenaries', 'sabers', 'lancers', 'artillery', 'band'] as const;
 export type SlotType = (typeof SLOT_TYPES)[number];
 export type UnitType = SlotType | 'general'; // the general's own party: himself, his bodyguard and his banner
 export const MUSICIANS = ['drummer', 'bugler', 'hornist', 'trumpeter'] as const;
@@ -92,14 +92,16 @@ export const DRILL_SECONDS = 0.7; // to go from marching to ready, and from read
 export const STATS = {
   infantry: { men: 24, hp: 1, speed: 2.4, range: 28, minRange: 0, reload: RELOAD_SECONDS, spacing: 0.95, reach: 1.7, strike: 1.4 },
   mercenaries: { men: 12, hp: 2, speed: 2.9, range: 28, minRange: 0, reload: 3, spacing: 1.05, reach: 1.8, strike: 1.1 },
+  riflemen: { men: 16, hp: 1, speed: 2.6, range: 42, minRange: 0, reload: 6.5, spacing: 0.95, reach: 1.6, strike: 1.5 },
   sabers: { men: 12, hp: 2, speed: 6.5, range: 0, minRange: 0, reload: 0, spacing: 2.1, reach: 2.4, strike: 0.9 },
   lancers: { men: 12, hp: 2, speed: 6.8, range: 0, minRange: 0, reload: 0, spacing: 2.1, reach: 3.4, strike: 1.5 },
   artillery: { men: 8, hp: 1, speed: 1.9, range: 65, minRange: 0, reload: 6, spacing: 1, reach: 1.5, strike: 1.4 },
   band: { men: 8, hp: 1, speed: 2.4, range: 0, minRange: 0, reload: 0, spacing: 1.3, reach: 1.5, strike: 1.4 },
   general: { men: 8, hp: 4, speed: 6.8, range: 0, minRange: 0, reload: 0, spacing: 2.2, reach: 2.4, strike: 0.8 },
 } satisfies Record<UnitType, object>;
-/** Men on foot with muskets, who can drill, fire and form square. */
-export const isMusketeer = (type: UnitType) => type === 'infantry' || type === 'mercenaries';
+/** Men on foot with muskets or rifles, who can drill, fire and form square. */
+type Musketeer = 'infantry' | 'riflemen' | 'mercenaries';
+export const isMusketeer = (type: UnitType): type is Musketeer => type === 'infantry' || type === 'riflemen' || type === 'mercenaries';
 export const isMounted = (type: UnitType) => type === 'sabers' || type === 'lancers' || type === 'general';
 
 /** A band lifts everyone on its side within earshot. Two bands don't add up. */
@@ -115,9 +117,9 @@ const TRIUMPH = 55; // morale shared out when an enemy falls to a legion of one 
 const GUNS_PER_BATTERY = 2;
 const GUN_SPACING = 6;
 const FIRING_ARC = Math.PI / 3; // to each side of straight ahead
-const POINT_BLANK_HIT = { infantry: 0.45, mercenaries: 0.55 };
-const LOST_WITH_RANGE = 0.45; // share of that accuracy gone at the longest range
-const BAYONET = { infantry: { onFoot: 0.25, mounted: 0.2 }, mercenaries: { onFoot: 0.45, mounted: 0.36 } };
+/** Chance to hit at arm's length, and the share of it lost at the longest range. */
+const MARKSMANSHIP: Record<Musketeer, { hit: number; lost: number }> = { infantry: { hit: 0.45, lost: 0.45 }, riflemen: { hit: 0.7, lost: 0.35 }, mercenaries: { hit: 0.55, lost: 0.45 } };
+const BAYONET = { infantry: { onFoot: 0.25, mounted: 0.2 }, riflemen: { onFoot: 0.18, mounted: 0.14 }, mercenaries: { onFoot: 0.45, mounted: 0.36 } };
 const FORMATION_SPEED: Record<Formation, number> = { line: 1, column: 1.2, square: 0.45, skirmish: 1.1 };
 const SPREAD_OUT = 0.6; // share of shots that still hit a man in a skirmish line
 const RIDDEN_DOWN = 1.5; // how much better horsemen strike men with no comrades beside them
@@ -155,7 +157,7 @@ export const areValidReserves = (value: unknown): value is Loadout => fitsSlots(
 // --- Setting up
 
 const DEPLOYMENT: { types: SlotType[]; abreast: number; width: number; depth: number }[] = [
-  { types: ['infantry', 'mercenaries'], abreast: 5, width: 5.6, depth: 8.5 },
+  { types: ['infantry', 'riflemen', 'mercenaries'], abreast: 5, width: 5.6, depth: 8.5 },
   { types: ['sabers', 'lancers'], abreast: 3, width: 10.5, depth: 9.5 },
   { types: ['artillery', 'band'], abreast: 3, width: 13, depth: 5 },
 ];
@@ -362,7 +364,7 @@ function march(men: Soldier[], to: Point) {
 
 function attack(men: Soldier[], regiment: number, target: Point) {
   startCharge(men.filter((s) => isMounted(s.type) || s.type === 'mercenaries'), regiment); // with the sword, the lance or the bayonet
-  for (const type of ['infantry', 'artillery'] as const) {
+  for (const type of ['infantry', 'riflemen', 'artillery'] as const) {
     const group = men.filter((s) => s.type === type);
     if (!group.length) continue;
     const center = middle(group);
@@ -597,7 +599,8 @@ function workGun(battle: Battle, s: Soldier, dt: number, wound: (s: Soldier) => 
   if (s.role === 'gun') fireCannon(battle, s, target, wound, events);
   else {
     const d = target ? distance(s, target) : STATS[s.type].range;
-    if (target && battle.random() < POINT_BLANK_HIT[s.type === 'mercenaries' ? 'mercenaries' : 'infantry'] * (1 - LOST_WITH_RANGE * (d / STATS[s.type].range)) * aimAt(battle, s, target)) wound(target);
+    const { hit, lost } = MARKSMANSHIP[s.type as Musketeer];
+    if (target && battle.random() < hit * (1 - lost * (d / STATS[s.type].range)) * aimAt(battle, s, target)) wound(target);
     events.shots.push({ from: s.id, kind: 'musket', x: s.x, z: s.z, heading: s.heading, reach: d });
   }
   s.fireIn = null;
@@ -694,7 +697,7 @@ function meleeChance(battle: Battle, s: Soldier, enemy: Soldier): number {
     const exposed = isMusketeer(enemy.type) && enemy.formation === 'skirmish' ? RIDDEN_DOWN : 1;
     return skill * exposed * (isMounted(enemy.type) ? 0.25 : enemy.type === 'artillery' ? 0.8 : 0.45);
   }
-  const skill = BAYONET[s.type === 'mercenaries' ? 'mercenaries' : 'infantry'];
+  const skill = BAYONET[isMusketeer(s.type) ? s.type : 'infantry'];
   if (isMounted(enemy.type)) return holdsSquare(s) ? 0.55 : skill.mounted;
   return skill.onFoot;
 }

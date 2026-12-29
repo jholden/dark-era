@@ -1,10 +1,13 @@
-// Shouted orders, sword clashes, musket drill, horns, drums and bands are recordings from public/audio; everything else is synthesized here.
+// Gunshots, shouted orders, sword clashes, musket drill, horns, drums and bands are recordings from public/audio; everything else is synthesized here.
 import { Music } from './music';
 import { NATIONS, type Nation } from './protocol';
 
 const HEARING = 75;
 const BAND_HEARING = 85;
-const MOST_VOICES = 34;
+const MOST_VOICES = 56;
+const GUNSHOTS = {
+  musket: { takes: 8, level: 0.6, seconds: 1.5, delay: 0.09 }, rifle: { takes: 4, level: 0.6, seconds: 1.5, delay: 0.09 }, cannon: { takes: 4, level: 1.4, seconds: 3.6, delay: 0 },
+};
 const CLASHES = 16, SCRAPES = 4, DRILLS = 6, SHOUTS = 3;
 /** Each nation's band has its own march, with brass and drums recorded separately. */
 type Stems = Record<'brass' | 'drums', { source: AudioBufferSourceNode; gain: GainNode; pan: StereoPannerNode }>;
@@ -56,6 +59,7 @@ export class Sound {
     const names = [
       ...Array.from({ length: CLASHES }, (_, i) => `clash-${i + 1}`), ...Array.from({ length: SCRAPES }, (_, i) => `scrape-${i + 1}`),
       ...(['ready', 'aim'] as const).flatMap((step) => Array.from({ length: DRILLS }, (_, i) => `${step}-${i + 1}`)),
+      ...Object.entries(GUNSHOTS).flatMap(([kind, { takes }]) => Array.from({ length: takes }, (_, i) => `${kind}-${i + 1}`)),
       'victory', 'cheer', 'horn', 'beat', 'order-roll',
       ...['charge', ...[...new Set(Object.values(NATIONS).map(({ language }) => language))].flatMap((language) => [`march-${language}`, `fire-${language}`])]
         .flatMap((order) => Array.from({ length: SHOUTS }, (_, i) => `order-${order}-${i + 1}`)),
@@ -159,20 +163,11 @@ export class Sound {
     source.stop(when + seconds);
   }
 
-  musket(x: number, z: number) {
-    const v = this.at(x, z, 0.55, 0.7, Math.random() * 0.09);
-    if (!v) return;
-    this.burst(v.out, v.when, 0.05, 'highpass', 2600, 1500, 0.9 * (1 - v.far));
-    this.burst(v.out, v.when, 0.22, 'bandpass', 1500 + Math.random() * 500, 320, 1);
-    this.burst(v.out, v.when + 0.03, 0.6, 'lowpass', 700, 120, 0.35);
-    this.tone(v.out, v.when, 0.13, 'sine', 170, 55, 0.7);
-  }
-  cannon(x: number, z: number) {
-    const v = this.at(x, z, 1.5, 2.4);
-    if (!v) return;
-    this.burst(v.out, v.when, 0.14, 'lowpass', 3800, 500, 1);
-    this.tone(v.out, v.when, 0.9, 'sine', 105, 28, 1.3);
-    this.burst(v.out, v.when + 0.04, 2.2, 'lowpass', 460, 60, 0.75);
+  /** A shot from the field: a musket's boom, the sharper crack of a rifle, or a cannon. */
+  gunshot(kind: keyof typeof GUNSHOTS, x: number, z: number) {
+    const { takes, level, seconds, delay } = GUNSHOTS[kind];
+    const v = this.at(x, z, level, seconds, Math.random() * delay);
+    if (v) this.replay(v.out, v.when, `${kind}-${1 + Math.floor(Math.random() * takes)}`, 1);
   }
   /** One exchange of blows. Real fights mix parries, scraping blades, misses and hits on wood and cloth. */
   clash(x: number, z: number) {

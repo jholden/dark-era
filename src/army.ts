@@ -1,6 +1,6 @@
 // Draws and animates every man, horse, gun and flag. The fallen stay where they drop.
 import * as THREE from 'three';
-import { DEATH_POSES, FIGURE_POSES, FLAG_HEIGHT, FLAG_TILT, FLAG_TOP, LOOKS, SADDLE, isRider, sculptFigure, sculptGun, sculptHorse, type FigureKind, type FigurePose } from './figures';
+import { DEATH_POSES, FIGURE_POSES, FLAG_HEIGHT, FLAG_TILT, FLAG_TOP, LOOKS, SADDLE, WHEELS, WHEEL_RADIUS, isRider, sculptFigure, sculptGun, sculptHorse, sculptWheel, type FigureKind, type FigurePose } from './figures';
 import { FLAGS, makeFlagMesh, wind } from './flags';
 import type { FogOfWar } from './fog';
 import { HORSE_WEIGHTS, collapse, ride, type Motion } from './horse';
@@ -57,6 +57,7 @@ export interface Figure {
   horseAt: { x: number; z: number } | null; // where his horse went down
   settled: boolean;
   recoil: number; // a gun rolling back
+  rolled: number; // how far a gun has rolled forward
   loading: number; // seconds since he began to reload
   lifted: number; // from 0 to 1, how far the crew has a gun's trail off the ground
   kick: number; // seconds left of a musket's kick
@@ -137,11 +138,11 @@ function runHome(f: Figure, dt: number) {
 type Kind = FigureKind | 'gun';
 /** The figures that make up each kind of regiment. */
 const CASTS: Record<UnitType, Kind[]> = {
-  infantry: ['infantry', 'infantryFlag'], mercenaries: ['mercenary', 'infantryFlag'], sabers: ['sabers', 'cavalryFlag'], lancers: ['lancers', 'cavalryFlag'],
+  infantry: ['infantry', 'infantryFlag'], riflemen: ['rifleman', 'infantryFlag'], mercenaries: ['mercenary', 'infantryFlag'], sabers: ['sabers', 'cavalryFlag'], lancers: ['lancers', 'cavalryFlag'],
   artillery: ['gun', 'crew', 'infantryFlag'], band: [...MUSICIANS, 'infantryFlag'], general: ['leader', 'guard', 'cavalryFlag'],
 };
 interface Model { mesh: THREE.InstancedMesh; near: THREE.BufferGeometry; far: THREE.BufferGeometry }
-interface Squad extends Model { person: THREE.InstancedBufferAttribute; horse: Model | null; used: number }
+interface Squad extends Model { person: THREE.InstancedBufferAttribute; horse: Model | null; wheels: Model | null; used: number }
 
 export class Army {
   readonly group = new THREE.Group();
@@ -187,12 +188,12 @@ export class Army {
   private muster(nation: Nation, kind: Kind, look: number): Squad {
     const capacity = kind === 'infantry' ? CAPACITY : FEW;
     const person = new THREE.InstancedBufferAttribute(new Float32Array(capacity * 4).fill(1), 4);
-    const model = (sculpt: () => THREE.BufferGeometry, poses: number): Model => {
+    const model = (sculpt: () => THREE.BufferGeometry, poses: number, looks = person): Model => {
       const near = sculpt(), far = withDetail(FAR_DETAIL, sculpt);
-      near.setAttribute('person', person);
-      far.setAttribute('person', person);
+      near.setAttribute('person', looks);
+      far.setAttribute('person', looks);
       const material = this.fog.apply(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.7 }), { figure: true });
-      const mesh = new THREE.InstancedMesh(far, material, capacity);
+      const mesh = new THREE.InstancedMesh(far, material, looks.count);
       mesh.setColorAt(0, new THREE.Color(1, 1, 1));
       if (kind !== 'gun') mesh.setMorphAt(0, { morphTargetInfluences: new Array(poses).fill(0) } as unknown as THREE.Mesh);
       mesh.count = 0;
@@ -204,6 +205,7 @@ export class Army {
     const squad: Squad = {
       ...model(() => (kind === 'gun' ? sculptGun(nation) : sculptFigure(nation, kind, look)), BLENDED),
       horse: kind !== 'gun' && isRider(kind) ? model(() => sculptHorse(nation, kind, look), HORSE_WEIGHTS) : null,
+      wheels: kind === 'gun' ? model(() => sculptWheel(nation), 0, new THREE.InstancedBufferAttribute(new Float32Array(capacity * WHEELS.length * 4).fill(1), 4)) : null,
       person, used: 0,
     };
     this.squads.set([nation, kind, look].join(' '), squad);
@@ -213,6 +215,7 @@ export class Army {
     for (const squad of this.squads.values()) {
       yield squad;
       if (squad.horse) yield squad.horse;
+      if (squad.wheels) yield squad.wheels;
     }
   }
 
@@ -233,7 +236,7 @@ export class Army {
       : recruit.role === 'drummer' || recruit.role === 'bugler' || recruit.role === 'hornist' || recruit.role === 'trumpeter' ? recruit.role
       : recruit.role === 'leader' || recruit.role === 'guard' ? recruit.role
       : recruit.role === 'flag' ? (isMounted(recruit.type) ? 'cavalryFlag' : 'infantryFlag')
-      : recruit.type === 'sabers' || recruit.type === 'lancers' ? recruit.type : recruit.type === 'mercenaries' ? 'mercenary' : 'infantry';
+      : recruit.type === 'sabers' || recruit.type === 'lancers' ? recruit.type : recruit.type === 'mercenaries' ? 'mercenary' : recruit.type === 'riflemen' ? 'rifleman' : 'infantry';
     // Mix the looks unevenly, so no pattern shows along a line.
     const mix = Math.imul(recruit.id + 11, 2654435761) >>> 8;
     const look = kind === 'gun' ? 0 : mix % LOOKS[kind];
@@ -246,6 +249,7 @@ export class Army {
       model.mesh.setColorAt(slot, new THREE.Color(shade, shade * (0.98 + ((recruit.id * 13) % 5) / 100), shade * 0.98));
       model.mesh.instanceColor!.needsUpdate = true;
     }
+    if (squad.wheels) squad.wheels.mesh.count = squad.used * WHEELS.length;
     const hair = HAIR_COLORS[(mix >> 5) % HAIR_COLORS.length];
     squad.person.setXYZW(slot, hair.r, hair.g, hair.b, SKIN_TONES[(mix >> 9) % SKIN_TONES.length]);
     squad.person.needsUpdate = true;
@@ -260,7 +264,7 @@ export class Army {
       recruit, nation, squad, slot, flag, x: NaN, y: 0, z: 0, heading: 0, toX: 0, toZ: 0, toHeading: 0, pose: 'march',
       routing: false, atWill: false, kneeling: false, covering: false, visible: false, weights: new Float32Array(BLENDED),
       horse: squad.horse && { weights: new Float32Array(HORSE_WEIGHTS), motion: { cycle: (recruit.id * 0.37) % 1, rise: 0, pitch: 0 } }, flagTurn: NaN, stride: recruit.id * 1.7, speed: 0,
-      deadFor: null, fall: null, horseAt: null, settled: false, recoil: 0, loading: 0, lifted: 0, kick: 0,
+      deadFor: null, fall: null, horseAt: null, settled: false, recoil: 0, rolled: 0, loading: 0, lifted: 0, kick: 0,
     });
   }
 
@@ -344,6 +348,7 @@ export class Army {
       const dx = (f.toX - f.x) * blend, dz = (f.toZ - f.z) * blend;
       f.x += dx;
       f.z += dz;
+      f.rolled += dx * Math.sin(f.heading) + dz * Math.cos(f.heading);
       f.speed += ((dt > 0 ? Math.hypot(dx, dz) / dt : 0) - f.speed) * Math.min(1, dt * 8);
       f.stride += (f.speed * dt * 4.3) / f.recruit.height;
       const off = f.toHeading - f.heading;
@@ -400,6 +405,7 @@ export class Army {
       matrix.makeScale(0, 0, 0);
       mesh.setMatrixAt(f.slot, matrix);
       horse?.mesh.setMatrixAt(f.slot, matrix);
+      WHEELS.forEach((_, i) => f.squad.wheels?.mesh.setMatrixAt(f.slot * WHEELS.length + i, matrix));
       f.flag?.mesh.setMatrixAt(f.flag.slot, matrix);
       return;
     }
@@ -418,6 +424,7 @@ export class Army {
       const pitch = f.horse ? f.horse.motion.pitch + Math.atan2(groundHeight(f.x - fx, f.z - fz) - groundHeight(f.x + fx, f.z + fz), 1.4) : f.recruit.role === 'gun' ? f.lifted * TRAIL_UP : f.speed * 0.012;
       turn.multiply(tip.setFromAxisAngle(SIDEWAYS, pitch));
       matrix.compose(position, turn, scale.setScalar(size));
+      if (f.squad.wheels) this.placeWheels(f, f.squad.wheels);
       if (horse) {
         horse.mesh.setMatrixAt(f.slot, matrix);
         matrix.multiply(IN_SADDLE);
@@ -434,6 +441,14 @@ export class Army {
     setPose(mesh, f.slot, f.weights);
     if (horse) setPose(horse.mesh, f.slot, f.horse!.weights);
     if (f.flag) this.placeFlag(f, f.flag, size, fallen);
+  }
+
+  /** Wheels turn as far as the gun rolls, also when it kicks back. */
+  private placeWheels(f: Figure, wheels: Model) {
+    tip.setFromAxisAngle(SIDEWAYS, (f.rolled - f.recoil) / WHEEL_RADIUS);
+    WHEELS.forEach((at, i) => {
+      wheels.mesh.setMatrixAt(f.slot * WHEELS.length + i, wheelMatrix.compose(wheelAt.fromArray(at), tip, ONE).premultiply(matrix));
+    });
   }
 
   /** The horse goes down on its side, lies a moment, then sinks slowly out of sight. */
@@ -493,6 +508,7 @@ function contactMaterial() {
 }
 const UP = new THREE.Vector3(0, 1, 0), SIDEWAYS = new THREE.Vector3(1, 0, 0), FORWARD = new THREE.Vector3(0, 0, 1);
 const matrix = new THREE.Matrix4(), flagMatrix = new THREE.Matrix4(), horseMatrix = new THREE.Matrix4();
+const wheelMatrix = new THREE.Matrix4(), wheelAt = new THREE.Vector3(), ONE = new THREE.Vector3(1, 1, 1);
 const IN_SADDLE = new THREE.Matrix4().makeTranslation(0, SADDLE, 0);
 const position = new THREE.Vector3(), scale = new THREE.Vector3();
 const toppling = new THREE.Vector3();
