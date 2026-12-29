@@ -144,8 +144,9 @@ const KINDS: Record<SlotType, { name: string; about: string }> = {
   sabers: { name: 'Sword cavalry', about: '12 riders. Best in a long fight' },
   lancers: { name: 'Lancers', about: '12 spears. Best on the charge' },
   artillery: { name: 'Artillery', about: `2 cannon, 8 crew. ${MOST_BATTERIES} slots at most` },
+  band: { name: 'Band', about: 'Men nearby march faster and stay brave' },
 };
-const loadout: Loadout = ['infantry', 'infantry', 'infantry', 'infantry', 'sabers', 'lancers', 'artillery', null];
+const loadout: Loadout = ['infantry', 'infantry', 'infantry', 'infantry', 'sabers', 'lancers', 'artillery', 'band'];
 let nation: Nation = 'france';
 let map: MapId = 'forest';
 let ready = false;
@@ -315,6 +316,7 @@ function showSelection() {
     [count((f) => f.recruit.role === 'leader'), 'general'], [count((f) => f.recruit.role === 'guard'), 'bodyguards'],
     [count((f) => f.recruit.type === 'infantry'), 'infantry'], [count((f) => isMounted(f.recruit.type) && f.recruit.type !== 'general'), 'cavalry'],
     [count((f) => f.recruit.type === 'artillery' && f.recruit.role !== 'gun'), 'crew'], [count((f) => f.recruit.role === 'gun'), 'cannon'],
+    [count((f) => f.recruit.type === 'band'), 'bandsmen'],
   ].filter(([n]) => n).map(([n, name]) => `${n} ${name}`);
   const doing = (['ready', 'aim', 'reload'] as const).map((pose) => [guns.filter((f) => f.pose === pose).length, { ready: 'ready', aim: 'aiming', reload: 'reloading' }[pose]] as const)
     .filter(([n]) => n).map(([n, name]) => `${n} ${name}`);

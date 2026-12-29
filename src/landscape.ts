@@ -225,7 +225,7 @@ function buildTrees(fog: FogOfWar, ground: Ground): THREE.InstancedMesh[] {
     const trees = ground.trees.filter((t) => t.kind === kind);
     const wood = new THREE.InstancedMesh(model.wood, fog.apply(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 }), { color: 'diffuseColor.rgb *= 0.65 + 0.6 * noise(vec2(vField.x * 9.0 + vField.z * 9.0, vField.y * 2.5));', relief }), trees.length);
     const leaves = new THREE.InstancedMesh(model.leaves, fog.apply(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85 }), {
-      leaves: true, relief, vertex: sway('max(0.0, position.y - 2.0)', 0.028),
+      relief, vertex: sway('max(0.0, position.y - 2.0)', 0.028),
       color: `
         float leafy = noise(vField.xz * 5.0 + vField.y * 3.0) * 0.55 + noise(vField.zy * 11.0 + vField.x * 5.0) * 0.45;
         // Darker underneath and toward the trunk, like real foliage.

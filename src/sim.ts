@@ -4,10 +4,11 @@ import { formationSlots, type Formation, type Slot } from './formation';
 import { MAP, clampToMap, distance, groundOf, lookouts, randomFrom, type Ground, type MapId, type Point } from './map';
 
 export type Side = 'west' | 'east';
-export const SLOT_TYPES = ['infantry', 'sabers', 'lancers', 'artillery'] as const;
+export const SLOT_TYPES = ['infantry', 'sabers', 'lancers', 'artillery', 'band'] as const;
 export type SlotType = (typeof SLOT_TYPES)[number];
 export type UnitType = SlotType | 'general'; // the general's own party: himself, his bodyguard and his banner
-export type Role = 'soldier' | 'flag' | 'crew' | 'gun' | 'leader' | 'guard';
+export const MUSICIANS = ['drummer', 'bugler', 'hornist', 'trumpeter'] as const;
+export type Role = 'soldier' | 'flag' | 'crew' | 'gun' | 'leader' | 'guard' | (typeof MUSICIANS)[number];
 /** What fills each of a player's slots. */
 export type Loadout = (SlotType | null)[];
 export type Drill = 'march' | 'ready' | 'aim';
@@ -82,10 +83,17 @@ export const STATS = {
   sabers: { men: 12, hp: 2, speed: 6.5, range: 0, minRange: 0, reload: 0, spacing: 2.1, reach: 2.4, strike: 0.9 },
   lancers: { men: 12, hp: 2, speed: 6.8, range: 0, minRange: 0, reload: 0, spacing: 2.1, reach: 3.4, strike: 1.5 },
   artillery: { men: 8, hp: 1, speed: 1.9, range: 65, minRange: 8, reload: 6, spacing: 1, reach: 1.5, strike: 1.4 },
+  band: { men: 8, hp: 1, speed: 2.4, range: 0, minRange: 0, reload: 0, spacing: 1.3, reach: 1.5, strike: 1.4 },
   general: { men: 8, hp: 4, speed: 6.8, range: 0, minRange: 0, reload: 0, spacing: 2.2, reach: 2.4, strike: 0.8 },
 } satisfies Record<UnitType, object>;
 export const isMounted = (type: UnitType) => type === 'sabers' || type === 'lancers' || type === 'general';
 
+/** A band lifts everyone on its side within earshot. Two bands don't add up. */
+export const BAND_REACH = 24;
+const BAND_LEAST_MEN = 3; // fewer than this can't keep playing
+const BAND_MARCH = 1.2; // marching speed on foot
+const BAND_STEADY = 0.6; // share of the usual morale lost when a man falls
+const BAND_RECOVERY = 2; // how much faster morale returns
 const GUNS_PER_BATTERY = 2;
 const GUN_SPACING = 6;
 const FIRING_ARC = Math.PI / 3; // to each side of straight ahead
@@ -112,6 +120,12 @@ export function isValidLoadout(value: unknown): value is Loadout {
 
 // --- Setting up
 
+const DEPLOYMENT: { types: SlotType[]; abreast: number; width: number; depth: number }[] = [
+  { types: ['infantry'], abreast: 5, width: 5.6, depth: 8.5 },
+  { types: ['sabers', 'lancers'], abreast: 3, width: 10.5, depth: 9.5 },
+  { types: ['artillery', 'band'], abreast: 3, width: 13, depth: 5 },
+];
+
 export function emptyBattle(seed = 1, map: MapId = 'forest'): Battle {
   return {
     soldiers: [], regiments: new Map(), seen: { west: new Set(), east: new Set() }, ground: groundOf(map),
@@ -128,12 +142,17 @@ export function createBattle(loadouts: Record<Side, Loadout>, seed = 1, map: Map
     const heading = headingTo(CORNER[side], { x: 0, z: 0 });
     let back = 0;
     while (battle.ground.woodsDepth({ x: toCorner.x * back, z: toCorner.z * back }) < 1.08) back++;
-    // Infantry in front, then horsemen, then guns, with the general behind them all.
+    // Columns side by side: infantry in front, then horsemen, then guns and the band, with the general at the back.
     const slots = loadouts[side].filter((slot) => slot !== null);
-    for (const type of SLOT_TYPES) {
-      for (const _ of slots.filter((slot) => slot === type)) {
-        addRegiment(battle, side, type, toCorner.x * back, toCorner.z * back, heading);
-        back += type === 'infantry' ? 2.6 : 3.6;
+    for (const { types, abreast, width, depth } of DEPLOYMENT) {
+      const legions = slots.filter((slot) => types.includes(slot));
+      for (let i = 0; i < legions.length; i += abreast) {
+        const row = legions.slice(i, i + abreast);
+        row.forEach((type, k) => {
+          const aside = (k - (row.length - 1) / 2) * width;
+          addRegiment(battle, side, type, toCorner.x * back + Math.cos(heading) * aside, toCorner.z * back - Math.sin(heading) * aside, heading, 'column');
+        });
+        back += depth;
       }
     }
     back = Math.min(back + 3, CORNER_DISTANCE - 9);
@@ -146,6 +165,7 @@ export function createBattle(loadouts: Record<Side, Loadout>, seed = 1, map: Map
 
 export function addRegiment(
   battle: Battle, side: Side, type: UnitType, x: number, z: number, heading = side === 'west' ? Math.PI / 2 : -Math.PI / 2,
+  formation: Formation = 'line',
 ): Soldier[] {
   const id = battle.regiments.size + 1;
   const size = STATS[type].men + 1;
@@ -153,7 +173,7 @@ export function addRegiment(
   const roles: Role[] = [
     ...Array.from({ length: type === 'artillery' ? GUNS_PER_BATTERY : 0 }, (): Role => 'gun'),
     ...(type === 'general' ? ['leader' as const] : []),
-    ...Array.from({ length: STATS[type].men }, (): Role => (type === 'artillery' ? 'crew' : type === 'general' ? 'guard' : 'soldier')),
+    ...Array.from({ length: STATS[type].men }, (): Role => (type === 'artillery' ? 'crew' : type === 'general' ? 'guard' : 'soldier')).map((role, i) => (type === 'band' ? MUSICIANS[i % MUSICIANS.length] : role)),
     'flag',
   ];
   const men = roles.map((role): Soldier => ({
@@ -170,7 +190,7 @@ export function addRegiment(
   men.filter((s) => s.role === 'crew').forEach((s, i) => { s.serves = guns[i % guns.length].id; });
   if (type === 'general') for (const s of men.slice(1)) s.serves = men[0].id;
   battle.soldiers.push(...men);
-  arrange(men, { x, z }, heading, 'line');
+  arrange(men, { x, z }, heading, formation);
   for (const s of men) {
     if (s.goal) { s.x = s.goal.x; s.z = s.goal.z; s.heading = s.goal.heading; s.goal = null; }
   }
@@ -295,7 +315,7 @@ function attack(men: Soldier[], regiment: number, target: Point) {
 
 /** Each regiment runs at the enemy nearest to it. */
 function chargeNearest(battle: Battle, side: Side, men: Soldier[]) {
-  for (const group of byRegiment(men.filter((s) => s.type !== 'artillery'))) {
+  for (const group of byRegiment(men.filter((s) => s.type !== 'artillery' && s.type !== 'band'))) {
     const enemy = nearestSeen(battle, side, middle(group));
     if (enemy) startCharge(group, enemy.regiment);
   }
@@ -314,7 +334,7 @@ function averageHeading(men: Soldier[]): number {
   return Math.atan2(men.reduce((sum, s) => sum + Math.sin(s.heading), 0), men.reduce((sum, s) => sum + Math.cos(s.heading), 0));
 }
 
-/** One line, one man deep, shared by every regiment in the group. Horsemen, guns and the general line up behind. */
+/** One line, one man deep, shared by every regiment in the group. The band, horsemen, guns and the general line up behind. */
 function formLine(men: Soldier[], center: Point, heading: number) {
   const right = { x: Math.cos(heading), z: -Math.sin(heading) };
   const across = (p: Point) => p.x * right.x + p.z * right.z;
@@ -328,7 +348,8 @@ function formLine(men: Soldier[], center: Point, heading: number) {
   for (const s of alone) s.serves = null;
   const flags = alone.filter((s) => s.role === 'flag');
   const rows = [
-    { men: alone.filter((s) => s.role !== 'flag' && !isMounted(s.type)), spacing: STATS.infantry.spacing },
+    { men: alone.filter((s) => s.role !== 'flag' && s.type !== 'band' && !isMounted(s.type)), spacing: STATS.infantry.spacing },
+    { men: alone.filter((s) => s.role !== 'flag' && s.type === 'band'), spacing: STATS.band.spacing },
     { men: alone.filter((s) => s.role !== 'flag' && isMounted(s.type)), spacing: STATS.sabers.spacing },
     { men: guns, spacing: GUN_SPACING },
     { men: leaders, spacing: 6 },
@@ -346,7 +367,7 @@ function formLine(men: Soldier[], center: Point, heading: number) {
       const rank = i % ranks;
       sendTo(s, center, heading, { ahead: ahead - rank * 1.3, side: (file - (Math.ceil(ordered.length / ranks) - 1) / 2) * row.spacing, turn: 0, rank }, 'line');
     });
-    for (const flag of flags.filter((f) => isMounted(f.type) === isMounted(row.men[0].type) && row.men[0].role !== 'gun')) {
+    for (const flag of flags.filter((f) => row.men.some((s) => s.regiment === f.regiment))) {
       const own = row.men.filter((s) => s.regiment === flag.regiment && s.goal);
       const place = own.length ? across(middle(own.map((s) => s.goal!))) - across(center) : 0;
       sendTo(flag, center, heading, { ahead: ahead - ranks * 1.3 - (isMounted(flag.type) ? 1.6 : 0.4), side: place, turn: 0, rank: 1 }, 'line');
@@ -413,9 +434,10 @@ export function step(battle: Battle, dt: number): Events {
   const wounds = new Map<Soldier, number>();
   const wound = (s: Soldier) => wounds.set(s, (wounds.get(s) ?? 0) + 1);
 
-  updateMorale(battle, dt);
+  updateMorale(battle, dt, playingBands(battle));
   attend(battle, false);
   const targets = enemiesByRegiment(battle);
+  const bands = playingBands(battle);
   for (const s of battle.soldiers) {
     s.strikeLeft = Math.max(0, s.strikeLeft - dt);
     s.striking = Math.max(0, s.striking - dt);
@@ -431,7 +453,8 @@ export function step(battle: Battle, dt: number): Events {
     else if (s.goal) {
       const shape = s.type === 'infantry' ? FORMATION_SPEED[s.formation] : 1;
       const pull = s.role === 'gun' ? Math.max(0.2, crewOf(battle, s).length / 4) : 1;
-      if (walk(battle, s, s.goal, dt, shape * pull)) {
+      const music = !isMounted(s.type) && hearsBand(s, bands) ? BAND_MARCH : 1;
+      if (walk(battle, s, s.goal, dt, shape * pull * music)) {
         s.heading = s.goal.heading;
         s.goal = null;
       }
@@ -447,7 +470,7 @@ export function step(battle: Battle, dt: number): Events {
     events.deaths.push(s.id);
     const regiment = battle.regiments.get(s.regiment)!;
     if (regiment.type === 'general') continue; // his guards never run
-    regiment.morale -= 145 / regiment.size;
+    regiment.morale -= (145 / regiment.size) * (hearsBand(s, bands) ? BAND_STEADY : 1);
     regiment.calmFor = 0;
   }
   battle.soldiers = battle.soldiers.filter((s) => byId.has(s.id) && !(s.role !== 'gun' && isRouting(battle, s) && Math.abs(s.x) >= MAP.halfWidth - 0.5));
@@ -552,7 +575,7 @@ function melee(battle: Battle, s: Soldier, grid: Grid, wound: (s: Soldier) => vo
 
 const holdsSquare = (m: Soldier) => m.type === 'infantry' && m.formation === 'square' && !m.goal && !m.charging;
 function meleeChance(battle: Battle, s: Soldier, enemy: Soldier): number {
-  if (s.role === 'crew' || s.role === 'flag') return 0.1;
+  if (s.role === 'crew' || s.role === 'flag' || s.type === 'band') return 0.1;
   if (s.role === 'leader' || s.role === 'guard') return holdsSquare(enemy) ? 0.15 : 0.6;
   if (isMounted(s.type)) {
     if (isRouting(battle, enemy)) return 0.95;
@@ -725,11 +748,19 @@ const homeEdge = (side: Side) => (side === 'west' ? -MAP.halfWidth : MAP.halfWid
 
 export const isRouting = (battle: Battle, s: Soldier) => battle.regiments.get(s.regiment)!.routing;
 
-function updateMorale(battle: Battle, dt: number) {
+/** Where each band is playing. */
+function playingBands(battle: Battle): (Point & { side: Side })[] {
+  return byRegiment(battle.soldiers.filter((s) => s.type === 'band' && s.role !== 'flag' && !isRouting(battle, s)))
+    .filter((band) => band.length >= BAND_LEAST_MEN).map((band) => ({ ...middle(band), side: band[0].side }));
+}
+const hearsBand = (s: Soldier, bands: (Point & { side: Side })[]) => bands.some((b) => b.side === s.side && distance(b, s) <= BAND_REACH);
+
+function updateMorale(battle: Battle, dt: number, bands: (Point & { side: Side })[]) {
+  const listening = new Set(bands.length ? battle.soldiers.filter((s) => hearsBand(s, bands)).map((s) => s.regiment) : []);
   for (const regiment of battle.regiments.values()) {
     if (regiment.type === 'general') continue;
     regiment.calmFor += dt;
-    if (regiment.calmFor > 6) regiment.morale = Math.min(100, regiment.morale + 3 * dt);
+    if (regiment.calmFor > 6) regiment.morale = Math.min(100, regiment.morale + 3 * dt * (listening.has(regiment.id) ? BAND_RECOVERY : 1));
     if (!regiment.routing && regiment.morale <= 0) {
       regiment.routing = true;
       regiment.morale = 0;

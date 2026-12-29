@@ -6,7 +6,7 @@ import type { FogOfWar } from './fog';
 import { groundHeight, selectionRing } from './landscape';
 import { POSES, type Nation, type Pose, type Recruit, type Sighting } from './protocol';
 import { withDetail } from './shapes';
-import { isMounted, type Side } from './sim';
+import { MUSICIANS, isMounted, type Side } from './sim';
 
 const CAPACITY = 210; // men who share one look
 const FEW = 110;
@@ -21,7 +21,7 @@ const BLENDED = FIGURE_POSES.length - 1;
 const poseSlot = (pose: (typeof FIGURE_POSES)[number]) => FIGURE_POSES.indexOf(pose) - 1; // -1 is the base pose
 const LEFT = poseSlot('strideLeft'), RIGHT = poseSlot('strideRight');
 const DEATHS = DEATH_POSES.map(poseSlot);
-const AIM = poseSlot('aim'), KICK = poseSlot('kick');
+const READY = poseSlot('ready'), AIM = poseSlot('aim'), KICK = poseSlot('kick');
 const KICK_SECONDS = 0.45;
 const HAIR_COLORS = [0x1c1512, 0x3a2416, 0x5a3a20, 0x8a5a2c, 0xa8803f, 0x8c3f1c, 0x77706a].map((c) => new THREE.Color(c));
 const SKIN_TONES = [1.06, 1, 0.97, 0.9, 0.82, 1.03, 0.62];
@@ -119,7 +119,7 @@ export class Army {
 
   constructor(private readonly fog: FogOfWar) {
     for (const nation of ['france', 'britain'] as const) {
-      for (const kind of ['leader', 'guard', 'infantry', 'infantryFlag', 'sabers', 'lancers', 'cavalryFlag', 'crew', 'gun'] as const) {
+      for (const kind of ['leader', 'guard', 'infantry', 'infantryFlag', 'sabers', 'lancers', 'cavalryFlag', 'crew', ...MUSICIANS, 'gun'] as const) {
         for (let look = 0; look < (kind === 'gun' ? 1 : LOOKS[kind]); look++) this.unmade.push([nation, kind, look]);
       }
       FLAGS[nation].forEach((design, i) => {
@@ -183,6 +183,7 @@ export class Army {
   enlist(recruit: Recruit, nations: Record<Side, Nation>) {
     const nation = nations[recruit.side];
     const kind: Kind = recruit.role === 'gun' ? 'gun' : recruit.role === 'crew' ? 'crew'
+      : recruit.role === 'drummer' || recruit.role === 'bugler' || recruit.role === 'hornist' || recruit.role === 'trumpeter' ? recruit.role
       : recruit.role === 'leader' || recruit.role === 'guard' ? recruit.role
       : recruit.role === 'flag' ? (isMounted(recruit.type) ? 'cavalryFlag' : 'infantryFlag')
       : recruit.type === 'sabers' || recruit.type === 'lancers' ? recruit.type : 'infantry';
@@ -315,6 +316,10 @@ export class Army {
         const flail = which < 0 ? 0 : Math.sin(t * (9 + which * 2.3) + f.fall.flail * (which + 1)) * 0.4 * Math.exp(-t * 2.4);
         const goal = which < 0 ? 0 : Math.max(0, f.fall.limbs[which] + flail);
         f.weights[i] += (goal - f.weights[i]) * (1 - Math.exp(-dt * 7));
+      } else if (i === READY && f.recruit.type === 'band' && !f.routing) {
+        // Drumsticks fly and the horns sway while the band plays.
+        const pace = f.recruit.role === 'drummer' ? 13 : 2.2;
+        f.weights[i] = 0.5 + 0.5 * Math.sin(wind.time.value * pace + (f.recruit.role === 'drummer' ? 0 : f.recruit.id));
       } else if (i === LEFT) f.weights[i] = Math.max(0, swing);
       else if (i === RIGHT) f.weights[i] = Math.max(0, -swing);
       else if (f.kick > 0 && f.deadFor === null) f.weights[i] = i === KICK ? kicked : i === AIM ? 1 - kicked : 0;

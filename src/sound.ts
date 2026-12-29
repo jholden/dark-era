@@ -2,7 +2,14 @@
 import { Music } from './music';
 
 const HEARING = 75;
-const MOST_VOICES = 28;
+const MOST_VOICES = 34;
+/** The band's own quick march, in eighth notes (MIDI numbers, 0 for a rest). */
+const MARCH = [
+  70, 0, 70, 74, 77, 0, 74, 70, 75, 0, 75, 79, 77, 0, 0, 0, 74, 0, 74, 77, 82, 0, 77, 74, 75, 74, 72, 69, 70, 0, 0, 0,
+  77, 0, 77, 79, 77, 0, 74, 70, 75, 0, 75, 77, 75, 0, 72, 69, 70, 74, 77, 82, 81, 0, 79, 77, 75, 74, 72, 69, 70, 0, 70, 0,
+];
+const MARCH_STEP = 0.26; // seconds to an eighth note
+const DRUMMING = [1, 0.35, 0.6, 0.35, 0.9, 0.45, 0.65, 0.5];
 
 export class Sound {
   private context: AudioContext | null = null;
@@ -249,6 +256,39 @@ export class Sound {
       this.tone(v.out, v.when + beat, 0.12, 'sine', 215, 130, 0.8);
     }
   }
+  private marchNote = 0;
+  private nextNote = 0;
+  /** Plays the march for the nearest bands. Call every frame with those that can be heard. */
+  band(now: number, bands: { x: number; z: number; drums: boolean; brass: boolean }[]) {
+    if (now < this.nextNote) return;
+    this.nextNote = now - this.nextNote > 1 ? now + MARCH_STEP : this.nextNote + MARCH_STEP; // keep time, or start afresh after a gap
+    const step = this.marchNote++ % MARCH.length;
+    for (const b of bands.slice(0, 2)) {
+      if (b.drums) {
+        const v = this.at(b.x, b.z, 0.34 * DRUMMING[step % DRUMMING.length], 0.2);
+        if (v) {
+          this.burst(v.out, v.when, 0.09, 'bandpass', 2300, 1500, 0.8);
+          if (step % 4 === 0) this.tone(v.out, v.when, 0.17, 'sine', 120, 62, 1.1);
+        }
+      }
+      const note = MARCH[step];
+      if (!b.brass || !note) continue;
+      const long = MARCH[(step + 1) % MARCH.length] === 0 ? 1.8 : 0.95;
+      const v = this.at(b.x, b.z, 0.2, 0.7);
+      if (!v) continue;
+      const bell = this.context!.createBiquadFilter();
+      bell.type = 'lowpass';
+      bell.frequency.setValueAtTime(700, v.when);
+      bell.frequency.exponentialRampToValueAtTime(2300, v.when + 0.05);
+      bell.connect(v.out);
+      // Trumpets on the tune, bugles a sixth below, horns at the octave.
+      for (const [apart, level] of [[0, 0.5], [-9, 0.26], [-12, 0.36]]) {
+        const pitch = 440 * 2 ** ((note + apart - 69) / 12);
+        this.tone(bell, v.when, MARCH_STEP * long, 'sawtooth', pitch, pitch, level);
+      }
+    }
+  }
+
   /** Marching feet and hooves. Call every frame with a few men who are moving nearby. */
   footsteps(now: number, walkers: { x: number; z: number; mounted: boolean }[]) {
     if (now >= this.nextStep && walkers.length) {

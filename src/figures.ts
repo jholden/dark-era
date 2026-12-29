@@ -1,6 +1,7 @@
 // Sculpts the soldiers, horses and guns. Figures face +z, stand on y = 0 and are about 1.8 tall.
 import * as THREE from 'three';
 import type { Nation } from './protocol';
+import { MUSICIANS } from './sim';
 import { BLADE, BRASS, BRONZE, EYE, HAIR, LIPS, SKIN, STEEL, asHide, ball, bend, fewer, hoop, isDetailed, limb, merge, pad, paint, posable, turned, vec, type V3 } from './shapes';
 
 /** Every figure has these poses, in this order. The first is the base; the rest are blended in. */
@@ -9,26 +10,28 @@ type FigurePose = (typeof FIGURE_POSES)[number];
 /** Ways a body can end up. Each of the dead gets his own mixture. */
 export const DEATH_POSES = ['sprawled', 'crumpled', 'spread', 'twisted'] as const;
 const isDead = (pose: FigurePose) => (DEATH_POSES as readonly string[]).includes(pose);
-export type FigureKind = 'infantry' | 'infantryFlag' | 'sabers' | 'lancers' | 'cavalryFlag' | 'crew' | 'leader' | 'guard';
+type Musician = (typeof MUSICIANS)[number];
+export type FigureKind = 'infantry' | 'infantryFlag' | 'sabers' | 'lancers' | 'cavalryFlag' | 'crew' | 'leader' | 'guard' | Musician;
 /** How many different looks each kind of man has. */
-export const LOOKS: Record<FigureKind, number> = { infantry: 6, infantryFlag: 1, sabers: 3, lancers: 3, cavalryFlag: 1, crew: 2, leader: 1, guard: 1 };
-export const isRider = (kind: FigureKind) => !['infantry', 'infantryFlag', 'crew'].includes(kind);
+export const LOOKS: Record<FigureKind, number> = { infantry: 6, infantryFlag: 1, sabers: 3, lancers: 3, cavalryFlag: 1, crew: 2, leader: 1, guard: 1, drummer: 1, bugler: 1, hornist: 1, trumpeter: 1 };
+export const isRider = (kind: FigureKind) => ['sabers', 'lancers', 'cavalryFlag', 'leader', 'guard'].includes(kind);
+const isMusician = (kind: FigureKind): kind is Musician => (MUSICIANS as readonly string[]).includes(kind);
 
 type Hat = 'shako' | 'bearskin' | 'covered' | 'dragoon' | 'tarleton' | 'czapka' | 'colpack' | 'guardHelmet' | 'bicorne';
 interface Outfit {
   coat: number; front: number; trim: number; legs: number; boots: number; plume: number; cloth: number; horse: number;
-  hat: Hat; greatcoat: boolean; fringed: boolean; armor: number; cape: number; hair: number;
+  hat: Hat; fringed: boolean; armor: number; cape: number; hair: number;
 }
 const DARK = 0x1f1a18, LEATHER = 0xefe9da, WOOD = 0x6a4023, FUR = 0x1a1512;
 const GRENADE_RED = 0xb3262b, GOLD_LACE = 0xd0ac4a;
-const PLAIN = { boots: 0x201d1c, plume: 0xc42a2c, cloth: 0x234a35, horse: 0x5b3820, greatcoat: false, fringed: false, armor: 0, cape: 0, hair: 0 };
+const PLAIN = { boots: 0x201d1c, plume: 0xc42a2c, cloth: 0x234a35, horse: 0x5b3820, fringed: false, armor: 0, cape: 0, hair: 0 };
 const FRANCE: Outfit = { ...PLAIN, coat: 0x24386b, front: 0xf0ebdd, trim: GRENADE_RED, legs: 0xf0ebdd, hat: 'shako' };
 const BRITAIN: Outfit = { ...PLAIN, coat: 0xa3262b, front: 0xa3262b, trim: GOLD_LACE, legs: 0x8d9096, plume: 0xf3efe4, cloth: 0x27386e, horse: 0x3f2a1c, hat: 'shako' };
 
 /** Three outfits for each kind of soldier. Infantry also cycles through six hairstyles. */
 const INFANTRY: Record<Nation, Partial<Outfit>[]> = {
-  france: [{}, { hat: 'bearskin', fringed: true }, { greatcoat: true, coat: 0x77706a, front: 0x77706a, hat: 'covered', legs: 0x5d5a63, plume: 0x3f7a3a }],
-  britain: [{}, { hat: 'bearskin', fringed: true, trim: 0x2b3f77, plume: 0xf3efe4 }, { greatcoat: true, coat: 0x5c6068, front: 0x5c6068, hat: 'covered', legs: 0x6b5b4a }],
+  france: [{}, { hat: 'bearskin', fringed: true }, { hat: 'covered', trim: 0x3f7a3a, legs: 0xcfc7b2, plume: 0x3f7a3a }],
+  britain: [{}, { hat: 'bearskin', fringed: true, trim: 0x2b3f77, plume: 0xf3efe4 }, { hat: 'covered', trim: 0x2f5a3a, legs: 0xe4dfd0, plume: 0x3f7a3a }],
 };
 const SABERS: Record<Nation, Partial<Outfit>[]> = {
   france: [{ coat: 0x2c5a3f, front: GRENADE_RED, hat: 'dragoon' }, { coat: 0x2c5a3f, front: 0xd9a441, hat: 'dragoon', horse: 0x2a1c15, cape: 0x3a5a48 }, { coat: 0x24386b, front: GRENADE_RED, hat: 'shako', horse: 0x8a5a35, fringed: true }],
@@ -36,7 +39,7 @@ const SABERS: Record<Nation, Partial<Outfit>[]> = {
 };
 const LANCERS: Record<Nation, Partial<Outfit>[]> = {
   france: [{ coat: 0xb0282d, front: 0x24386b, legs: 0xb0282d, hat: 'czapka', cloth: 0x24386b }, { coat: 0x24386b, front: GRENADE_RED, legs: 0x24386b, hat: 'czapka', horse: 0x8a857c, cloth: 0x7c2024 }, { coat: 0x2c5a3f, front: 0xd9a441, legs: 0x2c5a3f, hat: 'czapka', horse: 0x2a1c15 }],
-  britain: [{ coat: 0x26386c, front: 0xa3262b, legs: 0x8d9096, hat: 'czapka' }, { coat: 0x26386c, front: LEATHER, legs: 0x26386c, hat: 'czapka', horse: 0x8a857c }, { coat: 0x4a4f58, front: 0xa3262b, legs: 0x4a4f58, hat: 'czapka', horse: 0x6b4327, cape: 0x3a3f48 }],
+  britain: [{ coat: 0x26386c, front: 0xa3262b, legs: 0x8d9096, hat: 'czapka' }, { coat: 0x26386c, front: LEATHER, legs: 0x26386c, hat: 'czapka', horse: 0x8a857c }, { coat: 0xa3262b, front: 0x26386c, legs: 0x8d9096, hat: 'czapka', horse: 0x6b4327, cape: 0x1d2b57 }],
 };
 const GENERAL: Record<Nation, Partial<Outfit>> = {
   france: { coat: 0x1d2b57, front: GOLD_LACE, trim: GOLD_LACE, hat: 'bicorne', horse: 0xd9d5cc, cloth: 0x8e1f28, cape: 0x8e1f28, fringed: true, plume: 0xf3efe4 },
@@ -46,6 +49,8 @@ const GUARD: Record<Nation, Partial<Outfit>> = {
   france: { coat: 0x24543c, front: GRENADE_RED, trim: 0xe0a030, legs: 0xf0ebdd, hat: 'colpack', armor: BRASS, cape: 0xb0282d, horse: 0x1c1512, cloth: 0x8e1f28, fringed: true, hair: 5 },
   britain: { coat: 0x9c1f28, front: 0x9c1f28, trim: 0xe0a030, legs: 0xf0ebdd, hat: 'guardHelmet', armor: STEEL, cape: 0x1d2b57, horse: 0x15110f, cloth: 0x1d2b57, fringed: true, hair: 5 },
 };
+/** Bandsmen wear the army's color, loaded with gold lace, under tall white-plumed bearskins. */
+const BANDSMAN: Partial<Outfit> = { trim: GOLD_LACE, front: GOLD_LACE, fringed: true, hat: 'bearskin', plume: 0xf3efe4 };
 function outfitFor(nation: Nation, kind: FigureKind, look: number): Outfit {
   const base = { ...(nation === 'france' ? FRANCE : BRITAIN), hair: look };
   if (kind === 'infantry') return { ...base, ...INFANTRY[nation][look % 3] };
@@ -53,6 +58,7 @@ function outfitFor(nation: Nation, kind: FigureKind, look: number): Outfit {
   if (kind === 'lancers') return { ...base, ...LANCERS[nation][look], hair: look + 3 };
   if (kind === 'leader') return { ...base, ...GENERAL[nation], hair: 0 };
   if (kind === 'guard') return { ...base, ...GUARD[nation] };
+  if (isMusician(kind)) return { ...base, ...BANDSMAN, hair: MUSICIANS.indexOf(kind) + 1 };
   if (kind === 'crew') return { ...base, coat: 0x22305c, front: 0x22305c, trim: GRENADE_RED, legs: nation === 'france' ? 0x22305c : 0x8d9096, hat: look ? 'covered' : 'shako', hair: look * 3 + 1 };
   return { ...base, hair: 5 };
 }
@@ -107,6 +113,18 @@ const LANCE: Record<FigurePose, Hold> = (() => {
   };
 })();
 
+/** Bandsmen are always playing: 'march' and 'ready' are the two ends of the drumstrokes and swaying horns. */
+const DRUMSTICKS: Record<FigurePose, Hold> = (() => {
+  const down: Hold = { butt: [0.1, 0.98, 0.3], along: [0, 1, 0.3], right: [-0.1, 1.05, 0.33], left: [0.28, 1.2, 0.3] };
+  const up: Hold = { ...down, right: [-0.1, 1.2, 0.3], left: [0.28, 1.05, 0.33] };
+  return { march: down, ready: up, aim: down, reload: down, strike: up, charge: down, kick: down, strideLeft: down, strideRight: down, ...limp(down) };
+})();
+const HORN: Record<FigurePose, Hold> = (() => {
+  const level: Hold = { butt: [0, 1.598, 0.125], along: [0, -0.06, 1], right: 0.2, left: 0.34 };
+  const raised: Hold = { ...level, along: [0, 0.2, 1], lean: -0.04 };
+  return { march: level, ready: raised, aim: level, reload: level, strike: raised, charge: level, kick: level, strideLeft: level, strideRight: level, ...limp({ butt: [-0.2, 0.7, 0.14], along: [0, 1, 0] }) };
+})();
+
 /** Where a flag's cloth meets its pole, relative to the bearer. */
 export const FLAG_TOP: V3 = [-0.02, 3.72, 0.27];
 const POLE_LENGTH = 2.95;
@@ -154,6 +172,40 @@ function lance(hold: Hold): THREE.BufferGeometry[] {
     limb([drop(2.95, 0.14), drop(2.7, 0.18), drop(2.36, 0.2)], [0.05, 0.055, 0.012], 0xf3efe4, { sides: 6, rings: 5, flatten: 0.25 }),
   ];
 }
+function drum(hold: Hold, nation: Nation): THREE.BufferGeometry[] {
+  // Slung at the hip and tipped toward the player.
+  const shell = [
+    turned([[0.001, -0.17], [0.165, -0.17], [0.172, -0.16], [0.172, 0.16], [0.165, 0.17], [0.001, 0.17]], nation === 'france' ? 0x2a4486 : 0xa3262b, { sides: 20 }),
+    turned([[0.001, 0.172], [0.158, 0.174]], 0xece4cf, { sides: 20 }),
+    ...[-0.155, 0.155].map((y) => hoop([0, y, 0], 0.176, 0.015, GOLD_LACE)),
+    ...Array.from({ length: 10 }, (_, i) => {
+      const a = (i / 10) * Math.PI * 2, b = a + Math.PI / 10;
+      return limb([[Math.cos(a) * 0.178, 0.15, Math.sin(a) * 0.178], [Math.cos(b) * 0.178, -0.15, Math.sin(b) * 0.178]], [0.006, 0.006], 0xefe9da, { sides: 4, rings: 2 });
+    }),
+  ].map((g) => g.rotateX(0.28).rotateZ(-0.12).translate(0.1, 0.82, 0.31));
+  const stick = (hand: V3, tip: V3) => [limb([hand, tip], [0.011, 0.008], WOOD, { sides: 5, rings: 2 }), ball(tip, [0.014, 0.014, 0.014], WOOD, 5)];
+  const right = grip(hold, hold.right), left = grip(hold, hold.left);
+  return [
+    ...shell, limb([[-0.17, 1.43, 0.05], [0.02, 1.2, 0.17], [0.12, 1.0, 0.24]], [0.022, 0.022, 0.018], 0xefe9da, { rings: 6, flatten: 0.4 }),
+    ...stick(right, [right[0] + 0.13, right[1] - 0.05, right[2] + 0.06]), ...stick(left, [left[0] - 0.13, left[1] - 0.05, left[2] + 0.06]),
+  ];
+}
+/** A tube that flares into a bell, from the mouthpiece outward. */
+const brass = (hold: Hold, length: number, bell: number) => [
+  limb([along(hold, 0), along(hold, 0.03)], [0.016, 0.01], BRASS, { sides: 7, rings: 2 }),
+  limb([along(hold, 0.02), along(hold, length * 0.6), along(hold, length * 0.85), along(hold, length)], [0.01, 0.014, 0.012 + bell * 0.3, bell], BRASS, { sides: 14, rings: 14 }),
+];
+/** A flattened loop of tubing hanging below the main tube. */
+function coil(hold: Hold, from: number, to: number, drop: number): THREE.BufferGeometry {
+  const under = (d: number, down: number): V3 => { const p = along(hold, d); return [p[0], p[1] - down * Math.abs(hold.along[2]), p[2] + down * Math.abs(hold.along[1]) * 0.4]; };
+  const middleOf = (from + to) / 2;
+  return limb([under(to, 0.01), under(to + 0.02, drop * 0.55), under(middleOf, drop), under(from - 0.02, drop * 0.55), under(from, 0.01)], [0.011, 0.011, 0.011, 0.011, 0.011], BRASS, { sides: 7, rings: 16 });
+}
+const instrument = (kind: Musician, hold: Hold, nation: Nation): THREE.BufferGeometry[] =>
+  kind === 'drummer' ? drum(hold, nation)
+  : kind === 'bugler' ? [...brass(hold, 0.56, 0.085), coil(hold, 0.14, 0.4, 0.1)]
+  : kind === 'trumpeter' ? [...brass(hold, 0.82, 0.075), coil(hold, 0.16, 0.58, 0.075)]
+  : [...brass(hold, 0.5, 0.15), coil(hold, 0.08, 0.38, 0.3), coil(hold, 0.12, 0.34, 0.25)]; // the hornist's coiled horn
 function rammer(hold: Hold): THREE.BufferGeometry[] {
   return [
     limb([along(hold, 0), along(hold, 1.75)], [0.017, 0.017], WOOD, { sides: 6, rings: 2 }),
@@ -182,7 +234,6 @@ function upperBody(u: Outfit, hold: Hold, nation: Nation, pack: boolean, streami
     ...(u.cape ? [limb(streaming
       ? [[0, 1.45, -0.08], [0, 1.4, -0.42], [0, 1.28, -0.82], [0, 1.3, -1.2]]
       : [[0, 1.46, -0.08], [0, 1.26, -0.23], [0, 0.98, -0.36], [0, 0.72, -0.46]], [0.16, 0.25, 0.33, 0.38], u.cape, { sides: 14, rings: 10, flatten: 0.14 })] : []),
-    ...(u.greatcoat ? [turned([[0.235, 0.46], [0.24, 0.5], [0.205, 0.72], [0.168, 0.95]], u.coat, { depth: 0.86, steps: 9 })] : []),
     // Coat tails with turned-back corners, and epaulettes.
     ...[-1, 1].flatMap((s) => [
       limb([[s * 0.075, 0.95, -0.085], [s * 0.095, 0.76, -0.125], [s * 0.085, 0.58, -0.135]], [0.075, 0.07, 0.035], u.coat, { flatten: 0.42 }),
@@ -483,10 +534,10 @@ function riderLegs(u: Outfit, pose: FigurePose): THREE.BufferGeometry[] {
 export function sculptFigure(nation: Nation, kind: FigureKind, look = 0): THREE.BufferGeometry {
   const u = outfitFor(nation, kind, look);
   const flag = kind === 'infantryFlag' || kind === 'cavalryFlag';
-  const holds = flag ? POLE : kind === 'lancers' ? LANCE : isRider(kind) ? SABER : MUSKET;
+  const holds = kind === 'drummer' ? DRUMSTICKS : isMusician(kind) ? HORN : flag ? POLE : kind === 'lancers' ? LANCE : isRider(kind) ? SABER : MUSKET;
   return posable(FIGURE_POSES.map((pose) => {
     const hold = holds[pose];
-    const tool = flag ? flagPole(hold, nation) : kind === 'lancers' ? lance(hold) : isRider(kind) ? saber(hold) : kind === 'crew' ? rammer(hold) : musket(hold);
+    const tool = isMusician(kind) ? instrument(kind, hold, nation) : flag ? flagPole(hold, nation) : kind === 'lancers' ? lance(hold) : isRider(kind) ? saber(hold) : kind === 'crew' ? rammer(hold) : musket(hold);
     const streaming = pose === 'charge'; // strides are added on top of other poses, so they must not move the cape
     const man = [...upperBody(u, hold, nation, kind === 'infantry', streaming), ...tool];
     return merge([...man, ...(isRider(kind) ? riderLegs(u, pose) : legs(u, FEET[pose]))]);

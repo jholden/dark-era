@@ -1,6 +1,6 @@
 # Dark Era
 
-A Napoleonic real-time tactics game for Mac and Windows. You are a general on the field with your army. Fill eight slots with legions, then kill the enemy general before he kills you, against the computer or a friend.
+A Napoleonic real-time tactics game for Mac and Windows. You are a general on the field with your army. Fill eight slots with infantry, cavalry, artillery or a band, then kill the enemy general before he kills you, against the computer or a friend.
 
 ## Run from source
 

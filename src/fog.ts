@@ -1,4 +1,4 @@
-// Fog of war on the ground, grass, trees and fallen men, plus see-through leaves above your own troops.
+// Fog of war on the ground, grass, trees and fallen men.
 import * as THREE from 'three';
 import { wind } from './flags';
 import { MAP, distance, lookouts, type Ground, type Point } from './map';
@@ -7,7 +7,6 @@ const COLUMNS = 128, ROWS = 88;
 const MARGIN = 10; // the picture reaches a little past the map edge
 const WIDTH = (MAP.halfWidth + MARGIN) * 2, DEPTH = (MAP.halfDepth + MARGIN) * 2;
 const SOFT_EDGE = 7;
-const LEAF_WINDOW = 5;
 
 /** Fading, grime, mud on the legs, and shadow where the body folds in on itself. */
 const WORN_CLOTH = `
@@ -41,10 +40,10 @@ const CLOTH_FOLDS = `
   }`;
 
 export class FogOfWar {
-  // Red: how visible a spot is. Green: whether your men stand there.
+  // How visible each spot is, kept in the red channel.
   private readonly pixels = new Uint8Array(COLUMNS * ROWS * 4);
-  private readonly goal = new Float32Array(COLUMNS * ROWS * 2);
-  private readonly shown = new Float32Array(COLUMNS * ROWS * 2);
+  private readonly goal = new Float32Array(COLUMNS * ROWS);
+  private readonly shown = new Float32Array(COLUMNS * ROWS);
   private readonly texture = new THREE.DataTexture(this.pixels, COLUMNS, ROWS);
   private readonly cells: (Point & { sight: number })[] = [];
   private readonly uniforms = {
@@ -72,19 +71,15 @@ export class FogOfWar {
       if (observers) for (const o of observers) near = Math.min(near, distance(o, cell));
       const offMap = Math.max(Math.abs(cell.x) - MAP.halfWidth, Math.abs(cell.z) - MAP.halfDepth, 0);
       const edge = 1 - offMap / MARGIN;
-      this.goal[i * 2] = edge * (observers ? THREE.MathUtils.clamp((cell.sight - near) / SOFT_EDGE + 0.5, 0, 1) : 1);
-      this.goal[i * 2 + 1] = THREE.MathUtils.clamp((LEAF_WINDOW - near) / 2, 0, 1);
+      this.goal[i] = edge * (observers ? THREE.MathUtils.clamp((cell.sight - near) / SOFT_EDGE + 0.5, 0, 1) : 1);
     });
   }
 
   animate(dt: number) {
     const blend = 1 - Math.exp(-dt * 4);
     for (let i = 0; i < COLUMNS * ROWS; i++) {
-      for (const channel of [0, 1]) {
-        const at = i * 2 + channel;
-        this.shown[at] += (this.goal[at] - this.shown[at]) * blend;
-        this.pixels[i * 4 + channel] = this.shown[at] * 255;
-      }
+      this.shown[i] += (this.goal[i] - this.shown[i]) * blend;
+      this.pixels[i * 4] = this.shown[i] * 255;
     }
     this.texture.needsUpdate = true;
   }
@@ -93,9 +88,9 @@ export class FogOfWar {
    * Makes a material darken in the fog and under passing clouds. The options add shader code: `vertex` moves points,
    * `color` changes the base color, `relief` runs once the surface direction is known, and `figure` tints and polishes men.
    */
-  apply<T extends THREE.Material>(material: T, extra: { declare?: string; declareFragment?: string; vertex?: string; color?: string; relief?: string; figure?: boolean; leaves?: boolean; litFromAbove?: boolean; uniforms?: Record<string, THREE.IUniform> } = {}): T {
+  apply<T extends THREE.Material>(material: T, extra: { declare?: string; declareFragment?: string; vertex?: string; color?: string; relief?: string; figure?: boolean; litFromAbove?: boolean; uniforms?: Record<string, THREE.IUniform> } = {}): T {
     // Three.js reuses compiled shaders unless told that these differ.
-    material.customProgramCacheKey = () => JSON.stringify([extra.vertex, extra.color, extra.relief, extra.figure, extra.leaves, extra.litFromAbove]);
+    material.customProgramCacheKey = () => JSON.stringify([extra.vertex, extra.color, extra.relief, extra.figure, extra.litFromAbove]);
     material.onBeforeCompile = (shader) => {
       Object.assign(shader.uniforms, this.uniforms, extra.uniforms);
       shader.vertexShader = shader.vertexShader
@@ -127,11 +122,6 @@ export class FogOfWar {
             return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), f.x), f.y);
           }`)
         .replace('#include <color_fragment>', `#include <color_fragment>
-          ${extra.leaves ? `
-          vec3 look = normalize(vField - cameraPosition);
-          vec2 behind = vField.xz + look.xz / max(0.15, -look.y) * vField.y;
-          float window = texture2D(fogMap, behind / fogSize + 0.5).g;
-          if (hash(floor(gl_FragCoord.xy)) < window * 0.72) discard;` : ''}
           ${extra.figure ? WORN_CLOTH : ''}
           ${extra.color ?? ''}`)
         .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>\n${extra.figure ? 'roughnessFactor = mix(mix(mix(0.58, 0.95, vCloth), 0.5, vSkin), 0.27, vShine);' : ''}`)

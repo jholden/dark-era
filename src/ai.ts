@@ -7,8 +7,8 @@ import {
 } from './sim';
 
 export const AI_LOADOUTS: Loadout[] = [
-  ['infantry', 'infantry', 'infantry', 'infantry', 'sabers', 'lancers', 'artillery', 'infantry'],
-  ['infantry', 'infantry', 'infantry', 'infantry', 'infantry', 'sabers', 'artillery', 'artillery'],
+  ['infantry', 'infantry', 'infantry', 'infantry', 'sabers', 'lancers', 'artillery', 'band'],
+  ['infantry', 'infantry', 'infantry', 'infantry', 'band', 'sabers', 'artillery', 'infantry'],
   ['infantry', 'infantry', 'infantry', 'infantry', 'sabers', 'sabers', 'lancers', 'lancers'],
 ];
 
@@ -53,7 +53,7 @@ export function commandArmy(battle: Battle, side: Side, difficulty: Difficulty =
   const skill = SKILLS[difficulty];
   const enemies = groups(battle, (s) => s.side !== side && battle.seen[side].has(s.id));
   const all = groups(battle, (s) => s.side === side);
-  const army = all.filter((g) => g.type !== 'general');
+  const army = all.filter((g) => g.type !== 'general' && g.type !== 'band');
   const infantry = army.filter((g) => g.type === 'infantry');
   const order = (group: Group, what: Command) => command(battle, side, group.men.map((s) => s.id), what);
 
@@ -86,6 +86,15 @@ export function commandArmy(battle: Battle, side: Side, difficulty: Difficulty =
       if (target) give({ kind: 'attack', regiment: target.id });
       else give({ kind: 'move', ...advancePoint(battle, side, group, army, infantry) });
     }
+  }
+
+  // Bands follow close behind the infantry, so the men can hear them.
+  for (const band of all.filter((g) => g.type === 'band')) {
+    if (!infantry.length) break;
+    const front = middle(infantry.map((g) => g.at));
+    const toHome = Math.max(1, distance(front, CORNER[side]));
+    const post = { x: front.x + ((CORNER[side].x - front.x) / toHome) * 9, z: front.z + ((CORNER[side].z - front.z) / toHome) * 9 };
+    if (distance(band.at, post) > 7 && !band.men.some((s) => s.goal)) order(band, { kind: 'move', ...post });
   }
 
   const general = all.find((g) => g.type === 'general');
