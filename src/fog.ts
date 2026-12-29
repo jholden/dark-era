@@ -52,6 +52,7 @@ export class FogOfWar {
   private readonly uniforms = {
     mistColor: this.mistColor, mapEdge: { value: new THREE.Vector2(MAP.halfWidth, MAP.halfDepth) },
     fogMap: { value: this.texture }, fogSize: { value: new THREE.Vector2(WIDTH, DEPTH) },
+    hazeFrom: { value: 0 }, hazeMost: { value: 0 },
     clouds: { value: new THREE.Vector2(0.54, 0.66) },
     windTime: wind.time, windDirection: wind.direction, windDrift: wind.drift, // clouds drift with the wind too
   };
@@ -77,6 +78,8 @@ export class FogOfWar {
     this.mistColor.value.copy(color).convertLinearToSRGB(); // it is mixed in after the picture is converted for the screen
   }
 
+  /** Things fade toward the color of the mist, up to `most`, the farther they are beyond a distance from the camera. */
+  setHaze(from: number, most: number) { this.uniforms.hazeFrom.value = from; this.uniforms.hazeMost.value = most; }
   setClouds({ cover, shade }: { cover: number; shade: number }) { this.uniforms.clouds.value.set(cover, shade); }
 
   /** With no men given, the whole field is lit, as behind the menu. */
@@ -127,7 +130,7 @@ export class FogOfWar {
           vField = (modelMatrix * fieldPosition).xyz;`);
       shader.fragmentShader = shader.fragmentShader
         .replace('#include <common>', `#include <common>
-          varying vec3 vField; uniform sampler2D fogMap; uniform vec2 fogSize; uniform vec2 windDrift; uniform vec3 mistColor; uniform vec2 mapEdge; uniform vec2 clouds;
+          varying vec3 vField; uniform sampler2D fogMap; uniform vec2 fogSize; uniform vec2 windDrift; uniform vec3 mistColor; uniform vec2 mapEdge; uniform vec2 clouds; uniform float hazeFrom; uniform float hazeMost;
           ${extra.figure ? 'varying float vShine; varying float vCloth; varying float vSkin; varying float vWear; varying vec3 vBody;' : ''} ${extra.declareFragment ?? ''}
           float bell(float v) { return exp(-v * v); } // pow() of a negative number breaks on some graphics cards
           float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
@@ -153,6 +156,7 @@ export class FogOfWar {
         .replace('#include <colorspace_fragment>', `#include <colorspace_fragment>
           float beyond = length(max(abs(vField.xz) - mapEdge + 4.0, 0.0));
           beyond += (noise(vField.xz * 0.07 - windDrift * 0.12) - 0.5) * 9.0 * smoothstep(0.0, 6.0, beyond);
+          gl_FragColor.rgb = mix(gl_FragColor.rgb, mistColor, hazeMost * (1.0 - exp(-max(length(vField - cameraPosition) - hazeFrom, 0.0) / 55.0)));
           gl_FragColor.rgb = mix(gl_FragColor.rgb, mistColor, smoothstep(0.0, 23.0, beyond));`);
     };
     return material;

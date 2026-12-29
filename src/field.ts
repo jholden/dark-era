@@ -17,6 +17,7 @@ import { Sound } from './sound';
 const FIELD_OF_VIEW = 40;
 const NEAREST = 8, FARTHEST = 85;
 const CLOSE_UP = 19; // nearer than this, figures are drawn in full detail
+const HAZE = 0.5; // how much of the distance fades away
 const NOBODY = new Set<number>();
 const EDGE = 12;
 const TURN_SPEED = 1.5; // radians a second
@@ -311,6 +312,7 @@ export class Field {
     );
     this.camera.position.y = Math.max(this.camera.position.y, groundHeight(this.camera.position.x, this.camera.position.z) + 0.9);
     this.camera.lookAt(this.focus.x, height, this.focus.z);
+    this.fog.setHaze(this.zoom * 1.05, this.scenic ? 0 : HAZE);
     this.camera.updateMatrixWorld();
     this.aimSun();
 
