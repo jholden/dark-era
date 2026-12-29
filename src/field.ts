@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { Army, type Blow, type Figure } from './army';
-import { wind } from './flags';
+import { blow, newWind } from './flags';
 import { FogOfWar } from './fog';
 import { buildLandscape, groundHeight, setGround, type Landscape } from './landscape';
 import { MAP, groundOf, type MapId, type Point } from './map';
@@ -142,6 +142,7 @@ export class Field {
     this.sound.stopBands();
     this.smoke.clear();
     this.lookout = null;
+    newWind();
     this.fog.look(null);
   }
 
@@ -190,7 +191,7 @@ export class Field {
   render(dt: number, time: number, selected: Set<number>, pan: Point) {
     this.keepSmooth(dt);
     dt = Math.min(dt, 0.1);
-    wind.time.value = time;
+    blow(time, dt);
     this.zoom += (this.zoomGoal - this.zoom) * (1 - Math.exp(-dt * 10));
     const speed = 12 + this.zoom * 0.75;
     this.focus.x = THREE.MathUtils.clamp(this.focus.x + pan.x * speed * dt, -MAP.halfWidth, MAP.halfWidth);

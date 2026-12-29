@@ -116,13 +116,6 @@ export function bend(from: V3, to: V3, upper: number, lower: number, pole: V3): 
   return a.addScaledVector(dir, along).addScaledVector(side, out).toArray() as V3;
 }
 
-/** Marks a whole shape as animal hide, which shines softly and has no cloth folds. */
-export function asHide(geometry: THREE.BufferGeometry): THREE.BufferGeometry {
-  const finish = geometry.attributes.finish;
-  for (let i = 0; i < finish.count; i++) if (finish.getX(i) === 0) finish.setX(i, 4);
-  return geometry;
-}
-
 export const merge = (parts: THREE.BufferGeometry[]) => mergeGeometries(parts)!;
 
 /** Combines the same model in several poses, so the graphics card can blend between them. */

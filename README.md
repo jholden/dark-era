@@ -49,6 +49,7 @@ The apps are not signed with a paid developer certificate, so Mac and Windows wa
 - `src/portraits.ts`: the pictures in the army slots.
 - `src/field.ts`: camera, light and automatic quality.
 - `src/figures.ts`, `src/shapes.ts`, `src/army.ts`: sculpting and animating the men, horses and guns.
+- `src/horse.ts`: the horse's body and its walk, trot and gallop.
 - `src/flags.ts`, `src/landscape.ts`, `src/fog.ts`, `src/smoke.ts`: flags and wind, forest, fog of war, powder smoke.
 - `src/sound.ts`, `src/music.ts`: every sound and the title music, synthesized in code.
 - `build/icon.png`, `public/icon.png`: the app icon.

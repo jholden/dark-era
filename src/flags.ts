@@ -139,7 +139,26 @@ export const FLAGS: Record<Nation, Design[]> = {
 export const wind = {
   time: { value: 0 },
   direction: { value: new THREE.Vector2(0.94, 0.34).normalize() },
+  drift: { value: new THREE.Vector2() }, // how far the air has moved, for clouds and snow
 };
+let bearing = 0, nextBearing = 0, shiftsAt = 0;
+/** A new battle starts with the wind from any quarter. */
+export function newWind() {
+  bearing = nextBearing = Math.random() * Math.PI * 2;
+  shiftsAt = wind.time.value + 15 + Math.random() * 25;
+}
+/** Every so often the wind picks a new direction and swings slowly round to it. */
+export function blow(time: number, dt: number) {
+  wind.time.value = time;
+  if (time > shiftsAt) {
+    nextBearing += (Math.random() - 0.5) * Math.PI * 1.4;
+    shiftsAt = time + 25 + Math.random() * 40;
+  }
+  bearing += (nextBearing - bearing) * (1 - Math.exp(-dt * 0.18));
+  const waver = bearing + 0.12 * Math.sin(time * 0.31) + 0.07 * Math.sin(time * 0.83);
+  wind.direction.value.set(Math.cos(waver), Math.sin(waver));
+  wind.drift.value.addScaledVector(wind.direction.value, dt);
+}
 
 // x runs from the pole to the free edge, y hangs down. `flying` is 0 for a flag lying on the ground.
 const CLOTH = /* glsl */ `

@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { DEATH_POSES, FIGURE_POSES, FLAG_TOP, LOOKS, SADDLE, isRider, sculptFigure, sculptGun, sculptHorse, type FigureKind } from './figures';
 import { FLAGS, makeFlagMesh, wind } from './flags';
 import type { FogOfWar } from './fog';
+import { HORSE_WEIGHTS, collapse, ride, type Motion } from './horse';
 import { groundHeight, selectionRing } from './landscape';
 import { POSES, type Nation, type Pose, type Recruit, type Sighting } from './protocol';
 import { withDetail } from './shapes';
@@ -38,6 +39,8 @@ export interface Figure {
   atWill: boolean;
   visible: boolean;
   weights: Float32Array;
+  horse: { weights: Float32Array; motion: Motion } | null;
+  flagTurn: number; // which way his flag streams
   stride: number;
   speed: number;
   deadFor: number | null;
@@ -144,14 +147,14 @@ export class Army {
   private muster(nation: Nation, kind: Kind, look: number): Squad {
     const capacity = kind === 'infantry' ? CAPACITY : FEW;
     const person = new THREE.InstancedBufferAttribute(new Float32Array(capacity * 4).fill(1), 4);
-    const model = (sculpt: () => THREE.BufferGeometry): Model => {
+    const model = (sculpt: () => THREE.BufferGeometry, poses: number): Model => {
       const near = sculpt(), far = withDetail(FAR_DETAIL, sculpt);
       near.setAttribute('person', person);
       far.setAttribute('person', person);
       const material = this.fog.apply(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.7 }), { figure: true });
       const mesh = new THREE.InstancedMesh(far, material, capacity);
       mesh.setColorAt(0, new THREE.Color(1, 1, 1));
-      if (kind !== 'gun') mesh.setMorphAt(0, { morphTargetInfluences: new Array(BLENDED).fill(0) } as unknown as THREE.Mesh);
+      if (kind !== 'gun') mesh.setMorphAt(0, { morphTargetInfluences: new Array(poses).fill(0) } as unknown as THREE.Mesh);
       mesh.count = 0;
       mesh.castShadow = mesh.receiveShadow = true;
       mesh.frustumCulled = false;
@@ -159,8 +162,8 @@ export class Army {
       return { mesh, near, far };
     };
     const squad: Squad = {
-      ...model(() => (kind === 'gun' ? sculptGun(nation) : sculptFigure(nation, kind, look))),
-      horse: kind !== 'gun' && isRider(kind) ? model(() => sculptHorse(nation, kind, look)) : null,
+      ...model(() => (kind === 'gun' ? sculptGun(nation) : sculptFigure(nation, kind, look)), BLENDED),
+      horse: kind !== 'gun' && isRider(kind) ? model(() => sculptHorse(nation, kind, look), HORSE_WEIGHTS) : null,
       person, used: 0,
     };
     this.squads.set([nation, kind, look].join(' '), squad);
@@ -211,7 +214,8 @@ export class Army {
     }
     this.figures.set(recruit.id, {
       recruit, nation, squad, slot, flag, x: NaN, y: 0, z: 0, heading: 0, toX: 0, toZ: 0, toHeading: 0, pose: 'march',
-      routing: false, atWill: false, visible: false, weights: new Float32Array(BLENDED), stride: recruit.id * 1.7, speed: 0,
+      routing: false, atWill: false, visible: false, weights: new Float32Array(BLENDED),
+      horse: squad.horse && { weights: new Float32Array(HORSE_WEIGHTS), motion: { cycle: (recruit.id * 0.37) % 1, rise: 0, pitch: 0 } }, flagTurn: NaN, stride: recruit.id * 1.7, speed: 0,
       deadFor: null, fall: null, horseAt: null, settled: false, recoil: 0, kick: 0,
     });
   }
@@ -295,7 +299,7 @@ export class Army {
       f.x += dx;
       f.z += dz;
       f.speed += ((dt > 0 ? Math.hypot(dx, dz) / dt : 0) - f.speed) * Math.min(1, dt * 8);
-      f.stride += f.speed * dt * (isMounted(f.recruit.type) ? 1.7 : 4.3 / f.recruit.height);
+      f.stride += (f.speed * dt * 4.3) / f.recruit.height;
       const off = f.toHeading - f.heading;
       f.heading += Math.atan2(Math.sin(off), Math.cos(off)) * blend;
     }
@@ -303,7 +307,12 @@ export class Army {
     f.recoil *= Math.exp(-dt * 1.5); // the crew rolls it slowly back into place
     f.kick = Math.max(0, f.kick - dt);
 
-    const moving = f.deadFor === null ? Math.min(1, f.speed / 1.1) : 0;
+    if (f.horse) {
+      if (f.deadFor === null) ride(f.horse.motion, f.horse.weights, f.speed, dt, wind.time.value, f.recruit.id);
+      else if (!f.settled) collapse(f.horse.weights, f.recruit.id, 1 - Math.exp(-dt * 5));
+    }
+    if (f.flag && f.deadFor === null) this.turnFlag(f, dt);
+    const moving = f.deadFor === null && !f.horse ? Math.min(1, f.speed / 1.1) : 0;
     const swing = Math.sin(f.stride) * moving;
     // He holds his aim for a moment after firing, while the kick passes, before he starts to reload.
     const pose = f.kick > 0 ? AIM : poseSlot(f.pose);
@@ -346,9 +355,10 @@ export class Army {
     let fallen = 0;
     if (f.deadFor === null) {
       const moving = Math.min(1, f.speed / 1.5);
-      position.y += Math.abs(Math.cos(f.stride)) * moving * (horse ? 0.14 : 0.035);
-      // Lean into a run, and rock with the gallop.
-      const pitch = horse ? Math.sin(f.stride + 0.8) * 0.05 * moving : f.speed * 0.012;
+      position.y += f.horse ? f.horse.motion.rise : Math.abs(Math.cos(f.stride)) * moving * 0.035;
+      // A man leans into a run. A horse rocks with the gallop and tilts with the slope.
+      const fx = Math.sin(f.heading) * 0.7, fz = Math.cos(f.heading) * 0.7;
+      const pitch = f.horse ? f.horse.motion.pitch + Math.atan2(groundHeight(f.x - fx, f.z - fz) - groundHeight(f.x + fx, f.z + fz), 1.4) : f.speed * 0.012;
       turn.multiply(tip.setFromAxisAngle(SIDEWAYS, pitch));
       matrix.compose(position, turn, scale.setScalar(size));
       if (horse) {
@@ -364,15 +374,9 @@ export class Army {
       matrix.compose(position, turn, scale.setScalar(size));
     }
     mesh.setMatrixAt(f.slot, matrix);
-    for (const model of horse ? [mesh, horse.mesh] : [mesh]) {
-      if (!model.morphTexture) continue;
-      const weights = model.morphTexture.source.data.data as unknown as Float32Array;
-      const at = (BLENDED + 1) * f.slot;
-      let total = 0;
-      for (let i = 0; i < BLENDED; i++) { weights[at + 1 + i] = f.weights[i]; total += f.weights[i]; }
-      weights[at] = 1 - total;
-    }
-    if (f.flag) this.placeFlag(f.flag, size, fallen);
+    setPose(mesh, f.slot, f.weights);
+    if (horse) setPose(horse.mesh, f.slot, f.horse!.weights);
+    if (f.flag) this.placeFlag(f.flag, f.flagTurn, size, fallen);
   }
 
   /** The horse goes down on its side, lies a moment, then sinks slowly out of sight. */
@@ -385,11 +389,20 @@ export class Army {
     horse.mesh.setMatrixAt(f.slot, horseMatrix.compose(position, turn, scale.setScalar(sunk < 1 ? size : 0)));
   }
 
-  /** The cloth streams downwind whichever way its bearer faces. */
-  private placeFlag(flag: NonNullable<Figure['flag']>, size: number, fallen: number) {
+  /** A flag hangs downwind at rest and streams out behind its bearer when he moves. */
+  private turnFlag(f: Figure, dt: number) {
+    const moving = Math.min(1, f.speed / 1.6);
+    const x = wind.direction.value.x * (1 - moving) - Math.sin(f.heading) * moving * 1.2;
+    const z = wind.direction.value.y * (1 - moving) - Math.cos(f.heading) * moving * 1.2;
+    const goal = Math.atan2(-z, x);
+    if (Number.isNaN(f.flagTurn)) f.flagTurn = goal;
+    const off = goal - f.flagTurn;
+    f.flagTurn += Math.atan2(Math.sin(off), Math.cos(off)) * (1 - Math.exp(-dt * 3));
+  }
+
+  private placeFlag(flag: NonNullable<Figure['flag']>, facing: number, size: number, fallen: number) {
     position.fromArray(FLAG_TOP).applyMatrix4(matrix);
-    const { x, y } = wind.direction.value;
-    turn.setFromAxisAngle(UP, Math.atan2(-y, x));
+    turn.setFromAxisAngle(UP, facing);
     if (fallen > 0) {
       turn.multiply(tip.setFromAxisAngle(SIDEWAYS, (-Math.PI / 2) * fallen));
       position.y = Math.max(position.y, groundHeight(position.x, position.z) + 0.1);
@@ -399,6 +412,14 @@ export class Army {
   }
 }
 
+function setPose(mesh: THREE.InstancedMesh, slot: number, pose: Float32Array) {
+  if (!mesh.morphTexture) return;
+  const weights = mesh.morphTexture.source.data.data as unknown as Float32Array;
+  const at = (pose.length + 1) * slot;
+  let total = 0;
+  for (let i = 0; i < pose.length; i++) { weights[at + 1 + i] = pose[i]; total += pose[i]; }
+  weights[at] = 1 - total;
+}
 const SELECTED = new THREE.Color(0xa5dc86), YOU = new THREE.Color(0xe8b23c), YOU_SELECTED = new THREE.Color(0xfff0a8);
 function contactMaterial() {
   return new THREE.ShaderMaterial({

@@ -104,12 +104,12 @@ function buildSnowfall(): THREE.Points {
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(flakes, 3));
   const material = new THREE.ShaderMaterial({
     transparent: true, depthWrite: false,
-    uniforms: { windTime: wind.time, windDirection: wind.direction, focus: { value: new THREE.Vector3() }, box: { value: 60 }, pixels: { value: 800 } },
+    uniforms: { windTime: wind.time, windDrift: wind.drift, focus: { value: new THREE.Vector3() }, box: { value: 60 }, pixels: { value: 800 } },
     vertexShader: `
-      uniform float windTime; uniform vec2 windDirection; uniform vec3 focus; uniform float box; uniform float pixels; varying float vFade;
+      uniform float windTime; uniform vec2 windDrift; uniform vec3 focus; uniform float box; uniform float pixels; varying float vFade;
       void main() {
         float own = fract(position.x * 7.3 + position.y * 3.1);
-        vec3 drift = vec3(windDirection.x * 2.4, -(1.7 + own * 1.3), windDirection.y * 2.4) * windTime;
+        vec3 drift = vec3(windDrift.x * 2.4, -(1.7 + own * 1.3) * windTime, windDrift.y * 2.4);
         drift.xz += vec2(sin(windTime * 0.9 + own * 40.0), cos(windTime * 0.7 + own * 30.0)) * 0.5;
         vec3 p = (fract(position + (drift - focus) / box) - 0.5) * box + focus;
         vec4 view = viewMatrix * vec4(p, 1.0);
