@@ -3,7 +3,7 @@ import { SLOW_MOTION, type Field, type ScenicShot } from './field';
 import type { Formation } from './formation';
 import type { MapId } from './battlefields';
 import { poseOf, POSES, type Nation } from './protocol';
-import { TICK, addRegiment, command, emptyBattle, isRouting, squareDuty, step, type Battle, type Events, type Side, type Soldier, type UnitType } from './sim';
+import { TICK, addRegiment, giveOrder, emptyBattle, isRouting, squareDuty, step, type Battle, type Events, type Side, type Soldier, type UnitType } from './sim';
 
 type Plan = 'hold' | 'fire' | 'charge';
 interface Scene { map: MapId; nations: Record<Side, Nation>; warmUp: number; cast: [Side, UnitType, number, number, Formation, Plan][]; shot: ScenicShot }
@@ -135,8 +135,8 @@ export class TitleShow {
     scene.cast.forEach(([side, , , , , plan], i) => {
       const men = battle.soldiers.filter((s) => s.regiment === i + 1);
       const ids = (test: (s: Soldier) => boolean) => men.filter(test).map((s) => s.id);
-      if (plan === 'fire') command(battle, side, ids(() => true), { kind: 'atWill', on: true });
-      if (plan === 'charge') command(battle, side, ids((s) => s.chase === null), { kind: 'charge' });
+      if (plan === 'fire') giveOrder(battle, side, ids(() => true), { kind: 'atWill', on: true });
+      if (plan === 'charge') giveOrder(battle, side, ids((s) => s.chase === null), { kind: 'charge' });
     });
   }
 

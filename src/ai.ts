@@ -2,7 +2,7 @@
 import type { Formation } from './formation';
 import { MAP, clampToMap, distance, type Point } from './map';
 import {
-  CORNER, STATS, closest, command, hasGun, armyMorale, isMounted, isMusketeer, isRouting, middle,
+  CORNER, STATS, closest, giveOrder, hasGun, armyMorale, isMounted, isMusketeer, isRouting, middle,
   type Battle, type Command, type Loadout, type Side, type Soldier, type UnitType,
 } from './sim';
 
@@ -57,12 +57,12 @@ interface Group { id: number; type: UnitType; men: Soldier[]; at: Point; formati
 export function commandArmy(battle: Battle, side: Side, difficulty: Difficulty = 'medium') {
   if (difficulty === 'idle') return;
   const skill = SKILLS[difficulty];
-  if (battle.reserves[side].length && armyMorale(battle, side) < CALLS_RESERVES_BELOW) command(battle, side, [], { kind: 'reinforce' });
+  if (battle.reserves[side].length && armyMorale(battle, side) < CALLS_RESERVES_BELOW) giveOrder(battle, side, [], { kind: 'reinforce' });
   const enemies = groups(battle, (s) => s.side !== side && battle.seen[side].has(s.id));
   const all = groups(battle, (s) => s.side === side);
   const army = all.filter((g) => g.type !== 'general' && g.type !== 'band');
   const infantry = army.filter((g) => isMusketeer(g.type));
-  const order = (group: Group, what: Command) => command(battle, side, group.men.map((s) => s.id), what);
+  const order = (group: Group, what: Command) => giveOrder(battle, side, group.men.map((s) => s.id), what);
 
   for (const group of army) {
     const give = (what: Command) => order(group, what);

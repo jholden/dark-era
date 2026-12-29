@@ -44,6 +44,7 @@ export interface Soldier extends Point {
   reloadLeft: number; // seconds until he has finished loading, once he has begun
   strikeLeft: number;
   striking: number; // seconds left of the strike animation
+  heard: { at: number; changes: Partial<Soldier> } | null; // an order that he is about to act on
 }
 
 export interface Regiment { id: number; side: Side; type: UnitType; size: number; morale: number; routing: boolean; calmFor: number }
@@ -242,7 +243,7 @@ export function addRegiment(
     pace: role === 'gun' ? 1 : 0.88 + battle.random() * 0.24,
     hp: role === 'leader' ? LEADER_HP : STATS[type].hp, formation: 'line', rank: 0, goal: null, chase: null, attacking: false, charging: false, route: null, arriving: false, momentum: 0, serves: null, task: null,
     drill: 'march', wanted: 'march', stageLeft: 0, fireIn: null, atWill: false,
-    loaded: true, reloadLeft: 0, strikeLeft: 0, striking: 0,
+    loaded: true, reloadLeft: 0, strikeLeft: 0, striking: 0, heard: null,
   }));
   men.forEach((s, i) => { s.id += i; });
   const guns = men.filter((s) => s.role === 'gun');
@@ -267,7 +268,7 @@ export function addRegiment(
 
 // --- Commands
 
-/** Carries out a command for the listed soldiers, skipping any this side may not command. */
+/** Carries out a command at once for the listed soldiers, skipping any this side may not command. */
 export function command(battle: Battle, side: Side, ids: number[], order: Command) {
   if (battle.winner) return;
   if (order.kind === 'reinforce') {
@@ -308,6 +309,41 @@ export function command(battle: Battle, side: Side, ids: number[], order: Comman
   }
 }
 
+/** What an order can change about a man. */
+const ORDERED = ['goal', 'chase', 'attacking', 'charging', 'momentum', 'serves', 'heading', 'formation', 'rank', 'drill', 'wanted', 'fireIn', 'atWill', 'reloadLeft'] as const;
+/** Seconds until men act on an order: it spreads outward from the flag, everyone has his own reflexes, and a few are half asleep. */
+const REACTION = { least: 0.05, perMeter: 0.025, farthest: 0.5, reflexes: 0.4, dozing: 0.07, dozes: 0.6 };
+
+/** Gives a command the way men really hear one: each acts on it a moment later, not all at once. */
+export function giveOrder(battle: Battle, side: Side, ids: number[], order: Command) {
+  const wanted = new Set(ids), men = battle.soldiers.filter((s) => wanted.has(s.id) && s.side === side);
+  const before = men.map((s) => Object.fromEntries(ORDERED.map((key) => [key, s[key]])) as Partial<Soldier>);
+  // A new order builds on the last one, even for those who haven't acted on that yet.
+  for (const s of men) Object.assign(s, s.heard?.changes);
+  command(battle, side, ids, order);
+  const flags = new Map(men.filter((s) => s.role === 'flag').map((s) => [s.regiment, s]));
+  men.forEach((s, i) => {
+    const changes = Object.fromEntries(ORDERED.filter((key) => s[key] !== before[i][key]).map((key) => [key, s[key]])) as Partial<Soldier>;
+    Object.assign(s, before[i]);
+    // Everyone already has his finger on the trigger, and a volley has a raggedness of its own.
+    const wait = order.kind === 'fire' ? 0 : reaction(battle, s, flags.get(s.regiment));
+    s.heard = Object.keys(changes).length ? { at: Math.min(s.heard?.at ?? Infinity, battle.time + wait), changes } : null;
+    if (!wait) actOnOrder(battle, s);
+  });
+}
+function reaction(battle: Battle, s: Soldier, flag: Soldier | undefined): number {
+  const carried = flag ? Math.min(REACTION.farthest, distance(s, flag) * REACTION.perMeter) : 0;
+  return REACTION.least + carried + battle.random() * REACTION.reflexes + (battle.random() < REACTION.dozing ? REACTION.dozes : 0);
+}
+function actOnOrder(battle: Battle, s: Soldier) {
+  if (!s.heard || battle.time < s.heard.at) return;
+  if (!isRouting(battle, s)) {
+    Object.assign(s, s.heard.changes);
+    if (s.wanted === 'march') { s.drill = 'march'; s.fireIn = null; }
+  }
+  s.heard = null;
+}
+
 /** The general only joins an attack when his party is ordered to on its own, never by accident with the whole army. */
 function withoutGeneral(men: Soldier[]): Soldier[] {
   const army = men.filter((s) => s.type !== 'general');
@@ -338,7 +374,7 @@ function drill(battle: Battle, men: Soldier[], step: 'ready' | 'aim' | 'fire' | 
   } else if (step === 'aim') {
     for (const s of men) if (s.wanted === 'ready') s.wanted = 'aim';
   } else {
-    for (const s of men) if (s.wanted === 'aim') s.fireIn ??= battle.random() * 0.3; // a volley is never perfectly together
+    for (const s of men) if (s.wanted === 'aim') s.fireIn ??= battle.random() * 0.5; // a volley is never perfectly together
   }
 }
 
@@ -526,6 +562,7 @@ export function step(battle: Battle, dt: number): Events {
     if (s.arriving && Math.abs(s.x) < MAP.halfWidth - 2 && Math.abs(s.z) < MAP.halfDepth - 2) s.arriving = false;
     s.strikeLeft = Math.max(0, s.strikeLeft - dt);
     s.striking = Math.max(0, s.striking - dt);
+    actOnOrder(battle, s);
     if (isRouting(battle, s)) {
       if (s.role !== 'gun') walk(battle, s, { x: homeEdge(s.side), z: s.z }, dt, FLEEING_SPEED);
       continue;

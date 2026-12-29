@@ -4,7 +4,7 @@ import { FORMATIONS } from '../src/formation';
 import { MAP_IDS, type MapId } from '../src/battlefields';
 import { NATIONS, POSES, poseOf, type BattleView, type ClientMessage, type Nation, type ServerMessage } from '../src/protocol';
 import {
-  LEADER_HP, PLAIN_ORDERS, TICK, areValidReserves, armyMorale, command, createBattle, finish, isRouting, isValidLoadout, otherSide, squareDuty, step,
+  LEADER_HP, PLAIN_ORDERS, TICK, areValidReserves, armyMorale, giveOrder, createBattle, finish, isRouting, isValidLoadout, otherSide, squareDuty, step,
   type Battle, type Command, type Events, type Loadout, type Side,
 } from '../src/sim';
 
@@ -55,7 +55,7 @@ export class Room {
   private handle(player: Player, message: ClientMessage) {
     if (message.type === 'command') {
       if (this.battle && Array.isArray(message.ids) && isValidCommand(message.command)) {
-        command(this.battle, player.side, message.ids, message.command);
+        giveOrder(this.battle, player.side, message.ids, message.command);
       }
       return;
     }
