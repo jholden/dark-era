@@ -4,12 +4,12 @@ import { distance, randomFrom, type Point } from './map';
 /** A hill, or a ridge if it is stretched. `turn` is the direction of its long side. */
 export interface Hill extends Point { radius: number; height: number; stretch?: number; turn?: number }
 export interface Oval extends Point { halfWidth: number; halfDepth: number }
-/** A house and a barn in a yard with a low stone wall around it. `turn` is its heading. */
-export interface Farm extends Point { turn: number; yard?: number }
+/** A house and a barn in a yard with a low stone wall around it. `turn` is its heading, `yard` its layout, and `look` picks its colors. */
+export interface Farm extends Point { turn: number; yard?: number; look?: number }
 /** Something solid that nobody can walk through. */
 export interface Block extends Point { halfWidth: number; halfDepth: number; turn: number }
 /** Shots can't pass through a building either. `look` picks its colors and shape, which don't matter in a fight. */
-export interface Building extends Block { kind: 'house' | 'barn' | 'church'; look: number }
+export interface Building extends Block { kind: 'house' | 'barn' | 'church' | 'mill'; look: number }
 export interface Wall { from: Point; to: Point }
 /** A river through the middle. It can only be crossed at a bridge or by wading a ford, placed this far along it from the middle. */
 export interface River { bend: number; crossings: { at: number; kind: 'bridge' | 'ford' }[] }
@@ -30,6 +30,14 @@ export const MAP_IDS = ['forest', 'snow', 'lake', 'river', 'ridge', 'village', '
 export type MapId = (typeof MAP_IDS)[number];
 const plain = { snowy: false, treeSpacing: 4.6, relief: 1, hills: [], farms: [], buildings: [], walls: [], copses: [], marshes: [] };
 
+/** A pair of windmills, usually on hilltops. */
+const mills = (at: Point, look = 0): Building[] => twins({ ...at, halfWidth: 2.3, halfDepth: 2.3, turn: 0.6, kind: 'mill' as const, look }).map((mill, i) => ({ ...mill, look: look + i }));
+/** A chapel in a walled churchyard, open at both ends. */
+const chapel = {
+  buildings: [{ x: 0, z: 0, halfWidth: 5, halfDepth: 2.4, turn: ALONG_THE_MIDDLE, kind: 'church' as const, look: 1 }],
+  walls: ([[-11, -7, -2, -7.6], [2, -7.6, 10, -7], [-11.5, -5, -12, 5]] as const).flatMap(([a, f, a2, f2]) => [1, -1].map((side): Wall => ({ from: spot(a * side, f * side), to: spot(a2 * side, f2 * side) }))),
+};
+
 /** Houses of a village, across and forward from its church, with half their size and how crooked they stand. Their twins make up the other half. */
 const HOUSES: [number, number, number, number, number, Building['kind']][] = [
   [-12, -12, 4, 2.5, 0, 'house'], [-2, -12.5, 3.2, 2.3, 0.06, 'house'], [8, -11.5, 4.4, 2.6, -0.06, 'house'], // around the square
@@ -49,7 +57,7 @@ const village = {
 export const MAPS: Record<Exclude<MapId, 'random'>, MapSpec> = {
   forest: {
     ...plain, name: 'Forest clearing', about: 'One big hill in the middle', clearing: oval(70, 45), seed: 1805,
-    hills: [{ x: 0, z: 0, radius: 20, height: 6 }, ...twins({ x: -36, z: 21, radius: 15, height: 4.5 })], farms: [{ x: 20, z: -30, turn: 0.2 }],
+    hills: [{ x: 0, z: 0, radius: 20, height: 6 }, ...twins({ x: -36, z: 21, radius: 15, height: 4.5 })], farms: [{ x: 20, z: -30, turn: 0.2, yard: 2, look: 7 }],
   },
   snow: {
     ...plain, name: 'Winter forest', about: 'A farm between two hills', clearing: oval(70, 45), snowy: true, seed: 1812,
@@ -57,16 +65,16 @@ export const MAPS: Record<Exclude<MapId, 'random'>, MapSpec> = {
   },
   lake: {
     ...plain, name: 'Frozen lake', about: 'Wide open ice, with nowhere to hide', clearing: oval(78, 52), ice: oval(44, 36), snowy: true, seed: 1807, treeSpacing: 5.4, relief: 0.7,
-    hills: twins({ x: -55, z: 25, radius: 15, height: 5.5 }), farms: [{ x: 26, z: -39, turn: -0.15 }],
+    hills: twins({ x: -55, z: 25, radius: 15, height: 5.5 }), farms: [{ x: 26, z: -39, turn: -0.15, yard: 1, look: 4 }],
   },
   river: {
     ...plain, name: 'River crossing', about: 'Hold the bridge, or wade the fords', clearing: oval(78, 52), seed: 1809,
     river: { bend: 5, crossings: [{ at: -31, kind: 'ford' }, { at: 0, kind: 'bridge' }, { at: 31, kind: 'ford' }] },
-    hills: twins({ ...spot(-16, 30), radius: 15, height: 5.5 }), farms: twins({ ...spot(20, 22), turn: ALONG_THE_MIDDLE, yard: 1 }), copses: twins(oval(8, 7, spot(-37, 18))),
+    hills: twins({ ...spot(-16, 30), radius: 15, height: 5.5 }), farms: twins({ ...spot(20, 22), turn: ALONG_THE_MIDDLE, yard: 1, look: 9 }), buildings: mills(spot(-16, 30)), copses: twins(oval(8, 7, spot(-37, 18))),
   },
   ridge: {
-    ...plain, name: 'Twin ridges', about: 'Two long ridges with a valley between', clearing: oval(78, 52), seed: 1810,
-    hills: twins({ ...spot(0, 27), radius: 13, height: 6.5, stretch: 2.3, turn: ALONG_THE_MIDDLE }), farms: [{ x: 0, z: 0, turn: ALONG_THE_MIDDLE }],
+    ...plain, ...chapel, name: 'Twin ridges', about: 'Two long ridges, and a chapel in the valley between', clearing: oval(78, 52), seed: 1810,
+    hills: twins({ ...spot(0, 27), radius: 13, height: 6.5, stretch: 2.3, turn: ALONG_THE_MIDDLE }),
     copses: twins(oval(9, 7, spot(41, 2))), marshes: twins(oval(8, 6, spot(24, 0))),
   },
   village: {
@@ -80,7 +88,7 @@ export const RANDOM_MAP = { name: 'Random', about: 'A new battlefield every time
 export function generate(seed: number): MapSpec {
   const random = randomFrom(seed), between = (low: number, high: number) => low + random() * (high - low), chance = (p: number) => random() < p;
   const snowy = chance(0.35), clearing = oval(between(72, 80), between(47, 53));
-  const spec: MapSpec = { ...plain, ...RANDOM_MAP, clearing, snowy, seed, treeSpacing: between(4.4, 5.6), relief: between(0.6, 1.1), hills: [], farms: [], copses: [], marshes: [] };
+  const spec: MapSpec = { ...plain, ...RANDOM_MAP, clearing, snowy, seed, treeSpacing: between(4.4, 5.6), relief: between(0.6, 1.1), hills: [], farms: [], buildings: [], copses: [], marshes: [] };
   if (!snowy && chance(0.5)) {
     const side = between(24, 36), middle = chance(0.5) ? 'bridge' : 'ford';
     spec.river = { bend: between(-7, 7), crossings: [{ at: -side, kind: middle === 'bridge' ? 'ford' : 'bridge' }, { at: 0, kind: middle }, { at: side, kind: middle === 'bridge' ? 'ford' : 'bridge' }] };
@@ -102,14 +110,17 @@ export function generate(seed: number): MapSpec {
   if (!spec.river) {
     const prize = random();
     if (prize < 0.4) { spec.hills.push({ x: 0, z: 0, radius: between(16, 21), height: between(5, 7) }); taken.push({ x: 0, z: 0, reach: 18 }); }
-    else if (prize < 0.75) { spec.farms.push({ x: 0, z: 0, turn: between(0, Math.PI) }); taken.push({ x: 0, z: 0, reach: 14 }); }
+    else if (prize < 0.75) { spec.farms.push({ x: 0, z: 0, turn: between(0, Math.PI), look: Math.floor(between(0, 60)) }); taken.push({ x: 0, z: 0, reach: 14 }); }
     else { spec.copses.push(oval(between(9, 14), between(8, 12))); taken.push({ x: 0, z: 0, reach: 14 }); }
   }
   for (let i = 0; i < (chance(0.5) ? 2 : 1); i++) {
     const radius = between(12, 16), stretch = chance(0.5) ? between(1.4, 2) : 1, turn = between(0, Math.PI);
-    place(radius * (0.45 + stretch * 0.5), (at) => spec.hills.push(...twins({ ...at, radius, stretch, turn, height: between(4.5, 6.5) })));
+    place(radius * (0.45 + stretch * 0.5), (at) => {
+      spec.hills.push(...twins({ ...at, radius, stretch, turn, height: between(4.5, 6.5) }));
+      if (chance(0.35)) spec.buildings.push(...mills(at, Math.floor(between(0, 9))));
+    });
   }
-  if (chance(0.7)) place(14, (at) => spec.farms.push(...twins({ ...at, turn: between(0, Math.PI), yard: Math.floor(between(0, 3)) })));
+  if (chance(0.7)) place(14, (at) => spec.farms.push(...twins({ ...at, turn: between(0, Math.PI), yard: Math.floor(between(0, 3)), look: Math.floor(between(0, 60)) })));
   for (let i = 0; i < (chance(0.5) ? 2 : 1); i++) {
     const size = oval(between(6, 11), between(6, 9));
     place(Math.max(size.halfWidth, size.halfDepth) + 1, (at) => spec.copses.push(...twins({ ...size, ...at })));

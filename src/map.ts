@@ -102,7 +102,7 @@ export class Ground {
 
   private layOut(farm: Farm) {
     const at = (x: number, z: number): Point => ({ x: farm.x + x * Math.cos(farm.turn) + z * Math.sin(farm.turn), z: farm.z - x * Math.sin(farm.turn) + z * Math.cos(farm.turn) });
-    const { house, barn } = FARMYARDS[farm.yard ?? 0], look = this.buildings.length;
+    const { house, barn } = FARMYARDS[farm.yard ?? 0], look = (farm.look ?? 0) + this.buildings.length;
     this.buildings.push({ ...at(house.x, house.z), halfWidth: house.halfWidth, halfDepth: house.halfDepth, turn: farm.turn, kind: 'house', look }, { ...at(barn.x, barn.z), halfWidth: barn.halfWidth, halfDepth: barn.halfDepth, turn: farm.turn + barn.turn, kind: 'barn', look });
     // A gate in the middle of every side.
     const { halfWidth: w, halfDepth: d, gate } = YARD;

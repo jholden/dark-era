@@ -290,6 +290,19 @@ function house({ halfWidth: w, halfDepth: d, look }: Building): THREE.BufferGeom
     box([chimney, tall + steep * 0.81, -0.5], [0.75, 2.4, 0.75], STONE), box([chimney, tall + steep * 0.81 + 1.25, -0.5], [0.92, 0.16, 0.92], 0x6f695e),
   ];
 }
+/** A windmill: a tapering tower under a cap, with four latticed sails. */
+function mill({ halfWidth: w, look }: Building): THREE.BufferGeometry[] {
+  const boarded = look % 2 === 1, hub = 7.6, turn = 0.35 + look * 0.4;
+  const sails = [0, 1, 2, 3].flatMap((i) => [
+    box([0, 2.7, 0], [0.16, 5.4, 0.14], TIMBER), box([0.45, 3.3, 0.02], [0.72, 3.9, 0.05], 0xd9cfb6),
+    ...Array.from({ length: 6 }, (_, k) => box([0.42, 1.6 + k * 0.68, 0.06], [0.84, 0.06, 0.06], TIMBER)),
+  ].map((g) => g.rotateZ(turn + (i * Math.PI) / 2).translate(0, hub, w * 0.86)));
+  return [
+    paint(new THREE.CylinderGeometry(w * 0.68, w * 1.05, 9.6, boarded ? 8 : 18).translate(0, 3.3, 0), boarded ? 0x6d5a42 : 0xbcb09a), paint(new THREE.CylinderGeometry(w * 1.12, w * 1.16, 1.6, 18).translate(0, -0.2, 0), STONE),
+    paint(new THREE.ConeGeometry(w * 0.86, 1.9, 18).translate(0, 9, 0), 0x4a4038), paint(new THREE.CylinderGeometry(0.16, 0.16, 1.5, 10).rotateX(Math.PI / 2).translate(0, hub, w * 0.6), TIMBER),
+    box([0, 1.1, w * 0.97], [1, 2.2, 0.16], 0x4c3723), ...[3.2, 5.4].map((y) => box([w * 0.82, y, 0], [0.16, 0.8, 0.6], 0x1d2329)), ...sails,
+  ];
+}
 /** A stone church: a long nave under a slate roof, and a square tower with a spire at one end. */
 function church({ halfWidth: w, halfDepth: d }: Building): THREE.BufferGeometry[] {
   const stone = 0xa9a08e, dark = 0x20262c, slate = 0x4a5157, tall = 5.2, side = d * 0.92, tower = -w + side, top = 11.5, nave = w * 2 - side * 2, middle = w - nave / 2;
@@ -320,7 +333,7 @@ function buildFarms(fog: FogOfWar, ground: Ground): THREE.Mesh[] {
   const parts: THREE.BufferGeometry[] = [];
   for (const building of ground.buildings) {
     const { x, z, turn, kind } = building;
-    for (const part of { house, barn, church }[kind](building)) parts.push(part.rotateY(turn).translate(x, groundHeight(x, z), z));
+    for (const part of { house, barn, church, mill }[kind](building)) parts.push(part.rotateY(turn).translate(x, groundHeight(x, z), z));
   }
   const random = randomFrom(31);
   for (const { from, to } of ground.walls) {
