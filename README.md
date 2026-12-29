@@ -53,3 +53,11 @@ The apps are not signed with a paid developer certificate, so Mac and Windows wa
 - `src/sound.ts`, `src/music.ts`: every sound and the title music, synthesized in code.
 - `build/icon.png`, `public/icon.png`: the app icon.
 - `electron/main.ts`: the desktop window, which runs the server inside the app.
+
+## Recordings
+
+Everything in `public/audio` comes from public domain (CC0) sources:
+
+- Sword clashes: "Weapons and Apparel SFX Library" and "Tinysized SFX Library" by Jan Schupke (vehiclemusic.eu).
+- Bands: played with recorded trumpets, horns, trombone and drums from VSCO 2 Community Edition by Versilian Studios.
+- Marches: "The British Grenadiers" (traditional) and "La Marseillaise" (Rouget de Lisle, 1792).

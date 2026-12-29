@@ -1,15 +1,14 @@
-// Every sound is synthesized here, so the game needs no audio files.
+// Sword clashes and the bands are recordings from public/audio; everything else is synthesized here.
 import { Music } from './music';
+import { NATIONS, type Nation } from './protocol';
 
 const HEARING = 75;
+const BAND_HEARING = 85;
 const MOST_VOICES = 34;
-/** The band's own quick march, in eighth notes (MIDI numbers, 0 for a rest). */
-const MARCH = [
-  70, 0, 70, 74, 77, 0, 74, 70, 75, 0, 75, 79, 77, 0, 0, 0, 74, 0, 74, 77, 82, 0, 77, 74, 75, 74, 72, 69, 70, 0, 0, 0,
-  77, 0, 77, 79, 77, 0, 74, 70, 75, 0, 75, 77, 75, 0, 72, 69, 70, 74, 77, 82, 81, 0, 79, 77, 75, 74, 72, 69, 70, 0, 70, 0,
-];
-const MARCH_STEP = 0.26; // seconds to an eighth note
-const DRUMMING = [1, 0.35, 0.6, 0.35, 0.9, 0.45, 0.65, 0.5];
+const CLASHES = 16, SCRAPES = 4;
+/** Each nation's band has its own march, with brass and drums recorded separately. */
+type Stems = Record<'brass' | 'drums', { source: AudioBufferSourceNode; gain: GainNode; pan: StereoPannerNode }>;
+export interface PlayingBand { nation: Nation; x: number; z: number; brass: boolean; drums: boolean }
 
 export class Sound {
   private context: AudioContext | null = null;
@@ -18,6 +17,8 @@ export class Sound {
   private noise!: AudioBuffer;
   private hall!: ConvolverNode;
   private music: Music | null = null;
+  private readonly recordings = new Map<string, AudioBuffer>();
+  private readonly bands = new Map<Nation, Stems>();
   private levels = { effects: 0.8, music: 0.6 };
   private voices = 0;
   private nextStep = 0;
@@ -53,6 +54,11 @@ export class Sound {
     this.hall.buffer = echo;
     this.hall.connect(this.effects);
     this.breeze(context);
+    const names = [
+      ...Array.from({ length: CLASHES }, (_, i) => `clash-${i + 1}`), ...Array.from({ length: SCRAPES }, (_, i) => `scrape-${i + 1}`),
+      ...Object.keys(NATIONS).flatMap((nation) => [`band-${nation}-brass`, `band-${nation}-drums`]),
+    ];
+    for (const name of names) void this.record(context, name);
     this.music = new Music(context, this.master, echo, this.noise);
     this.music.setLevel(this.levels.music);
     if (this.wantsMusic) this.music.play();
@@ -76,6 +82,12 @@ export class Sound {
     this.muted = !this.muted;
     if (this.context) this.master.gain.setTargetAtTime(this.muted ? 0 : 0.85, this.context.currentTime, 0.05);
     return this.muted;
+  }
+
+  private async record(context: AudioContext, name: string) {
+    const response = await fetch(`/audio/${name}.ogg`);
+    if (!response.ok) throw new Error(`Missing recording ${name}`);
+    this.recordings.set(name, await context.decodeAudioData(await response.arrayBuffer()));
   }
 
   /** Soft wind through the leaves, always running. */
@@ -162,43 +174,27 @@ export class Sound {
   }
   /** One exchange of blows. Real fights mix parries, scraping blades, misses and hits on wood and cloth. */
   clash(x: number, z: number) {
-    const v = this.at(x, z, 0.42, 1, Math.random() * 0.14);
+    const v = this.at(x, z, 0.75, 1.2, Math.random() * 0.14);
     if (!v) return;
-    const kind = Math.random();
+    const kind = Math.random(), hit = v.when + 0.07;
     this.swish(v.out, v.when);
-    const hit = v.when + 0.07;
-    if (kind < 0.45) {
-      this.steel(v.out, hit, 1);
-      if (Math.random() < 0.4) this.steel(v.out, hit + 0.1 + Math.random() * 0.09, 0.55); // a quick answering parry
-    } else if (kind < 0.65) {
-      this.steel(v.out, hit, 0.6);
-      this.scrape(v.out, hit + 0.015);
-    } else if (kind < 0.85) this.thud(v.out, hit);
+    if (kind < 0.6) {
+      this.replay(v.out, hit, `clash-${1 + Math.floor(Math.random() * CLASHES)}`, 1);
+      if (Math.random() < 0.35) this.replay(v.out, hit + 0.13 + Math.random() * 0.12, `clash-${1 + Math.floor(Math.random() * CLASHES)}`, 0.6); // a quick answering parry
+    } else if (kind < 0.75) this.replay(v.out, hit, `scrape-${1 + Math.floor(Math.random() * SCRAPES)}`, 0.8);
+    else if (kind < 0.9) this.thud(v.out, hit);
     // Otherwise he swings and misses.
   }
-  /** Two blades meeting. A steel bar rings at these uneven multiples, and the high ones die first. */
-  private steel(out: AudioNode, when: number, force: number) {
-    const context = this.context!;
-    this.burst(out, when, 0.012, 'highpass', 5200, 3800, 0.9 * force);
-    this.burst(out, when, 0.05, 'bandpass', 2900, 1700, 0.5 * force, 1.4);
-    for (const blade of [430 + Math.random() * 170, 610 + Math.random() * 240]) {
-      for (const [multiple, level, seconds] of [[1, 0.1, 0.13], [2.76, 0.24, 0.34], [5.4, 0.2, 0.25], [8.93, 0.11, 0.14], [13.34, 0.05, 0.07]]) {
-        const ring = context.createOscillator(), gain = context.createGain();
-        ring.frequency.value = blade * multiple * (0.99 + Math.random() * 0.02);
-        const lasts = seconds * (0.7 + Math.random() * 0.6); // held blades ring only briefly
-        gain.gain.setValueAtTime(level * force, when);
-        gain.gain.exponentialRampToValueAtTime(0.0001, when + lasts);
-        ring.connect(gain).connect(out);
-        ring.start(when);
-        ring.stop(when + lasts);
-      }
-    }
-  }
-  /** One edge sliding down another. */
-  private scrape(out: AudioNode, when: number) {
-    const seconds = 0.2 + Math.random() * 0.16, pitch = 3000 + Math.random() * 900;
-    this.burst(out, when, seconds, 'bandpass', pitch, pitch * 1.7, 0.5, 9);
-    this.burst(out, when, seconds * 0.9, 'bandpass', pitch * 1.62, pitch * 2.4, 0.28, 12);
+  /** Plays a recording, a little faster or slower each time so it never sounds copied. */
+  private replay(out: AudioNode, when: number, name: string, level: number) {
+    const recording = this.recordings.get(name);
+    if (!recording) return; // still loading
+    const source = this.context!.createBufferSource(), gain = this.context!.createGain();
+    source.buffer = recording;
+    source.playbackRate.value = 0.9 + Math.random() * 0.22;
+    gain.gain.value = level * (0.75 + Math.random() * 0.25);
+    source.connect(gain).connect(out);
+    source.start(when);
   }
   /** A blade cutting the air. */
   private swish(out: AudioNode, when: number) {
@@ -300,37 +296,42 @@ export class Sound {
       this.tone(v.out, v.when + beat, 0.12, 'sine', 215, 130, 0.8);
     }
   }
-  private marchNote = 0;
-  private nextNote = 0;
-  /** Plays the march for the nearest bands. Call every frame with those that can be heard. */
-  band(now: number, bands: { x: number; z: number; drums: boolean; brass: boolean }[]) {
-    if (now < this.nextNote) return;
-    this.nextNote = now - this.nextNote > 1 ? now + MARCH_STEP : this.nextNote + MARCH_STEP; // keep time, or start afresh after a gap
-    const step = this.marchNote++ % MARCH.length;
-    for (const b of bands.slice(0, 2)) {
-      if (b.drums) {
-        const v = this.at(b.x, b.z, 0.34 * DRUMMING[step % DRUMMING.length], 0.2);
-        if (v) {
-          this.burst(v.out, v.when, 0.09, 'bandpass', 2300, 1500, 0.8);
-          if (step % 4 === 0) this.tone(v.out, v.when, 0.17, 'sine', 120, 62, 1.1);
-        }
-      }
-      const note = MARCH[step];
-      if (!b.brass || !note) continue;
-      const long = MARCH[(step + 1) % MARCH.length] === 0 ? 1.8 : 0.95;
-      const v = this.at(b.x, b.z, 0.2, 0.7);
-      if (!v) continue;
-      const bell = this.context!.createBiquadFilter();
-      bell.type = 'lowpass';
-      bell.frequency.setValueAtTime(700, v.when);
-      bell.frequency.exponentialRampToValueAtTime(2300, v.when + 0.05);
-      bell.connect(v.out);
-      // Trumpets on the tune, bugles a sixth below, horns at the octave.
-      for (const [apart, level] of [[0, 0.5], [-9, 0.26], [-12, 0.36]]) {
-        const pitch = 440 * 2 ** ((note + apart - 69) / 12);
-        this.tone(bell, v.when, MARCH_STEP * long, 'sawtooth', pitch, pitch, level);
+  /** Keeps each band's march playing from where the band is. Call every frame with those in sight. */
+  playBands(playing: PlayingBand[]) {
+    const context = this.context;
+    if (!context) return;
+    for (const { nation } of playing) if (!this.bands.has(nation)) this.strikeUp(context, nation);
+    for (const [nation, stems] of this.bands) {
+      const near = playing.filter((b) => b.nation === nation)
+        .sort((a, b) => Math.hypot(a.x - this.ear.x, a.z - this.ear.z) - Math.hypot(b.x - this.ear.x, b.z - this.ear.z))[0];
+      for (const part of ['brass', 'drums'] as const) {
+        const { gain, pan } = stems[part];
+        const far = near ? Math.hypot(near.x - this.ear.x, near.z - this.ear.z) / BAND_HEARING : 1;
+        const loud = near?.[part] ? 0.62 * Math.max(0, 1 - far) ** 1.5 * (35 / (24 + this.ear.zoom * 0.5)) : 0;
+        gain.gain.setTargetAtTime(loud, context.currentTime, 0.12);
+        if (near) pan.pan.setTargetAtTime(Math.max(-0.7, Math.min(0.7, (near.x - this.ear.x) / 50)), context.currentTime, 0.12);
       }
     }
+  }
+  private strikeUp(context: AudioContext, nation: Nation) {
+    const brass = this.recordings.get(`band-${nation}-brass`), drums = this.recordings.get(`band-${nation}-drums`);
+    if (!brass || !drums) return; // still loading
+    const begin = context.currentTime + 0.1; // together, so they stay in step
+    const start = (buffer: AudioBuffer) => {
+      const source = context.createBufferSource(), gain = context.createGain(), pan = context.createStereoPanner();
+      source.buffer = buffer;
+      source.loop = true;
+      gain.gain.value = 0;
+      source.connect(gain).connect(pan).connect(this.effects);
+      source.start(begin);
+      return { source, gain, pan };
+    };
+    this.bands.set(nation, { brass: start(brass), drums: start(drums) });
+  }
+  /** Ends every march, so the next battle starts from the first bar. */
+  stopBands() {
+    for (const stems of this.bands.values()) for (const { source } of Object.values(stems)) source.stop();
+    this.bands.clear();
   }
 
   /** Marching feet and hooves. Call every frame with a few men who are moving nearby. */

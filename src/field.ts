@@ -139,6 +139,7 @@ export class Field {
 
   clear() {
     this.army.clear();
+    this.sound.stopBands();
     this.smoke.clear();
     this.lookout = null;
     this.fog.look(null);
@@ -225,21 +226,19 @@ export class Field {
     this.sound.ear = { ...this.focus, zoom: this.zoom };
     const walkers = this.living().filter((f) => f.speed > 1.2 && Math.hypot(f.x - this.focus.x, f.z - this.focus.z) < 40);
     this.sound.footsteps(time, walkers.map((f) => ({ x: f.x, z: f.z, mounted: isMounted(f.recruit.type) })));
-    this.playBands(time);
+    this.playBands();
     this.renderer.render(this.scene, this.camera);
   }
 
-  private playBands(time: number) {
-    if (this.scenic) return; // the title music is playing
+  private playBands() {
     const bands = new Map<number, Figure[]>();
-    for (const f of this.living()) {
+    // On the title screen the menu music plays instead.
+    if (!this.scenic) for (const f of this.living()) {
       if (f.recruit.type === 'band' && f.recruit.role !== 'flag' && !f.routing) bands.set(f.recruit.regiment, [...(bands.get(f.recruit.regiment) ?? []), f]);
     }
-    const playing = [...bands.values()].map((men) => ({
-      x: men[0].x, z: men[0].z, drums: men.some((f) => f.recruit.role === 'drummer'), brass: men.some((f) => f.recruit.role !== 'drummer'),
-    }));
-    const away = (b: Point) => Math.hypot(b.x - this.focus.x, b.z - this.focus.z);
-    this.sound.band(time, playing.sort((a, b) => away(a) - away(b)));
+    this.sound.playBands([...bands.values()].map((men) => ({
+      nation: men[0].nation, x: men[0].x, z: men[0].z, drums: men.some((f) => f.recruit.role === 'drummer'), brass: men.some((f) => f.recruit.role !== 'drummer'),
+    })));
   }
 
   /** Keeps the sharp shadow area on what the camera sees. */
