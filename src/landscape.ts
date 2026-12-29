@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { wind } from './flags';
+import { Land } from './cover';
 import type { FogOfWar } from './fog';
 import type { Building } from './battlefields';
 import { MAP, RIVER, distance, groundOf, randomFrom, type Ground } from './map';
@@ -28,8 +29,10 @@ export interface Landscape { group: THREE.Group; surface: THREE.Mesh; grass: THR
 export function buildLandscape(fog: FogOfWar, ground: Ground, lamps: boolean): Landscape {
   setGround(ground);
   const group = new THREE.Group();
-  const surface = buildSurface(fog, ground);
-  const grass = buildGrass(fog, ground);
+  const land = new Land(ground);
+  const surface = buildSurface(fog, ground, land);
+  const grass = new THREE.Group().add(buildGrass(fog, ground, land));
+  if (!ground.spec.snowy) grass.add(buildFlowers(fog, ground, land));
   const snowfall = ground.spec.snowy ? buildSnowfall() : null;
   group.add(surface, grass, ...buildTrees(fog, ground), buildRocks(fog, ground), ...buildFarms(fog, ground, lamps), ...buildRiver(fog, ground), ...(snowfall ? [snowfall] : []));
   return { group, surface, grass, snowfall };
@@ -42,11 +45,28 @@ const bumps = (pattern: string, strength: number) => `
     float dx = BUMP(q + e.xy) - BUMP(q - e.xy), dz = BUMP(q + e.yx) - BUMP(q - e.yx);
     normal = normalize(normal - (viewMatrix * vec4(dx, 0.0, dz, 0.0)).xyz * ${strength.toFixed(2)}); }`;
 
-function buildSurface(fog: FogOfWar, ground: Ground): THREE.Mesh {
+/** Roads with worn edges and wheel ruts, and fields in rows. `vCover` holds how much of each there is, then which way the rows run. A wheat field counts below zero. */
+const coverColor = (snowy: boolean) => `
+  {
+    float worn = noise(vField.xz * 1.6) * 0.6 + noise(vField.xz * 5.0) * 0.4;
+    float road = smoothstep(0.4, 0.62, vCover.x + (worn - 0.5) * 0.5);
+    vec3 dirt = ${snowy ? 'vec3(0.36, 0.33, 0.31)' : 'vec3(0.27, 0.2, 0.125)'} * (0.72 + 0.55 * worn);
+    diffuseColor.rgb = mix(diffuseColor.rgb, dirt, road * ${snowy ? '0.62' : '0.85'});
+    float field = smoothstep(0.35, 0.6, abs(vCover.y) + (worn - 0.5) * 0.35);
+    if (field > 0.0) {
+      vec2 rows = normalize(vCover.zw + 0.0001);
+      float row = 0.5 + 0.5 * sin(dot(vField.xz, rows) * 7.0 + noise(vField.xz * 0.7) * 1.2);
+      row = mix(row, 0.5, smoothstep(50.0, 110.0, length(vField - cameraPosition))); // too fine to see from far away
+      vec3 plowed = ${snowy ? 'mix(vec3(0.2, 0.17, 0.15), vec3(0.72, 0.77, 0.84), smoothstep(0.25, 0.6, row))' : 'mix(vec3(0.085, 0.056, 0.035), vec3(0.2, 0.14, 0.085), row)'};
+      vec3 wheat = ${snowy ? 'plowed' : 'mix(vec3(0.27, 0.185, 0.06), vec3(0.56, 0.41, 0.15), row)'} * (0.8 + 0.4 * worn);
+      diffuseColor.rgb = mix(diffuseColor.rgb, vCover.y < 0.0 ? wheat : plowed, field * 0.9);
+    }
+  }`;
+function buildSurface(fog: FogOfWar, ground: Ground, land: Land): THREE.Mesh {
   const { snowy } = ground.spec, columns = 280, rows = 210;
   const geometry = new THREE.PlaneGeometry(MAP.halfWidth * 2 + 60, MAP.halfDepth * 2 + 60, columns, rows).rotateX(-Math.PI / 2);
   const position = geometry.attributes.position;
-  const colors: number[] = [], ice: number[] = [];
+  const colors: number[] = [], ice: number[] = [], covers: number[] = [];
   const [open, patchy, woods] = snowy ? [0xc6d1de, 0xa9b8ca, 0x8f9db0] : [0x66753a, 0x8b8648, 0x4a3f2a];
   const meadow = new THREE.Color(open), dry = new THREE.Color(patchy), soil = new THREE.Color(woods), mud = new THREE.Color(0x3b3524), mixed = new THREE.Color();
   const crest = new THREE.Color(snowy ? 0xe6edf5 : 0x9a9a55), bare = new THREE.Color(snowy ? 0x75746f : 0x776145);
@@ -77,9 +97,12 @@ function buildSurface(fog: FogOfWar, ground: Ground): THREE.Mesh {
     light *= (1 - 0.6 * Math.exp(-ground.toBuilding(p) / 1.5)) * (1 - 0.4 * Math.exp(-ground.toWall(p) / 0.8));
     light = Math.max(light, 0.3);
     colors.push(mixed.r * light, mixed.g * light, mixed.b * light);
+    const { road, field, wheat, turn } = land.at(p);
+    covers.push(road, wheat ? -field : field, Math.sin(turn) * (field && 1), Math.cos(turn) * (field && 1));
     ice.push(1 - THREE.MathUtils.smoothstep(ground.iceDepth(p), 0.93, 1.01));
   }
   geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  geometry.setAttribute('cover', new THREE.Float32BufferAttribute(covers, 4));
   geometry.setAttribute('ice', new THREE.Float32BufferAttribute(ice, 1));
   geometry.computeVertexNormals();
   const grassy = `
@@ -102,10 +125,12 @@ function buildSurface(fog: FogOfWar, ground: Ground): THREE.Mesh {
       diffuseColor.rgb = mix(diffuseColor.rgb, frozen, bare);
     }`;
   const material = fog.apply(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 }), snowy ? {
-    declare: 'attribute float ice; varying float vIce;', vertex: 'vIce = ice;',
-    declareFragment: 'varying float vIce; float bare = 0.0;', color: snowyColor,
+    declare: 'attribute float ice; varying float vIce; attribute vec4 cover; varying vec4 vCover;', vertex: 'vIce = ice; vCover = cover;',
+    declareFragment: 'varying float vIce; float bare = 0.0; varying vec4 vCover;', color: snowyColor + coverColor(true),
     relief: `roughnessFactor = mix(roughnessFactor, 0.2, bare); if (bare < 0.5) ${bumps('noise(p * 0.8) * 0.75 + noise(p * 2.6) * 0.3', 0.7)}`,
-  } : { color: grassy, relief: bumps('noise(p * 1.1) * 0.6 + noise(p * 3.7) * 0.4', 0.85) });
+  } : {
+    declare: 'attribute vec4 cover; varying vec4 vCover;', vertex: 'vCover = cover;', declareFragment: 'varying vec4 vCover;', color: grassy + coverColor(false), relief: bumps('noise(p * 1.1) * 0.6 + noise(p * 3.7) * 0.4', 0.85),
+  });
   const mesh = new THREE.Mesh(geometry, material);
   mesh.receiveShadow = true;
   mesh.renderOrder = -2;
@@ -140,7 +165,38 @@ function buildSnowfall(): THREE.Points {
   return points;
 }
 
-function buildGrass(fog: FogOfWar, ground: Ground): THREE.InstancedMesh {
+const FLOWERS = 2600;
+const PETALS = [0xe9e4d2, 0xd8b13a, 0xb2332c, 0x6a62a8].map((c) => new THREE.Color(c));
+/** Daisies, buttercups, poppies and bellflowers, each growing in patches of its own. */
+function buildFlowers(fog: FogOfWar, ground: Ground, land: Land): THREE.InstancedMesh {
+  const random = randomFrom(23);
+  const corners: number[] = [], faces: number[] = [];
+  for (let i = 0; i < 3; i++) { // three blossoms, each a small tilted diamond on a short stem
+    const a = i * 2.2, x = Math.cos(a) * 0.16, z = Math.sin(a) * 0.16, y = 0.24 + i * 0.06, s = 0.075, first = corners.length / 3;
+    corners.push(x - s, y, z, x, y + 0.03, z + s, x + s, y, z, x, y - 0.03, z - s);
+    faces.push(first, first + 1, first + 2, first, first + 2, first + 3);
+  }
+  const blossom = new THREE.BufferGeometry();
+  blossom.setAttribute('position', new THREE.Float32BufferAttribute(corners, 3));
+  blossom.setAttribute('normal', new THREE.Float32BufferAttribute(corners.map((_, i) => (i % 3 === 1 ? 1 : 0)), 3));
+  blossom.setIndex(faces);
+  const mesh = new THREE.InstancedMesh(blossom, fog.apply(new THREE.MeshStandardMaterial({ roughness: 0.8, side: THREE.DoubleSide }), { vertex: sway('position.y * position.y', 0.75), litFromAbove: true }), FLOWERS);
+  const matrix = new THREE.Matrix4(), turn = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0);
+  for (let i = 0; i < FLOWERS;) {
+    const middle = { x: (random() * 2 - 1) * MAP.halfWidth, z: (random() * 2 - 1) * MAP.halfDepth }, kind = PETALS[Math.floor(random() * PETALS.length)], spread = 2 + random() * 4;
+    for (let k = 0; k < 26 && i < FLOWERS; k++) {
+      const a = random() * 6.28, d = Math.sqrt(random()) * spread, p = { x: middle.x + Math.cos(a) * d, z: middle.z + Math.sin(a) * d };
+      const { road, field } = land.at(p);
+      if (ground.woodsDepth(p) > 0.98 || road > 0.2 || field > 0.1 || ground.toRiver(p) < RIVER.half + 1.5 || ground.marshDepth(p) < 1.1) continue;
+      const s = 0.8 + random() * 0.6;
+      mesh.setMatrixAt(i, matrix.compose(new THREE.Vector3(p.x, groundHeight(p.x, p.z), p.z), turn.setFromAxisAngle(up, random() * 6.28), new THREE.Vector3(s, s, s)));
+      mesh.setColorAt(i++, kind);
+    }
+  }
+  mesh.frustumCulled = false;
+  return mesh;
+}
+function buildGrass(fog: FogOfWar, ground: Ground, land: Land): THREE.InstancedMesh {
   const random = randomFrom(7);
   // Flat, curved blades: thousands of tufts have to stay cheap to draw.
   const corners: number[] = [], faces: number[] = [];
@@ -165,7 +221,8 @@ function buildGrass(fog: FogOfWar, ground: Ground): THREE.InstancedMesh {
     const x = (random() * 2 - 1) * MAP.halfWidth, z = (random() * 2 - 1) * MAP.halfDepth;
     const depth = ground.woodsDepth({ x, z });
     if (ground.iceDepth({ x, z }) < 1.02 || ground.outside({ x, z }, 0.2).x !== x || ground.toRiver({ x, z }) < RIVER.half + 0.8) continue;
-    const reeds = ground.marshDepth({ x, z }) < 1;
+    const reeds = ground.marshDepth({ x, z }) < 1, { road, field } = land.at({ x, z });
+    if (road > 0.45 || field > 0.4) continue;
     // Thick in patches, thinner under the trees.
     if (!reeds && random() > (depth > 1 ? 0.35 : 0.4 + 0.6 * Math.sin(x * 0.19 + 2) * Math.cos(z * 0.23))) continue;
     const s = (0.75 + random() * 0.8) * (reeds ? 1.7 : 1);

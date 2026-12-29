@@ -61,7 +61,7 @@ function depthOutside(oval: Oval, p: Point, wobble: number): number {
 }
 
 const midpoint = (a: Point, b: Point): Point => ({ x: (a.x + b.x) / 2, z: (a.z + b.z) / 2 });
-function distanceToLine(p: Point, from: Point, to: Point): number {
+export function distanceToLine(p: Point, from: Point, to: Point): number {
   const dx = to.x - from.x, dz = to.z - from.z, t = Math.max(0, Math.min(1, ((p.x - from.x) * dx + (p.z - from.z) * dz) / (dx * dx + dz * dz || 1)));
   return Math.hypot(p.x - from.x - t * dx, p.z - from.z - t * dz);
 }

@@ -16,6 +16,7 @@ export interface River { bend: number; crossings: { at: number; kind: 'bridge' |
 export interface MapSpec {
   name: string; about: string; clearing: Oval; snowy: boolean; seed: number; treeSpacing: number; relief: number;
   ice?: Oval; river?: River; hills: Hill[]; farms: Farm[]; buildings: Building[]; walls: Wall[]; copses: Oval[]; marshes: Oval[];
+  roads: Point[][]; // only for looks
 }
 
 /** The line that is equally far from both armies' corners, and the way from one army to the other. */
@@ -28,7 +29,9 @@ const oval = (halfWidth: number, halfDepth: number, at: Point = { x: 0, z: 0 }):
 
 export const MAP_IDS = ['forest', 'snow', 'lake', 'river', 'ridge', 'village', 'random'] as const;
 export type MapId = (typeof MAP_IDS)[number];
-const plain = { snowy: false, treeSpacing: 4.6, relief: 1, hills: [], farms: [], buildings: [], walls: [], copses: [], marshes: [] };
+const plain = { snowy: false, treeSpacing: 4.6, relief: 1, hills: [], farms: [], buildings: [], walls: [], copses: [], marshes: [], roads: [] };
+/** A road and its twin, through these places across and forward from the middle. */
+const roads = (...places: [number, number][]): Point[][] => [1, -1].map((side) => places.map(([across, forward]) => spot(across * side, forward * side)));
 
 /** A pair of windmills, usually on hilltops. */
 const mills = (at: Point, look = 0): Building[] => twins({ ...at, halfWidth: 2.3, halfDepth: 2.3, turn: 0.6, kind: 'mill' as const, look }).map((mill, i) => ({ ...mill, look: look + i }));
@@ -52,6 +55,10 @@ const village = {
     { x: 0, z: 0, halfWidth: 6.4, halfDepth: 2.9, turn: ALONG_THE_MIDDLE, kind: 'church', look: 0 },
     ...HOUSES.flatMap(([across, forward, halfWidth, halfDepth, crooked, kind]) => twins({ ...spot(across, forward), halfWidth, halfDepth, turn: ALONG_THE_MIDDLE + crooked, kind, look: 0 })),
   ].map((building, look) => ({ ...building, look })) as Building[],
+  roads: [
+    ...roads([-16, -6.2], [0, -5.8], [12, -6], [15.5, 0], [12, 6]), ...roads([2.3, -6], [2.6, -17], [-1, -20], [-1, -34], [4, -52], [0, -100]), // around the square and out to each army
+    ...roads([14, -4], [19.5, -3.4], [26, 1.5], [33, 6.5], [60, 9], [100, 4]),
+  ],
   walls: GARDENS.flatMap(([a, f, a2, f2]) => [1, -1].map((side): Wall => ({ from: spot(a * side, f * side), to: spot(a2 * side, f2 * side) }))),
 };
 export const MAPS: Record<Exclude<MapId, 'random'>, MapSpec> = {
@@ -75,6 +82,7 @@ export const MAPS: Record<Exclude<MapId, 'random'>, MapSpec> = {
   ridge: {
     ...plain, ...chapel, name: 'Twin ridges', about: 'Two long ridges, and a chapel in the valley between', clearing: oval(78, 52), seed: 1810,
     hills: twins({ ...spot(0, 27), radius: 13, height: 6.5, stretch: 2.3, turn: ALONG_THE_MIDDLE }),
+    roads: roads([0, -4], [0, -9], [-3, -18], [2, -30], [-2, -50], [0, -100]),
     copses: twins(oval(9, 7, spot(41, 2))), marshes: twins(oval(8, 6, spot(24, 0))),
   },
   village: {
