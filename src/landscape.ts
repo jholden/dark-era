@@ -6,6 +6,7 @@ import { Land } from './cover';
 import type { FogOfWar } from './fog';
 import type { Building } from './battlefields';
 import { MAP, RIVER, distance, groundOf, randomFrom, type Ground, type Mark } from './map';
+import { simplified } from './simplify';
 import { hoop, limb, merge, paint, turned, type V3 } from './shapes';
 
 const GRASS_TUFTS = 15000;
@@ -407,28 +408,44 @@ const SNOW_CAPS = `
   float settled = smoothstep(0.12, 0.55, skyward + (noise(vField.xz * 2.2 + vField.y) - 0.5) * 0.6);
   diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.83, 0.88, 0.94), settled * 0.94);`;
 
+/** Trees are drawn in patches, so those off the screen cost nothing. */
+const PATCH = 60;
+const DISTANT_LEAVES = 650, DISTANT_WOOD = 140;
+/** Swaps every tree for a simpler one, or back. */
+export function drawTrees({ group }: Landscape, detail: 'near' | 'distant') {
+  for (const trees of group.children) if (trees instanceof THREE.InstancedMesh && trees.userData.near) trees.geometry = trees.userData[detail];
+}
 function buildTrees(fog: FogOfWar, ground: Ground): THREE.InstancedMesh[] {
   const random = randomFrom(11);
   const relief = ground.spec.snowy ? SNOW_CAPS : undefined;
   const matrix = new THREE.Matrix4(), turn = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), color = new THREE.Color();
   return treeModels().flatMap((model, kind) => {
     const trees = ground.trees.filter((t) => t.kind === kind);
-    const wood = new THREE.InstancedMesh(model.wood, fog.apply(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 }), { color: 'diffuseColor.rgb *= 0.65 + 0.6 * noise(vec2(vField.x * 9.0 + vField.z * 9.0, vField.y * 2.5));', relief }), trees.length);
-    const leaves = new THREE.InstancedMesh(model.leaves, fog.apply(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85 }), {
+    if (!trees.length) return [];
+    const woodMaterial = fog.apply(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 }), { color: 'diffuseColor.rgb *= 0.65 + 0.6 * noise(vec2(vField.x * 9.0 + vField.z * 9.0, vField.y * 2.5));', relief });
+    const leafMaterial = fog.apply(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85 }), {
       relief, vertex: sway('max(0.0, position.y - 2.0)', 0.028),
       color: `
         float leafy = noise(vField.xz * 5.0 + vField.y * 3.0) * 0.55 + noise(vField.zy * 11.0 + vField.x * 5.0) * 0.45;
         // Darker underneath and toward the trunk, like real foliage.
         diffuseColor.rgb *= (0.45 + leafy * 0.95) * smoothstep(-3.0, 6.0, vField.y);`,
-    }), trees.length);
-    trees.forEach((tree, i) => {
-      matrix.compose(new THREE.Vector3(tree.x, groundHeight(tree.x, tree.z), tree.z), turn.setFromAxisAngle(up, random() * 6.28), new THREE.Vector3(tree.size, tree.size * (0.9 + random() * 0.25), tree.size));
-      wood.setMatrixAt(i, matrix);
-      leaves.setMatrixAt(i, matrix);
-      leaves.setColorAt(i, color.setHSL(0.17 + random() * 0.12, 0.25, 0.78 + random() * 0.2));
     });
-    for (const mesh of [wood, leaves]) { mesh.castShadow = mesh.receiveShadow = true; mesh.frustumCulled = false; }
-    return [wood, leaves];
+    const shapes = { wood: { near: model.wood, distant: simplified(model.wood, DISTANT_WOOD) }, leaves: { near: model.leaves, distant: simplified(model.leaves, DISTANT_LEAVES) } };
+    const patches = new Map<string, typeof trees>();
+    for (const tree of trees) { const key = `${Math.floor(tree.x / PATCH)} ${Math.floor(tree.z / PATCH)}`; patches.set(key, [...(patches.get(key) ?? []), tree]); }
+    return [...patches.values()].flatMap((patch) => {
+      const wood = new THREE.InstancedMesh(shapes.wood.near, woodMaterial, patch.length), leaves = new THREE.InstancedMesh(shapes.leaves.near, leafMaterial, patch.length);
+      wood.userData = shapes.wood;
+      leaves.userData = shapes.leaves;
+      patch.forEach((tree, i) => {
+        matrix.compose(new THREE.Vector3(tree.x, groundHeight(tree.x, tree.z), tree.z), turn.setFromAxisAngle(up, random() * 6.28), new THREE.Vector3(tree.size, tree.size * (0.9 + random() * 0.25), tree.size));
+        wood.setMatrixAt(i, matrix);
+        leaves.setMatrixAt(i, matrix);
+        leaves.setColorAt(i, color.setHSL(0.17 + random() * 0.12, 0.25, 0.78 + random() * 0.2));
+      });
+      for (const mesh of [wood, leaves]) { mesh.castShadow = mesh.receiveShadow = true; mesh.computeBoundingSphere(); }
+      return [wood, leaves];
+    });
   });
 }
 

@@ -42,6 +42,7 @@ const send = (message: ClientMessage) => socket.send(JSON.stringify(message));
 
 const field = new Field($<HTMLCanvasElement>('field'), FIRST_MAP);
 const title = new TitleShow(field, $('field'), $<HTMLImageElement>('backdrop'));
+$('slow').hidden = !field.withoutGraphicsCard;
 const selected = new Set<number>();
 const warMap = new WarMap($<HTMLCanvasElement>('war-map'), (p) => field.lookAt(p), (p) => {
   if (!battle || battle.winner || !selected.size) return;

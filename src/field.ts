@@ -1,11 +1,11 @@
 // The battlefield on screen: camera, light, and finding who is under the mouse.
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
-import { Army, type Blow, type Figure } from './army';
+import { Army, type Blow, type Detail, type Figure } from './army';
 import { blow, newWind } from './flags';
 import { FogOfWar } from './fog';
 import { Glow } from './glow';
-import { buildLandscape, groundHeight, letFall, scar, setGround, type Landscape } from './landscape';
+import { buildLandscape, drawTrees, groundHeight, letFall, scar, setGround, type Landscape } from './landscape';
 import { lightOf, type Light } from './light';
 import { buildMist } from './mist';
 import type { MapId } from './battlefields';
@@ -18,7 +18,7 @@ import { Sound } from './sound';
 
 const FIELD_OF_VIEW = 40;
 const NEAREST = 8, FARTHEST = 85;
-const CLOSE_UP = 19; // nearer than this, figures are drawn in full detail
+const CLOSE_UP = 19; // nearer than this, figures are drawn in more detail
 const RAINCLOUD = new THREE.Color(0x59646b), BLIZZARD = new THREE.Color(0xbac5d1);
 const THUNDER_AFTER = 1.1; // seconds behind the lightning
 /** For people who asked their computer for less motion: no flashes. */
@@ -35,9 +35,10 @@ const FANFARE_SECONDS = 10; // the bands wait for it to end
 const SALUTE = { from: 3.5, until: 15 }; // when the victors fire into the air
 /** On automatic, these are tried in order until the game runs smoothly on this computer. */
 const QUALITY = [
-  { sharpness: 1.75, shadows: true, grass: true, glow: true },
-  { sharpness: 1, shadows: true, grass: true, glow: false },
-  { sharpness: 1, shadows: false, grass: false, glow: false },
+  { sharpness: 1.75, shadows: true, grass: true, glow: true, simple: false },
+  { sharpness: 1, shadows: true, grass: true, glow: false, simple: false },
+  { sharpness: 1, shadows: false, grass: false, glow: false, simple: true },
+  { sharpness: 0.75, shadows: false, grass: false, glow: false, simple: true },
 ];
 export type Graphics = 'auto' | 'high' | 'medium' | 'low';
 const TOO_SLOW = 1 / 32; // seconds per frame
@@ -83,6 +84,8 @@ export class Field {
 
   constructor(canvas: HTMLCanvasElement, map: MapId) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+    this.startingQuality = this.judge();
+    this.quality = this.startingQuality;
     this.renderer.shadowMap.enabled = true;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.02;
@@ -115,6 +118,7 @@ export class Field {
     setGround(this.ground);
     this.fog.setGround(this.ground);
     this.landscape = landscape;
+    this.treesDrawn = null;
     for (const each of this.landscapes.values()) each.group.visible = each === landscape;
     this.sky.color.set(this.light.sky);
     this.sky.groundColor.set(this.light.bounce);
@@ -149,7 +153,7 @@ export class Field {
 
   setGraphics(graphics: Graphics) {
     this.automatic = graphics === 'auto';
-    this.quality = { auto: 0, high: 0, medium: 1, low: 2 }[graphics];
+    this.quality = { auto: this.startingQuality, high: 0, medium: 1, low: 2 }[graphics];
     this.frames = { count: 0, seconds: 0 };
     this.applyQuality();
   }
@@ -166,6 +170,16 @@ export class Field {
     this.camera.updateProjectionMatrix();
   }
 
+  /** No graphics card is helping, usually because the browser has been told not to use it. Everything will be slow. */
+  withoutGraphicsCard = false;
+  private startingQuality = 0;
+  /** Guesses from the name of the graphics card where to begin. If that is too much, it goes lower by itself. */
+  private judge(): number {
+    const gl = this.renderer.getContext(), info = gl.getExtension('WEBGL_debug_renderer_info');
+    const name = String(gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER));
+    this.withoutGraphicsCard = /swiftshader|llvmpipe|basic render|software/i.test(name);
+    return this.withoutGraphicsCard ? QUALITY.length - 1 : /intel|uhd|iris/i.test(name) ? 1 : 0;
+  }
   private keepSmooth(frameSeconds: number) {
     if (!this.automatic || document.hidden || frameSeconds > 1.5) return;
     this.frames.count++;
@@ -194,7 +208,7 @@ export class Field {
   sculptOne(): boolean { return this.army.sculptOne(); }
   /** Moves the men and smoke on without drawing them. */
   catchUp(dt: number) {
-    this.army.animate(dt, NOBODY, true, null);
+    this.army.animate(dt, NOBODY, 'near', null, null);
     this.smoke.animate(dt, this.renderer.domElement.height, FIELD_OF_VIEW);
   }
   /** The end of the battle: the camera circles a general while the victors cheer and the beaten run. */
@@ -394,7 +408,9 @@ export class Field {
       this.army.sculptOne();
       this.nextSculpt = time + 0.25;
     }
-    this.army.animate(pace, this.scenic ? NOBODY : selected, this.zoom < CLOSE_UP, this.scenic ? null : this.side);
+    const detail = this.detail();
+    if (detail !== this.treesDrawn) { this.treesDrawn = detail; drawTrees(this.landscape, detail === 'lowFar' ? 'distant' : 'near'); }
+    this.army.animate(pace, this.scenic ? NOBODY : selected, detail, this.scenic ? null : this.side, this.view.setFromProjectionMatrix(this.sight.multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse)));
     const { focus, box, pixels } = this.landscape.falling.material.uniforms;
     focus.value.set(this.focus.x + sin * this.zoom * 0.35, height + this.zoom * 0.25, this.focus.z + cos * this.zoom * 0.35);
     box.value = Math.max(16, this.zoom * 1.3);
@@ -408,6 +424,13 @@ export class Field {
     if (QUALITY[this.quality].glow) this.glow.draw(this.renderer);
   }
 
+  private treesDrawn: Detail | null = null;
+  private readonly view = new THREE.Frustum();
+  private readonly sight = new THREE.Matrix4();
+  private detail(): Detail {
+    const near = this.zoom < CLOSE_UP;
+    return QUALITY[this.quality].simple ? (near ? 'lowNear' : 'lowFar') : near ? 'near' : 'far';
+  }
   private playBands() {
     const bands = new Map<number, Figure[]>();
     // On the title screen the menu music plays instead, and a victory opens with its own fanfare.

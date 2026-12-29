@@ -8,6 +8,7 @@ import { groundHeight, isOpen, selectionRing } from './landscape';
 import { MAP } from './map';
 import { POSES, type Nation, type Pose, type Recruit, type Sighting } from './protocol';
 import { withDetail } from './shapes';
+import { simplified } from './simplify';
 import { MUSICIANS, SLOT_TYPES, isMounted, isMusketeer, type Side, type UnitType } from './sim';
 
 const CAPACITY = 210; // men who share one look
@@ -45,7 +46,8 @@ export interface Figure {
   recruit: Recruit;
   nation: Nation;
   squad: Squad;
-  slot: number;
+  slot: number; // his place among those of his squad drawn now, or -1
+  mix: number; // decides his looks
   x: number; y: number; z: number; heading: number; // as drawn, gliding toward the latest news
   toX: number; toZ: number; toHeading: number;
   pose: Pose;
@@ -169,8 +171,11 @@ const CASTS: Record<UnitType, Kind[]> = {
   infantry: ['infantry', 'infantryFlag'], riflemen: ['rifleman', 'infantryFlag'], mercenaries: ['mercenary', 'infantryFlag'], sabers: ['sabers', 'cavalryFlag'], lancers: ['lancers', 'cavalryFlag'],
   artillery: ['gun', 'crew', 'infantryFlag'], band: [...MUSICIANS, 'infantryFlag'], general: ['leader', 'guard', 'cavalryFlag'],
 };
-interface Model { mesh: THREE.InstancedMesh; near: THREE.BufferGeometry; far: THREE.BufferGeometry }
-interface Squad extends Model { person: THREE.InstancedBufferAttribute; horse: Model | null; wheels: Model | null; used: number }
+/** How finely men are drawn. The last two are for low graphics: close up, and from farther away. */
+export type Detail = 'near' | 'far' | 'lowNear' | 'lowFar';
+const LOW_NEAR = 2400, LOW_FAR = 850; // triangles
+interface Model extends Record<Detail, THREE.BufferGeometry> { mesh: THREE.InstancedMesh }
+interface Squad extends Model { person: THREE.InstancedBufferAttribute; horse: Model | null; wheels: Model | null; drawn: Figure[]; painted: Figure[] }
 
 export class Army {
   readonly group = new THREE.Group();
@@ -220,6 +225,7 @@ export class Army {
       const near = sculpt(), far = withDetail(FAR_DETAIL, sculpt);
       near.setAttribute('person', looks);
       far.setAttribute('person', looks);
+      const lowNear = simplified(far, LOW_NEAR), lowFar = simplified(far, LOW_FAR, true);
       const material = this.fog.apply(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.7 }), { figure: true });
       const mesh = new THREE.InstancedMesh(far, material, looks.count);
       mesh.setColorAt(0, new THREE.Color(1, 1, 1));
@@ -228,13 +234,13 @@ export class Army {
       mesh.castShadow = mesh.receiveShadow = true;
       mesh.frustumCulled = false;
       this.group.add(mesh);
-      return { mesh, near, far };
+      return { mesh, near, far, lowNear, lowFar };
     };
     const squad: Squad = {
       ...model(() => (kind === 'gun' ? sculptGun(nation) : sculptFigure(nation, kind, look)), BLENDED),
       horse: kind !== 'gun' && isRider(kind) ? model(() => sculptHorse(nation, kind, look), HORSE_WEIGHTS) : null,
       wheels: kind === 'gun' ? model(() => sculptWheel(nation), 0, new THREE.InstancedBufferAttribute(new Float32Array(capacity * WHEELS.length * 4).fill(1), 4)) : null,
-      person, used: 0,
+      person, drawn: [], painted: [],
     };
     this.squads.set([nation, kind, look].join(' '), squad);
     return squad;
@@ -253,7 +259,7 @@ export class Army {
   clear() {
     this.victor = null;
     this.figures.clear();
-    for (const squad of this.squads.values()) squad.used = 0;
+    for (const squad of this.squads.values()) squad.drawn = squad.painted = [];
     for (const { mesh } of this.models()) mesh.count = 0;
     for (const flag of this.flags.values()) flag.used = flag.mesh.count = 0;
   }
@@ -269,18 +275,6 @@ export class Army {
     const mix = Math.imul(recruit.id + 11, 2654435761) >>> 8;
     const look = kind === 'gun' ? 0 : mix % LOOKS[kind];
     const squad = this.squads.get([nation, kind, look].join(' ')) ?? this.muster(nation, kind, look);
-    const slot = squad.used++;
-    // Slightly different shades, so a rank doesn't look like copies.
-    const shade = 0.86 + ((recruit.id * 37) % 23) / 100;
-    for (const model of squad.horse ? [squad, squad.horse] : [squad]) {
-      model.mesh.count = squad.used;
-      model.mesh.setColorAt(slot, new THREE.Color(shade, shade * (0.98 + ((recruit.id * 13) % 5) / 100), shade * 0.98));
-      model.mesh.instanceColor!.needsUpdate = true;
-    }
-    if (squad.wheels) squad.wheels.mesh.count = squad.used * WHEELS.length;
-    const hair = HAIR_COLORS[(mix >> 5) % HAIR_COLORS.length];
-    squad.person.setXYZW(slot, hair.r, hair.g, hair.b, SKIN_TONES[(mix >> 9) % SKIN_TONES.length]);
-    squad.person.needsUpdate = true;
     let flag = taken;
     if (flag) this.setFlying(flag, 1);
     else if (recruit.role === 'flag') {
@@ -290,7 +284,7 @@ export class Army {
       this.setFlying(flag, 1);
     }
     this.figures.set(recruit.id, {
-      recruit, nation, squad, slot, flag, x: NaN, y: 0, z: 0, heading: 0, toX: 0, toZ: 0, toHeading: 0, pose: 'march',
+      recruit, nation, squad, slot: -1, mix, flag, x: NaN, y: 0, z: 0, heading: 0, toX: 0, toZ: 0, toHeading: 0, pose: 'march',
       routing: false, atWill: false, kneeling: false, covering: false, visible: false, weights: new Float32Array(BLENDED),
       horse: squad.horse && { weights: new Float32Array(HORSE_WEIGHTS), motion: { cycle: (recruit.id * 0.37) % 1, rise: 0, pitch: 0 } }, flagTurn: NaN, stride: recruit.id * 1.7, speed: 0,
       deadFor: null, fall: null, horseAt: null, settled: false, recoil: 0, rolled: 0, loading: 0, lifted: 0, kick: 0, ducking: 0, bow: 0, runaway: null,
@@ -301,8 +295,6 @@ export class Army {
   raiseFlag(by: number, from: number, nations: Record<Side, Nation>) {
     const man = this.figures.get(by), fallen = this.figures.get(from);
     if (!man || man.deadFor !== null || man.recruit.role === 'flag') return;
-    man.visible = false;
-    this.place(man); // clears his old figure away
     this.enlist({ ...man.recruit, role: 'flag' }, nations, fallen?.flag);
     if (fallen) fallen.flag = null;
     const { x, y, z, heading, toX, toZ, toHeading, stride, speed } = man;
@@ -343,6 +335,23 @@ export class Army {
     return figure;
   }
 
+  /** Gives a man a place in the picture, and paints it in his colors if someone else had it before. */
+  private assign(f: Figure) {
+    const { squad, recruit, mix } = f, slot = squad.drawn.length;
+    squad.drawn.push(f);
+    if (f.slot === slot && squad.painted[slot] === f) return;
+    f.slot = slot;
+    squad.painted[slot] = f;
+    // Slightly different shades, so a rank doesn't look like copies.
+    const shade = 0.86 + ((recruit.id * 37) % 23) / 100;
+    for (const { mesh } of squad.horse ? [squad, squad.horse] : [squad]) {
+      mesh.setColorAt(slot, tint.setRGB(shade, shade * (0.98 + ((recruit.id * 13) % 5) / 100), shade * 0.98));
+      mesh.instanceColor!.needsUpdate = true;
+    }
+    const hair = HAIR_COLORS[(mix >> 5) % HAIR_COLORS.length];
+    squad.person.setXYZW(slot, hair.r, hair.g, hair.b, SKIN_TONES[(mix >> 9) % SKIN_TONES.length]);
+    squad.person.needsUpdate = true;
+  }
   private setFlying(flag: NonNullable<Figure['flag']>, amount: number) {
     const attribute = flag.mesh.geometry.getAttribute('flying') as THREE.InstancedBufferAttribute;
     attribute.setX(flag.slot, amount);
@@ -357,15 +366,17 @@ export class Army {
     else f.kick = KICK_SECONDS;
   }
 
-  animate(dt: number, selected: Set<number>, closeUp: boolean, side: Side | null) {
-    for (const model of this.models()) model.mesh.geometry = closeUp ? model.near : model.far;
+  /** Only men inside `view` are drawn, or everyone if it is null. */
+  animate(dt: number, selected: Set<number>, detail: Detail, side: Side | null, view: THREE.Frustum | null) {
+    for (const model of this.models()) model.mesh.geometry = model[detail];
+    for (const squad of this.squads.values()) squad.drawn = [];
     let rings = 0, shaded = 0;
     this.guns = [...this.figures.values()].filter((f) => f.recruit.role === 'gun' && f.recoil > 0.01);
     for (const f of this.figures.values()) {
-      if (f.settled) continue;
-      this.move(f, dt);
-      this.place(f);
-      if (!f.visible || f.deadFor !== null) continue;
+      if (!f.settled) this.move(f, dt);
+      const shown = f.visible && !Number.isNaN(f.x) && (!view || inView(view, f));
+      if (shown) { this.assign(f); this.place(f); } else f.flag?.mesh.setMatrixAt(f.flag.slot, NOWHERE);
+      if (!shown || !f.visible || f.deadFor !== null) continue;
       const mounted = isMounted(f.recruit.type);
       if (shaded < 520) {
         turn.setFromAxisAngle(UP, f.heading);
@@ -379,6 +390,11 @@ export class Army {
         this.rings.setColorAt(rings, you ? (selected.has(f.recruit.id) ? YOU_SELECTED : YOU) : SELECTED);
         this.rings.setMatrixAt(rings++, matrix);
       }
+    }
+    for (const squad of this.squads.values()) {
+      squad.mesh.count = squad.drawn.length;
+      if (squad.horse) squad.horse.mesh.count = squad.drawn.length;
+      if (squad.wheels) squad.wheels.mesh.count = squad.drawn.length * WHEELS.length;
     }
     this.rings.count = rings;
     this.rings.instanceMatrix.needsUpdate = true;
@@ -474,14 +490,6 @@ export class Army {
   private place(f: Figure) {
     const { mesh, horse } = f.squad;
     const size = f.recruit.height;
-    if (!f.visible || Number.isNaN(f.x)) {
-      matrix.makeScale(0, 0, 0);
-      mesh.setMatrixAt(f.slot, matrix);
-      horse?.mesh.setMatrixAt(f.slot, matrix);
-      WHEELS.forEach((_, i) => f.squad.wheels?.mesh.setMatrixAt(f.slot * WHEELS.length + i, matrix));
-      f.flag?.mesh.setMatrixAt(f.flag.slot, matrix);
-      return;
-    }
     turn.setFromAxisAngle(UP, f.heading);
     position.set(f.x, f.y, f.z);
     const gun = f.recoil > 0.01 ? f : HANDS_ON_GUN.includes(f.pose) && f.deadFor === null ? this.gunBeside(f) : null;
@@ -571,6 +579,12 @@ export class Army {
   }
 }
 
+const sphere = new THREE.Sphere(), tint = new THREE.Color();
+/** Whether any of him, his horse or his shadow could be on screen. */
+function inView(view: THREE.Frustum, f: Figure): boolean {
+  const at = f.runaway && !f.runaway.gone ? f.runaway : f;
+  return [f, at].some(({ x, z }) => view.intersectsSphere(sphere.set(position.set(x, f.y + 1.5, z), f.flag ? 6.5 : 5.5)));
+}
 function setPose(mesh: THREE.InstancedMesh, slot: number, pose: Float32Array) {
   if (!mesh.morphTexture) return;
   const weights = mesh.morphTexture.source.data.data as unknown as Float32Array;
@@ -588,6 +602,7 @@ function contactMaterial() {
   });
 }
 const UP = new THREE.Vector3(0, 1, 0), SIDEWAYS = new THREE.Vector3(1, 0, 0), FORWARD = new THREE.Vector3(0, 0, 1);
+const NOWHERE = new THREE.Matrix4().makeScale(0, 0, 0);
 const matrix = new THREE.Matrix4(), flagMatrix = new THREE.Matrix4(), horseMatrix = new THREE.Matrix4();
 const wheelMatrix = new THREE.Matrix4(), wheelAt = new THREE.Vector3(), ONE = new THREE.Vector3(1, 1, 1);
 const IN_SADDLE = new THREE.Matrix4().makeTranslation(0, SADDLE, 0);
