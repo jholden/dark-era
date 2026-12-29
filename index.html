@@ -39,7 +39,7 @@
     <div class="columns">
       <div>
         <h3>Nation</h3>
-        <div id="nations" class="choices"></div>
+        <div id="nations"></div>
         <h3>Battlefield</h3>
         <div id="maps" class="choices"></div>
         <h3>Computer opponent</h3>
@@ -55,21 +55,23 @@
         <p id="status" role="status">Connecting…</p>
       </div>
       <div>
-        <h3>Your army</h3>
-        <div id="slots"></div>
+        <div class="army">
+          <div><h3>Your army</h3><div id="slots" class="slots"></div></div>
+          <div><h3>Reinforcements</h3><div id="reserve-slots" class="slots"></div></div>
+        </div>
         <p id="slot-hint"></p>
         <div id="palette"></div>
       </div>
     </div>
-    <div class="actions"><button id="back" class="quiet">Back</button><button id="ready">Ready</button></div>
+    <div class="actions"><button id="back" class="quiet">Back</button><button id="ready">To battle</button></div>
   </section>
 
   <header id="hud" hidden>
-    <span id="role"></span>
-    <strong id="clock"></strong>
-    <span>You <progress id="health" value="1" max="1"></progress></span>
+    <label class="gauge">General <progress id="health" value="1" max="1"></progress></label>
+    <div id="crest"><img id="flag" alt=""><strong id="clock"></strong><span id="role"></span></div>
+    <label class="gauge">Morale <progress id="morale" value="1" max="1"></progress></label>
   </header>
-  <button id="sound" type="button" title="M">Sound on</button>
+  <aside id="general-orders" hidden><button id="reinforce" type="button"></button><button id="surrender" type="button"></button></aside>
   <div id="countdown" hidden aria-live="assertive"></div>
   <footer id="orders" hidden>
     <p id="chosen"></p>

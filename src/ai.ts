@@ -2,7 +2,7 @@
 import type { Formation } from './formation';
 import { MAP, clampToMap, distance, type Point } from './map';
 import {
-  CORNER, STATS, closest, command, hasGun, isMounted, isMusketeer, isRouting, middle,
+  CORNER, STATS, closest, command, hasGun, armyMorale, isMounted, isMusketeer, isRouting, middle,
   type Battle, type Command, type Loadout, type Side, type Soldier, type UnitType,
 } from './sim';
 
@@ -40,17 +40,25 @@ export function pickArmy(difficulty: Difficulty): Loadout {
   const { legions } = SKILLS[difficulty === 'idle' ? 'medium' : difficulty];
   return army.map((slot, i) => (i < legions ? slot : null));
 }
+/** What the computer holds back to call in when the battle turns against it. */
+export function pickReserves(difficulty: Difficulty): Loadout {
+  const reserves: Loadout = ['infantry', 'infantry', 'sabers', 'lancers'];
+  const count = { idle: 0, easy: 1, medium: 2, hard: 4 }[difficulty];
+  return reserves.map((slot, i) => (i < count ? slot : null));
+}
 /** Whether a computer of this difficulty makes a decision on this tick. */
 export function thinksNow(difficulty: Difficulty, tick: number, tickSeconds: number): boolean {
   return difficulty !== 'idle' && tick % Math.round(SKILLS[difficulty].thinkEvery / tickSeconds) === 0;
 }
 
+const CALLS_RESERVES_BELOW = 0.6; // morale
 interface Group { id: number; type: UnitType; men: Soldier[]; at: Point; formation: Formation }
 
 /** Gives fresh orders to the whole army. */
 export function commandArmy(battle: Battle, side: Side, difficulty: Difficulty = 'medium') {
   if (difficulty === 'idle') return;
   const skill = SKILLS[difficulty];
+  if (battle.reserves[side].length && armyMorale(battle, side) < CALLS_RESERVES_BELOW) command(battle, side, [], { kind: 'reinforce' });
   const enemies = groups(battle, (s) => s.side !== side && battle.seen[side].has(s.id));
   const all = groups(battle, (s) => s.side === side);
   const army = all.filter((g) => g.type !== 'general' && g.type !== 'band');

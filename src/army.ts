@@ -136,10 +136,7 @@ export class Army {
   private readonly rings = new THREE.InstancedMesh(selectionRing(), new THREE.MeshBasicMaterial({ depthTest: false, depthWrite: false }), 400);
 
   constructor(private readonly fog: FogOfWar) {
-    for (const nation of ['france', 'britain'] as const) {
-      for (const kind of ['leader', 'guard', 'infantry', 'infantryFlag', 'mercenary', 'sabers', 'lancers', 'cavalryFlag', 'crew', ...MUSICIANS, 'gun'] as const) {
-        for (let look = 0; look < (kind === 'gun' ? 1 : LOOKS[kind]); look++) this.unmade.push([nation, kind, look]);
-      }
+    for (const nation of Object.keys(FLAGS) as Nation[]) {
       FLAGS[nation].forEach((design, i) => {
         const mesh = makeFlagMesh(design, 12);
         mesh.count = 0;
@@ -153,6 +150,13 @@ export class Army {
     this.group.add(this.rings, this.contact);
   }
 
+  /** Puts a nation's army first in line to be sculpted. */
+  prepare(nation: Nation) {
+    this.unmade.length = 0;
+    for (const kind of ['leader', 'guard', 'infantry', 'infantryFlag', 'mercenary', 'sabers', 'lancers', 'cavalryFlag', 'crew', ...MUSICIANS, 'gun'] as const) {
+      for (let look = 0; look < (kind === 'gun' ? 1 : LOOKS[kind]); look++) this.unmade.push([nation, kind, look]);
+    }
+  }
   /** Sculpting takes a moment, so the menu makes one figure at a time while the player looks around. */
   prepareOne() {
     const next = this.unmade.shift();
@@ -300,6 +304,7 @@ export class Army {
     this.contact.count = shaded;
     this.contact.instanceMatrix.needsUpdate = true;
     for (const { mesh } of this.models()) {
+      if (!mesh.count) continue; // another nation's
       mesh.instanceMatrix.needsUpdate = true;
       if (mesh.morphTexture) mesh.morphTexture.needsUpdate = true;
     }

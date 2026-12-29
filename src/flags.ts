@@ -85,6 +85,81 @@ const regimentalColour = (field: string, numeral: string): Design => ({
   },
 });
 
+/** An eagle with spread wings, facing two ways if it has two heads. `s` is its height. */
+function eagle(pen: Pen, x: number, y: number, s: number, color: string, heads: 1 | 2, detail = GOLD) {
+  pen.save();
+  pen.translate(x, y);
+  pen.scale(s, s);
+  pen.fillStyle = color;
+  const oval = (cx: number, cy: number, rx: number, ry: number, turn = 0) => { pen.beginPath(); pen.ellipse(cx, cy, rx, ry, turn, 0, 7); pen.fill(); };
+  oval(0, 0.02, 0.13, 0.25);
+  for (const side of [-1, 1]) {
+    // Wing feathers fan out from the shoulder, longest at the top.
+    for (let i = 0; i < 7; i++) {
+      const a = -0.95 + i * 0.29, length = 0.5 - i * 0.03;
+      oval(side * (0.1 + Math.cos(a) * length * 0.55), -0.1 + Math.sin(a) * length * 0.55, length * 0.52, 0.048, side * a);
+    }
+    for (let i = 0; i < 3; i++) oval(side * i * 0.055, 0.36, 0.036, 0.15, -side * i * 0.3); // tail
+    pen.lineWidth = 0.035; pen.strokeStyle = detail;
+    pen.beginPath(); pen.moveTo(side * 0.08, 0.2); pen.lineTo(side * 0.19, 0.33); pen.stroke(); // legs
+  }
+  for (const side of heads === 2 ? [-1, 1] : [-1]) {
+    const lean = heads === 2 ? side * 0.11 : 0;
+    oval(lean * 0.6, -0.27, 0.05, 0.12, lean * 2.4);
+    oval(lean + side * 0.015, -0.38, 0.062, 0.05);
+    pen.fillStyle = detail;
+    pen.beginPath(); pen.moveTo(lean + side * 0.06, -0.41); pen.lineTo(lean + side * 0.15, -0.365); pen.lineTo(lean + side * 0.06, -0.35); pen.fill();
+    pen.fillStyle = color;
+  }
+  pen.restore();
+  crown(pen, x, y - s * 0.52, s * 0.2);
+}
+const disc = (pen: Pen, color: string, x: number, y: number, radius: number) => { pen.fillStyle = color; pen.beginPath(); pen.arc(x, y, radius, 0, 7); pen.fill(); };
+/** Eight rays from the middle: the four that reach the corners take one color, the field keeps the other. */
+function corners(pen: Pen, w: number, h: number, color: string, spread: number) {
+  for (const [x, y] of [[0, 0], [w, 0], [w, h], [0, h]]) {
+    shape(pen, color, [[w / 2, h / 2], [x === 0 ? 0 : w, y === 0 ? h * spread : h * (1 - spread)], [x, y], [x === 0 ? w * spread : w * (1 - spread), y === 0 ? 0 : h]]);
+  }
+}
+/** The Prussian infantry pattern: a crowned eagle in a wreath, the royal cipher in each corner. */
+const prussianColour = (field: string, rays: string, center: string, bird: string): Design => ({
+  width: 1.6, height: 1.6,
+  draw(pen, w, h) {
+    rect(pen, field, 0, 0, w, h);
+    corners(pen, w, h, rays, 0.26);
+    disc(pen, center, w / 2, h / 2, h * 0.21);
+    wreath(pen, w / 2, h / 2, h * 0.225);
+    eagle(pen, w / 2, h * 0.52, h * 0.27, bird, 1);
+    letters(pen, ['PRO GLORIA ET PATRIA'], w / 2, h * 0.355, h * 0.026, bird);
+    for (const x of [0.12, 0.88]) for (const y of [0.13, 0.88]) { wreath(pen, w * x, h * y, h * 0.07); letters(pen, ['FWR'], w * x, h * y, h * 0.05); crown(pen, w * x, h * (y - 0.075), h * 0.05); }
+  },
+});
+/** The Russian infantry pattern of 1803: a broad cross over colored corners, with the double eagle on orange. */
+const russianColour = (cross: string, corner: string): Design => ({
+  width: 1.6, height: 1.6,
+  draw(pen, w, h) {
+    rect(pen, cross, 0, 0, w, h);
+    corners(pen, w, h, corner, 0.33);
+    disc(pen, '#e08a2e', w / 2, h / 2, h * 0.2);
+    wreath(pen, w / 2, h / 2, h * 0.215, '#4f7a3a');
+    eagle(pen, w / 2, h * 0.52, h * 0.27, '#17161a', 2);
+    crown(pen, w / 2, h * 0.265, h * 0.09);
+    for (const x of [0.11, 0.89]) for (const y of [0.12, 0.89]) { wreath(pen, w * x, h * y, h * 0.06); letters(pen, ['A I'], w * x, h * y, h * 0.05); }
+  },
+});
+/** The Austrian infantry pattern: the double eagle inside a border of flames in the colors of Austria and the Empire. */
+const austrianColour = (field: string, draw: (pen: Pen, w: number, h: number) => void): Design => ({
+  width: 1.75, height: 1.45,
+  draw(pen, w, h) {
+    rect(pen, field, 0, 0, w, h);
+    const colors = ['#17161a', WHITE, '#b8202e', '#e0b040'], n = 18, m = 14, deep = h * 0.1;
+    for (let i = 0; i < n; i++) for (const [edge, tip] of [[0, deep], [h, h - deep]]) shape(pen, colors[i % 4], [[(i * w) / n, edge], [((i + 1) * w) / n, edge], [((i + 0.5) * w) / n, tip]]);
+    for (let i = 0; i < m; i++) for (const [edge, tip] of [[0, deep], [w, w - deep]]) shape(pen, colors[(i + 2) % 4], [[edge, (i * h) / m], [edge, ((i + 1) * h) / m], [tip, ((i + 0.5) * h) / m]]);
+    draw(pen, w, h);
+  },
+});
+const stripes = (colors: string[]) => (pen: Pen, w: number, h: number) => colors.forEach((color, i) => rect(pen, color, 0, (i * h) / colors.length, w, h / colors.length + 1));
+
 export const FLAGS: Record<Nation, Design[]> = {
   france: [
     { width: 2.1, height: 1.4, draw: tricolour }, // national flag, 1794
@@ -117,6 +192,25 @@ export const FLAGS: Record<Nation, Design[]> = {
         letters(pen, DEDICATION, w / 2, h / 2, h * 0.062, '#a87812');
       },
     },
+    { // Imperial Guard, 1804 pattern
+      width: 1.6, height: 1.6,
+      draw(pen, w, h) {
+        rect(pen, FRENCH_RED, 0, 0, w / 2, h / 2); rect(pen, FRENCH_BLUE, w / 2, 0, w / 2, h / 2);
+        rect(pen, FRENCH_BLUE, 0, h / 2, w / 2, h / 2); rect(pen, FRENCH_RED, w / 2, h / 2, w / 2, h / 2);
+        shape(pen, WHITE, [[w / 2, 0], [w, h / 2], [w / 2, h], [0, h / 2]]);
+        eagle(pen, w / 2, h * 0.42, h * 0.24, GOLD, 1);
+        letters(pen, ['GARDE IMPÉRIALE', 'GRENADIERS', 'À PIED'], w / 2, h * 0.68, h * 0.055);
+        for (const [x, y] of [[0.13, 0.13], [0.87, 0.13], [0.13, 0.87], [0.87, 0.87]]) { wreath(pen, w * x, h * y, h * 0.08); letters(pen, ['N'], w * x, h * y, h * 0.07); }
+      },
+    },
+    { // regimental flag of the Hundred Days, 1815: the tricolour again, with little gold
+      width: 1.6, height: 1.6,
+      draw(pen, w, h) {
+        rect(pen, GOLD, 0, 0, w, h);
+        pen.save(); pen.translate(w * 0.02, h * 0.02); tricolour(pen, w * 0.96, h * 0.96); pen.restore();
+        letters(pen, ["L'EMPEREUR", 'NAPOLÉON', 'AU 84E RÉGIMENT', "D'INFANTERIE", 'DE LIGNE'], w / 2, h / 2, h * 0.055, '#a87812');
+      },
+    },
   ],
   britain: [
     { width: 2.2, height: 1.3, draw: (pen, w, h) => union(pen, 0, 0, w, h) }, // Union Flag, 1801
@@ -132,6 +226,74 @@ export const FLAGS: Record<Nation, Design[]> = {
     },
     regimentalColour('#e0b93f', 'XLIV'), // yellow facings
     regimentalColour('#1f5b3a', 'LXIX'), // green facings
+    regimentalColour('#24356f', 'I'), // royal blue facings
+    regimentalColour('#d8c39a', 'III'), // buff facings
+    { // regiments with white facings carried St George's cross
+      width: 1.75, height: 1.6,
+      draw(pen, w, h) {
+        rect(pen, WHITE, 0, 0, w, h);
+        rect(pen, UNION_RED, w * 0.43, 0, w * 0.14, h); rect(pen, UNION_RED, 0, h * 0.42, w, h * 0.16);
+        union(pen, 0, 0, w * 0.4, h * 0.36);
+        disc(pen, UNION_RED, w / 2, h / 2, h * 0.15);
+        wreath(pen, w / 2, h / 2, h * 0.17);
+        letters(pen, ['XXXII', 'REGT'], w / 2, h * 0.505, h * 0.07);
+      },
+    },
+  ],
+  prussia: [
+    { width: 2.0, height: 1.3, draw(pen, w, h) { rect(pen, WHITE, 0, 0, w, h); eagle(pen, w * 0.45, h * 0.53, h * 0.78, '#17161a', 1); } }, // state flag, 1803
+    prussianColour(WHITE, '#17161a', '#e08a2e', '#17161a'),
+    prussianColour('#17161a', WHITE, '#e08a2e', '#17161a'),
+    prussianColour('#e0b040', '#17161a', WHITE, '#17161a'),
+    prussianColour('#2b4a86', '#b8202e', WHITE, '#17161a'),
+    { // Landwehr, 1813
+      width: 1.6, height: 1.4,
+      draw(pen, w, h) {
+        rect(pen, WHITE, 0, 0, w, h);
+        const cross = (color: string, k: number) => { for (let i = 0; i < 4; i++) { pen.save(); pen.translate(w / 2, h * 0.42); pen.rotate((i * Math.PI) / 2); shape(pen, color, [[0, 0], [-h * 0.15 * k, -h * 0.3 * k], [h * 0.15 * k, -h * 0.3 * k]]); shape(pen, color, [[-h * 0.05 * k, 0], [-h * 0.15 * k, -h * 0.3 * k], [h * 0.15 * k, -h * 0.3 * k], [h * 0.05 * k, 0]]); pen.restore(); } };
+        cross('#17161a', 1);
+        letters(pen, ['MIT GOTT FÜR KÖNIG', 'UND VATERLAND', '1813'], w / 2, h * 0.86, h * 0.07, '#17161a');
+      },
+    },
+  ],
+  russia: [
+    { width: 2.0, height: 1.3, draw: stripes([WHITE, '#2a4a9c', '#b8202e']) }, // white, blue and red, 1705
+    { width: 1.8, height: 1.5, draw(pen, w, h) { rect(pen, '#e6b93c', 0, 0, w, h); eagle(pen, w / 2, h * 0.54, h * 0.72, '#17161a', 2, '#b8202e'); } }, // the Emperor's standard
+    russianColour(WHITE, '#2d5f3c'),
+    russianColour('#2d5f3c', '#b8202e'),
+    russianColour('#e6b93c', '#17161a'),
+    russianColour('#5a86b8', WHITE),
+    { // the banner of St George, given for bravery
+      width: 1.6, height: 1.6,
+      draw(pen, w, h) {
+        rect(pen, WHITE, 0, 0, w, h);
+        for (let i = 0; i < 5; i++) { pen.strokeStyle = i % 2 ? '#e07a2a' : '#17161a'; pen.lineWidth = h * 0.018; const m = h * (0.02 + i * 0.018); pen.strokeRect(m, m, w - 2 * m, h - 2 * m); }
+        disc(pen, '#e08a2e', w / 2, h * 0.47, h * 0.2);
+        wreath(pen, w / 2, h * 0.47, h * 0.215);
+        eagle(pen, w / 2, h * 0.49, h * 0.27, '#17161a', 2);
+        letters(pen, ['1812'], w / 2, h * 0.81, h * 0.1);
+      },
+    },
+  ],
+  austria: [
+    { width: 2.0, height: 1.3, draw: stripes(['#17161a', '#e6b93c']) }, // the House of Habsburg
+    austrianColour('#e6b93c', (pen, w, h) => eagle(pen, w / 2, h * 0.55, h * 0.62, '#17161a', 2, '#b8202e')), // regimental colour
+    austrianColour(WHITE, (pen, w, h) => { // the sovereign's colour
+      disc(pen, '#e6b93c', w / 2, h / 2, h * 0.27);
+      wreath(pen, w / 2, h / 2, h * 0.28, '#4f7a3a');
+      eagle(pen, w / 2, h * 0.53, h * 0.4, '#17161a', 2, '#b8202e');
+    }),
+    { // ensign of 1786
+      width: 2.0, height: 1.3,
+      draw(pen, w, h) {
+        stripes(['#b8202e', WHITE, '#b8202e'])(pen, w, h);
+        const shield = (color: string, grow: number) => shape(pen, color, [[w * (0.3 - grow), h * 0.28 - w * grow], [w * (0.52 + grow), h * 0.28 - w * grow], [w * (0.52 + grow), h * 0.58], [w * 0.41, h * 0.76 + w * grow], [w * (0.3 - grow), h * 0.58]]);
+        shield(GOLD, 0.014);
+        shield('#b8202e', 0);
+        rect(pen, WHITE, w * 0.3, h * 0.42, w * 0.22, h * 0.13);
+        crown(pen, w * 0.41, h * 0.22, h * 0.17);
+      },
+    },
   ],
 };
 
@@ -220,4 +382,17 @@ export function makeFlagMesh(design: Design, count: number): THREE.InstancedMesh
   mesh.castShadow = mesh.receiveShadow = true;
   mesh.frustumCulled = false;
   return mesh;
+}
+
+/** A nation's flag as a picture, for buttons and the battle display. */
+const pictures = new Map<Nation, string>();
+export function flagPicture(nation: Nation): string {
+  const made = pictures.get(nation);
+  if (made) return made;
+  const { width, height, draw } = FLAGS[nation][0];
+  const canvas = Object.assign(document.createElement('canvas'), { width: 150, height: Math.round((150 * height) / width) });
+  draw(canvas.getContext('2d')!, canvas.width, canvas.height);
+  const picture = canvas.toDataURL();
+  pictures.set(nation, picture);
+  return picture;
 }

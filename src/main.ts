@@ -1,12 +1,18 @@
+import '@fontsource/cinzel/latin-500.css';
+import '@fontsource/cinzel/latin-700.css';
+import '@fontsource/eb-garamond/latin-400.css';
 import { DIFFICULTIES, type Difficulty } from './ai';
 import type { Figure } from './army';
 import { Field, edgePan, type Graphics } from './field';
+import { flagPicture } from './flags';
+import { ICONS } from './icons';
 import { MAPS, MAP_IDS, groundOf, type MapId } from './map';
 import { portraits } from './portraits';
 import { NATIONS, type BattleView, type ClientMessage, type Nation, type ServerMessage } from './protocol';
 import {
-  MOST_BATTERIES, SLOT_TYPES, addRegiment, emptyBattle, isMounted, isMusketeer, isValidLoadout, type Command, type Loadout, type Side, type SlotType, type Soldier,
+  MOST_BATTERIES, MOST_RESERVE_BATTERIES, RESERVE_SLOTS, SLOTS, SLOT_TYPES, isMounted, isMusketeer, isValidLoadout, type Command, type Loadout, type Side, type SlotType,
 } from './sim';
+import { TitleShow } from './title';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -26,6 +32,7 @@ const socket = new WebSocket(`${scheme}://${location.host}/ws?room=${encodeURICo
 const send = (message: ClientMessage) => socket.send(JSON.stringify(message));
 
 const field = new Field($<HTMLCanvasElement>('field'));
+const title = new TitleShow(field, $('field'));
 const selected = new Set<number>();
 let side: Side = 'west';
 let battle: BattleView | null = null; // the latest news, or null outside battle
@@ -41,7 +48,7 @@ socket.onmessage = (event) => {
     if (battle) {
       battle = null;
       selected.clear();
-      parade();
+      title.begin();
       goTo('lobby');
     }
   } else if (message.type === 'start') {
@@ -49,9 +56,11 @@ socket.onmessage = (event) => {
     nations = message.nations;
     groups.clear();
     selected.clear();
-    field.setScenic(false);
+    title.end();
     field.clear();
     field.setMap(message.map);
+    field.prepare(nations[side === 'west' ? 'east' : 'west']); // yours is ready by now
+    $<HTMLImageElement>('flag').src = flagPicture(nations[side]);
     justStarted = true;
     lastBeat = 0;
     $('role').textContent = NATIONS[nations[side]].name;
@@ -86,10 +95,10 @@ socket.onclose = () => {
 type Screen = 'menu' | 'settings' | 'lobby' | 'battle';
 function goTo(screen: Screen) {
   for (const id of ['menu', 'settings', 'lobby'] as const) $(id).hidden = id !== screen;
-  $('hud').hidden = $('orders').hidden = screen !== 'battle';
+  $('hud').hidden = $('orders').hidden = $('general-orders').hidden = screen !== 'battle';
   $('result').hidden = $('countdown').hidden = true;
   field.sound.playMusic(screen !== 'battle');
-  if (screen === 'lobby') showSlots();
+  if (screen === 'lobby') { showSlots(); field.prepare(nation); }
 }
 $('play').onclick = () => goTo('lobby');
 $('back').onclick = () => goTo('menu');
@@ -97,27 +106,6 @@ $('open-settings').onclick = () => goTo('settings');
 $('close-settings').onclick = () => goTo('menu');
 $('quit').onclick = () => window.close();
 $('quit').hidden = !navigator.userAgent.includes('Electron'); // a browser tab can't close itself
-
-/** The general at dawn with a handful of his men, behind the menus. */
-function parade() {
-  const scene = emptyBattle(4);
-  const nation = nations[side];
-  const party = addRegiment(scene, 'west', 'general', 0, 0);
-  const hired = addRegiment(scene, 'west', 'mercenaries', 0, 0).filter((s) => s.role === 'soldier');
-  const cast: [Soldier, number, number, number][] = [ // who, where, and which way he looks
-    [party[0], 0, 0, 1.25], [party.find((s) => s.role === 'flag')!, -3.4, 2.4, 1.1],
-    [hired[0], 2.75, -0.1, 1.0], [hired[1], 1.1, 3.9, 1.3], [hired[2], 1.5, -2.6, 1.6],
-  ];
-  scene.soldiers = cast.map(([s, x, z, heading]) => Object.assign(s, { x, z, heading }));
-  field.clear();
-  field.show({
-    recruits: scene.soldiers.map(({ id, side: s, type, role, regiment, height }) => ({ id, side: s, type, role, regiment, height })),
-    men: scene.soldiers.map((s) => [s.id, s.x, s.z, s.heading, 0, 0, 0]),
-    shots: [], deaths: [], clashes: [], countdown: 0, time: 0, health: 1, winner: 'west', reason: '',
-  }, 'west', { west: nation, east: nation });
-  field.lookAt({ x: -1.6, z: 1.8 }, 10); // off to one side, leaving room for the title
-  field.setScenic(true);
-}
 
 // --- Settings, kept between games where the browser allows it
 interface Settings { music: number; effects: number; graphics: Graphics }
@@ -151,6 +139,7 @@ const KINDS: Record<SlotType, { name: string; about: string }> = {
   band: { name: 'Band', about: 'Men nearby march faster and stay brave' },
 };
 const loadout: Loadout = ['infantry', 'infantry', 'infantry', 'mercenaries', 'sabers', 'lancers', 'artillery', 'band'];
+const reserves: Loadout = ['infantry', 'infantry', 'sabers', 'lancers'];
 let nation: Nation = 'france';
 let map: MapId = 'forest';
 let ready = false;
@@ -162,39 +151,45 @@ const choice = (parent: string, label: string, pick: () => void) => {
   return button;
 };
 const nationButtons = Object.entries(NATIONS).map(([id, { name }]) =>
-  [id, choice('nations', name, () => { nation = id as Nation; showSlots(); })] as const);
+  [id, choice('nations', name, () => { nation = id as Nation; field.prepare(nation); showSlots(); })] as const);
+for (const [id, button] of nationButtons) button.prepend(Object.assign(new Image(), { src: flagPicture(id as Nation), alt: '' }));
 const mapButtons = MAP_IDS.map((id) => [id, choice('maps', MAPS[id].name, () => send({ type: 'chooseMap', map: id }))] as const);
 
 const DIFFICULTY_NAMES: Record<Difficulty, string> = { easy: 'Easy', medium: 'Medium', hard: 'Hard', idle: 'Does nothing' };
 const difficultyButtons = DIFFICULTIES.map((id) => [id, choice('computer', DIFFICULTY_NAMES[id], () => send({ type: 'addComputer', difficulty: id }))] as const);
 
-const slotButtons = loadout.map((_, i) => choice('slots', '', () => { loadout[i] = null; showSlots(); }));
+const slotButtons = [['slots', loadout], ['reserve-slots', reserves]].flatMap(([row, army]) =>
+  (army as Loadout).map((_, i) => [army as Loadout, i, choice(row as string, '', () => { (army as Loadout)[i] = null; showSlots(); })] as const));
+/** New legions join the army until it is full, then the reinforcements. */
+const filling = () => (loadout.includes(null) ? loadout : reserves);
 const kindButtons = SLOT_TYPES.map((type) => {
   const button = Object.assign(document.createElement('button'), { type: 'button', className: 'kind' });
   const text = document.createElement('span');
   text.append(KINDS[type].name, Object.assign(document.createElement('small'), { textContent: KINDS[type].about }));
   button.append(text, Object.assign(document.createElement('b'), { textContent: '+' }));
-  button.onclick = () => { loadout[loadout.indexOf(null)] = type; showSlots(); };
+  button.onclick = () => { const army = filling(); army[army.indexOf(null)] = type; showSlots(); };
   $('palette').append(button);
   return [type, button] as const;
 });
 
 function showSlots() {
   const pictures = portraits(nation);
-  const free = loadout.filter((slot) => slot === null).length;
-  slotButtons.forEach((button, i) => {
-    const slot = loadout[i];
+  const count = (army: Loadout, test: (slot: SlotType | null) => boolean) => army.filter(test).length;
+  const army = filling(), batteries = army === loadout ? MOST_BATTERIES : MOST_RESERVE_BATTERIES;
+  for (const [from, i, button] of slotButtons) {
+    const slot = from[i];
     button.className = slot ? '' : 'empty';
     button.textContent = slot ? KINDS[slot].name : 'Empty';
     button.style.backgroundImage = slot ? pictures[slot] : '';
     button.title = slot ? 'Click to remove' : '';
     button.disabled = ready || !slot;
-  });
+  }
   for (const [type, button] of kindButtons) {
-    button.disabled = ready || free === 0 || (type === 'artillery' && loadout.filter((slot) => slot === 'artillery').length >= MOST_BATTERIES);
+    button.disabled = ready || !army.includes(null) || (type === 'artillery' && count(army, (slot) => slot === 'artillery') >= batteries);
   }
   for (const [id, button] of nationButtons) { button.setAttribute('aria-pressed', String(id === nation)); button.disabled = ready; }
-  $('slot-hint').textContent = free ? `${free} of 8 slots empty. Add a legion below.` : 'All 8 slots full. Click one to clear it.';
+  const used = count(army, (slot) => slot !== null);
+  $('slot-hint').textContent = army === loadout ? `Army: ${used} of ${SLOTS} legions. Pick more below.` : used < RESERVE_SLOTS ? `Your army is full. Now picking reinforcements: ${used} of ${RESERVE_SLOTS}.` : 'Everything is full. Click a legion to remove it.';
   $<HTMLButtonElement>('ready').disabled = ready || !isValidLoadout(loadout);
 }
 
@@ -204,15 +199,12 @@ $('join').onsubmit = (event) => {
   if (invite.protocol === 'http:' && invite.searchParams.has('room')) location.href = invite.href;
   else $('status').textContent = 'That is not a Dark Era invite.';
 };
-$('ready').onclick = () => send({ type: 'ready', nation, loadout });
+$('ready').onclick = () => send({ type: 'ready', nation, loadout, reserves });
 $('rematch').onclick = () => send({ type: 'rematch' });
 
 function showLobby(lobby: Extract<ServerMessage, { type: 'lobby' }>) {
   ready = lobby.ready;
-  if (lobby.map !== map) {
-    map = lobby.map;
-    if (!battle) field.setMap(map);
-  }
+  map = lobby.map;
   for (const [id, button] of mapButtons) {
     button.setAttribute('aria-pressed', String(id === map));
     button.disabled = !lobby.host || ready || lobby.opponentNation !== null;
@@ -254,13 +246,18 @@ function showHud(b: BattleView) {
   const seconds = Math.floor(b.time);
   $('clock').textContent = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
   $<HTMLProgressElement>('health').value = b.health;
-  $('health').classList.toggle('hurt', b.health < 0.4);
+  $('health').classList.toggle('low', b.health < 0.4);
+  $<HTMLProgressElement>('morale').value = b.morale;
+  $('morale').classList.toggle('low', b.morale < 0.35);
+  reinforce.hidden = b.reserves === 0;
+  reinforce.disabled = b.countdown > 0;
+  reinforce.title = `${b.reserves} fresh legions march in from your corner, all at once`;
   if (b.winner) showFinale(b.winner, b);
 }
 function showFinale(winner: Side, b: BattleView) {
   const { standing, felled } = field.tally(side);
   selected.clear();
-  $('hud').hidden = $('orders').hidden = true;
+  $('hud').hidden = $('orders').hidden = $('general-orders').hidden = true;
   field.celebrate(winner, side);
   showResult(winner === side ? 'Victory' : 'Defeat', b.reason);
   $('result').classList.add('finale');
@@ -277,6 +274,33 @@ function showResult(outcome: string, reason: string) {
 
 // --- Orders
 type Action = Command['kind'] | 'line' | 'column' | 'square' | 'general';
+
+// The general's own decisions
+const labelled = (id: string, icon: string, label: string, key = '') => {
+  const button = $<HTMLButtonElement>(id);
+  button.innerHTML = ICONS[icon]; // our own drawings, never anyone's input
+  button.append(Object.assign(document.createElement('span'), { textContent: label }));
+  if (key) button.append(Object.assign(document.createElement('kbd'), { textContent: key }));
+  return button;
+};
+const reinforce = labelled('reinforce', 'reinforce', 'Call reinforcements', 'G');
+function callReinforcements() {
+  if (!battle || battle.winner || battle.countdown > 0 || !battle.reserves) return;
+  send({ type: 'command', ids: [], command: { kind: 'reinforce' } });
+  field.sound.horn();
+}
+reinforce.onclick = () => { callReinforcements(); reinforce.blur(); };
+const surrender = labelled('surrender', 'surrender', 'Surrender');
+let askedToSurrender = 0;
+surrender.onclick = () => {
+  surrender.blur();
+  if (performance.now() - askedToSurrender < 3500) { askedToSurrender = 0; send({ type: 'surrender' }); }
+  else askedToSurrender = performance.now();
+  const ask = () => { surrender.querySelector('span')!.textContent = performance.now() - askedToSurrender < 3400 && askedToSurrender ? 'Sure? Click again' : 'Surrender'; surrender.classList.toggle('asking', !!askedToSurrender && performance.now() - askedToSurrender < 3400); };
+  ask();
+  setTimeout(ask, 3500);
+};
+
 const ACTIONS: { action: Action; key: string; label: string; hint: string }[] = [
   { action: 'ready', key: 'R', label: 'Ready', hint: 'Halt and raise muskets' },
   { action: 'aim', key: 'A', label: 'Aim', hint: 'Take aim. Get ready first' },
@@ -293,7 +317,8 @@ const ACTIONS: { action: Action; key: string; label: string; hint: string }[] = 
 const DRILL_ACTIONS: Action[] = ['ready', 'aim', 'fire', 'reload'];
 const buttons = new Map(ACTIONS.map(({ action, key, label, hint }) => {
   const button = Object.assign(document.createElement('button'), { type: 'button', title: hint });
-  button.append(label, Object.assign(document.createElement('kbd'), { textContent: key }));
+  button.innerHTML = ICONS[action];
+  button.append(Object.assign(document.createElement('span'), { textContent: label }), Object.assign(document.createElement('kbd'), { textContent: key }));
   button.onclick = () => { perform(action); button.blur(); };
   $(DRILL_ACTIONS.includes(action) ? 'drill' : 'orders-other').append(button);
   return [action, button] as const;
@@ -322,7 +347,9 @@ function perform(action: Action) {
   if (action === 'line' || action === 'column' || action === 'square') orderSelected({ kind: 'form', formation: action });
   else if (action === 'atWill') orderSelected({ kind: 'atWill', on: !allAtWill(chosen().filter(armed)) });
   else if (action === 'stop' || action === 'ready' || action === 'aim' || action === 'fire' || action === 'reload' || action === 'charge') orderSelected({ kind: action });
-  field.sound.drum(action === 'fire' ? [0] : action === 'charge' ? [0, 0.08, 0.16, 0.24, 0.32, 0.4] : action === 'square' ? [0, 0.1, 0.2, 0.3, 0.4] : [0, 0.14]);
+  // The men's own guns answer the rest of the drill.
+  if (action === 'fire' || action === 'charge') field.sound.order(action);
+  else if (action === 'line' || action === 'column' || action === 'square' || action === 'stop') field.sound.order('roll');
 }
 
 /** Lists who is selected and lights up the next step of the drill. */
@@ -378,13 +405,15 @@ canvas.addEventListener('pointerdown', (event) => {
     canvas.setPointerCapture(event.pointerId);
   } else if (event.button === 2 && selected.size) {
     const target = field.figureAt(event.clientX, event.clientY);
-    if (target && target.recruit.side !== side) orderSelected({ kind: 'attack', regiment: target.recruit.regiment });
-    else {
+    if (target && target.recruit.side !== side) {
+      orderSelected({ kind: 'attack', regiment: target.recruit.regiment });
+      field.sound.order(chosen().some((f) => isMounted(f.recruit.type) || f.recruit.type === 'mercenaries') ? 'charge' : 'march');
+    } else {
       const destination = field.groundAt(event.clientX, event.clientY);
       if (!destination) return;
       orderSelected({ kind: 'move', ...destination });
+      field.sound.order('march');
     }
-    field.sound.drum([0, 0.09, 0.18]);
   }
 });
 addEventListener('pointermove', (event) => {
@@ -435,13 +464,11 @@ addEventListener('keydown', (event) => {
     return;
   }
   if (event.ctrlKey || event.metaKey || event.altKey) return;
-  if (key === 'M') toggleSound();
+  if (key === 'M') field.sound.toggle();
+  if (key === 'G') callReinforcements();
   const action = ACTIONS.find((a) => a.key.toUpperCase() === key)?.action;
   if (action && battle) { event.preventDefault(); perform(action); }
 });
-function toggleSound() { $('sound').textContent = field.sound.toggle() ? 'Sound off' : 'Sound on'; }
-$('sound').onclick = () => { toggleSound(); $('sound').blur(); };
-
 let last = performance.now();
 function frame(now: number) {
   const dt = (now - last) / 1000;
@@ -452,11 +479,12 @@ function frame(now: number) {
     pan.x = Math.sign(edge.x + Number(keys.has('ArrowRight')) - Number(keys.has('ArrowLeft')));
     pan.z = Math.sign(edge.z + Number(keys.has('ArrowDown')) - Number(keys.has('ArrowUp')));
   }
+  title.play(dt);
   field.render(dt, now / 1000, selected, pan);
   requestAnimationFrame(frame);
 }
 applySettings();
-parade();
+title.begin();
 goTo(invited ? 'lobby' : 'menu'); // an invite goes straight to the lobby
 field.sound.start(); // plays at once in the app; a browser waits for the first click
 requestAnimationFrame(frame);

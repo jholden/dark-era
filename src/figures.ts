@@ -21,7 +21,7 @@ export const LOOKS: Record<FigureKind, number> = { infantry: 6, infantryFlag: 1,
 export const isRider = (kind: FigureKind) => ['sabers', 'lancers', 'cavalryFlag', 'leader', 'guard'].includes(kind);
 const isMusician = (kind: FigureKind): kind is Musician => (MUSICIANS as readonly string[]).includes(kind);
 
-type Hat = 'shako' | 'bearskin' | 'covered' | 'dragoon' | 'tarleton' | 'czapka' | 'colpack' | 'guardHelmet' | 'bicorne';
+type Hat = 'shako' | 'bearskin' | 'covered' | 'dragoon' | 'tarleton' | 'czapka' | 'colpack' | 'guardHelmet' | 'bicorne' | 'mitre';
 interface Outfit {
   coat: number; front: number; trim: number; legs: number; boots: number; plume: number; cloth: number; horse: number;
   hat: Hat; fringed: boolean; armor: number; cape: number; hair: number; belts: number; sidearm: boolean;
@@ -32,28 +32,54 @@ const PLAIN = { boots: 0x201d1c, plume: 0xc42a2c, cloth: 0x234a35, horse: 0x5b38
 const FRANCE: Outfit = { ...PLAIN, coat: 0x24386b, front: 0xf0ebdd, trim: GRENADE_RED, legs: 0xf0ebdd, hat: 'shako' };
 const BRITAIN: Outfit = { ...PLAIN, coat: 0xa3262b, front: 0xa3262b, trim: GOLD_LACE, legs: 0x8d9096, plume: 0xf3efe4, cloth: 0x27386e, horse: 0x3f2a1c, hat: 'shako' };
 
+const PRUSSIA: Outfit = { ...PLAIN, coat: 0x1e2c52, front: 0x1e2c52, trim: 0xb3262b, legs: 0x7f8387, plume: 0x16161a, cloth: 0x1e2c52, horse: 0x33221a, hat: 'covered' };
+const RUSSIA: Outfit = { ...PLAIN, coat: 0x23492f, front: 0x23492f, trim: 0xb3262b, legs: 0xe9e4d6, plume: 0x16161a, cloth: 0x23492f, horse: 0x4a3222, hat: 'shako' };
+const AUSTRIA: Outfit = { ...PLAIN, coat: 0xe9e4d6, front: 0xe9e4d6, trim: 0xb3262b, legs: 0xe9e4d6, plume: 0xe0b040, cloth: 0xa3262b, horse: 0x5b3820, hat: 'shako' };
+const ARMY: Record<Nation, Outfit> = { france: FRANCE, britain: BRITAIN, prussia: PRUSSIA, russia: RUSSIA, austria: AUSTRIA };
+
 /** Three outfits for each kind of soldier. Infantry also cycles through six hairstyles. */
 const INFANTRY: Record<Nation, Partial<Outfit>[]> = {
   france: [{}, { hat: 'bearskin', fringed: true }, { hat: 'covered', trim: 0x3f7a3a, legs: 0xcfc7b2, plume: 0x3f7a3a }],
   britain: [{}, { hat: 'bearskin', fringed: true, trim: 0x2b3f77, plume: 0xf3efe4 }, { hat: 'covered', trim: 0x2f5a3a, legs: 0xe4dfd0, plume: 0x3f7a3a }],
+  prussia: [{}, { hat: 'shako', plume: 0xf3efe4, fringed: true }, { trim: 0xe0b040, legs: 0x5f666d }],
+  russia: [{}, { hat: 'mitre', plume: 0xb3262b, fringed: true }, { hat: 'covered', trim: 0x3a5f94, legs: 0x23492f }], // the Pavlovsk Grenadiers kept their old brass caps
+  austria: [{}, { hat: 'bearskin', trim: 0x3a5f94 }, { hat: 'covered', trim: 0x3f7a3a, legs: 0x4a78a8, plume: 0x3f7a3a }], // Hungarian regiments wore sky-blue breeches
 };
 const SABERS: Record<Nation, Partial<Outfit>[]> = {
   france: [{ coat: 0x2c5a3f, front: GRENADE_RED, hat: 'dragoon' }, { coat: 0x2c5a3f, front: 0xd9a441, hat: 'dragoon', horse: 0x2a1c15, cape: 0x3a5a48 }, { coat: 0x24386b, front: GRENADE_RED, hat: 'shako', horse: 0x8a5a35, fringed: true }],
   britain: [{ coat: 0x26386c, front: LEATHER, legs: 0xe9e4d6, hat: 'tarleton' }, { coat: 0x26386c, front: 0xd9a441, legs: 0x8d9096, hat: 'shako', horse: 0x6b4327 }, { coat: 0xa3262b, front: 0x26386c, legs: 0xe9e4d6, hat: 'tarleton', horse: 0x231914, cape: 0x7c2024 }],
+  prussia: [{ coat: 0x18181b, front: 0xf0ebdd, trim: 0xb3262b, hat: 'covered', horse: 0x1f1512 }, { coat: 0xe9e4d6, front: 0xe9e4d6, trim: 0x3a5f94, legs: 0xe9e4d6, hat: 'dragoon' }, { coat: 0x5d84ad, front: 0x5d84ad, hat: 'shako', plume: 0xf3efe4 }], // Death's Head Hussars, cuirassiers, dragoons
+  russia: [{ hat: 'dragoon', horse: 0x2a1c15 }, { coat: 0xe9e4d6, front: 0xe9e4d6, armor: 0x26262a, hat: 'dragoon', horse: 0x5b3820 }, { coat: 0x24386b, front: 0xe0b040, trim: 0xe0b040, legs: 0x24386b, hat: 'shako', plume: 0xf3efe4 }],
+  austria: [{ armor: 0x26262a, hat: 'dragoon', horse: 0x2a1c15 }, { coat: 0x2a4a80, front: 0xe0b040, trim: 0xe0b040, legs: 0x2a4a80, hat: 'shako' }, { coat: 0x2f5a3a, front: 0x2f5a3a, hat: 'tarleton', plume: 0xe0b040 }],
 };
 const LANCERS: Record<Nation, Partial<Outfit>[]> = {
   france: [{ coat: 0xb0282d, front: 0x24386b, legs: 0xb0282d, hat: 'czapka', cloth: 0x24386b }, { coat: 0x24386b, front: GRENADE_RED, legs: 0x24386b, hat: 'czapka', horse: 0x8a857c, cloth: 0x7c2024 }, { coat: 0x2c5a3f, front: 0xd9a441, legs: 0x2c5a3f, hat: 'czapka', horse: 0x2a1c15 }],
   britain: [{ coat: 0x26386c, front: 0xa3262b, legs: 0x8d9096, hat: 'czapka' }, { coat: 0x26386c, front: LEATHER, legs: 0x26386c, hat: 'czapka', horse: 0x8a857c }, { coat: 0xa3262b, front: 0x26386c, legs: 0x8d9096, hat: 'czapka', horse: 0x6b4327, cape: 0x1d2b57 }],
+  prussia: [{ front: 0xb3262b, hat: 'czapka', plume: 0xf3efe4 }, { front: 0xe0b040, trim: 0xe0b040, hat: 'czapka', plume: 0xf3efe4 }, { hat: 'covered', legs: 0x5f666d }],
+  russia: [{ coat: 0x24386b, front: 0x24386b, legs: 0x24386b, hat: 'colpack', horse: 0x6b4327 }, { coat: 0x24386b, front: 0xb3262b, hat: 'czapka', plume: 0xf3efe4 }, { coat: 0x7a2024, front: 0x7a2024, legs: 0x24386b, hat: 'colpack', horse: 0x3f2a1c }], // Cossacks and uhlans
+  austria: [{ coat: 0x2f5a3a, front: 0xb3262b, legs: 0x2f5a3a, hat: 'czapka' }, { coat: 0x2f5a3a, front: 0xe0b040, legs: 0x2f5a3a, hat: 'czapka', horse: 0x8a857c }, { coat: 0x2f5a3a, front: 0x24386b, legs: 0x2f5a3a, hat: 'czapka' }],
 };
 const GENERAL: Record<Nation, Partial<Outfit>> = {
   france: { coat: 0x1d2b57, front: GOLD_LACE, trim: GOLD_LACE, hat: 'bicorne', horse: 0xd9d5cc, cloth: 0x8e1f28, cape: 0x8e1f28, fringed: true, plume: 0xf3efe4 },
   britain: { coat: 0xa3262b, front: GOLD_LACE, trim: GOLD_LACE, legs: 0xf0ebdd, hat: 'bicorne', horse: 0xd9d5cc, cloth: 0x1d2b57, cape: 0x1d2b57, fringed: true, plume: 0xf3efe4 },
+  prussia: { front: GOLD_LACE, trim: GOLD_LACE, hat: 'bicorne', horse: 0x4a3222, cape: 0x1e2c52, fringed: true, plume: 0xf3efe4 },
+  russia: { front: GOLD_LACE, trim: GOLD_LACE, hat: 'bicorne', horse: 0xd9d5cc, cape: 0x23492f, fringed: true, plume: 0xf3efe4 },
+  austria: { front: GOLD_LACE, trim: GOLD_LACE, legs: 0xa3262b, hat: 'bicorne', horse: 0x5b3820, cape: 0xa3262b, fringed: true, plume: 0x3f7a3a },
 };
 const GUARD: Record<Nation, Partial<Outfit>> = {
   france: { coat: 0x24543c, front: GRENADE_RED, trim: 0xe0a030, legs: 0xf0ebdd, hat: 'colpack', armor: BRASS, cape: 0xb0282d, horse: 0x1c1512, cloth: 0x8e1f28, fringed: true, hair: 5 },
   britain: { coat: 0x9c1f28, front: 0x9c1f28, trim: 0xe0a030, legs: 0xf0ebdd, hat: 'guardHelmet', armor: STEEL, cape: 0x1d2b57, horse: 0x15110f, cloth: 0x1d2b57, fringed: true, hair: 5 },
+  prussia: { coat: 0xe9e4d6, front: 0xe9e4d6, trim: 0xb3262b, legs: 0xe9e4d6, hat: 'dragoon', armor: 0x26262a, horse: 0x15110f, fringed: true, hair: 5 },
+  russia: { coat: 0xa3262b, front: 0xa3262b, trim: 0xe0b040, legs: 0x24386b, hat: 'colpack', horse: 0x8a857c, fringed: true, hair: 1 },
+  austria: { coat: 0xe9e4d6, front: 0xe9e4d6, trim: 0xe0b040, legs: 0xe9e4d6, hat: 'guardHelmet', armor: 0x26262a, cape: 0xa3262b, horse: 0x1c1512, fringed: true, hair: 5 },
 };
-/** Foreign troops in each army's pay: the King's German Legion's light infantry, and the Poles of the Vistula Legion. */
+/**
+ * Foreign troops and volunteers in each army's pay: the Poles of the Vistula Legion, the King's German Legion's light infantry,
+ * Lützow's black-coated Free Corps, the Russo-German Legion and the Grenzers of Austria's Croatian border.
+ */
+const LUTZOW = { coat: 0x19191c, front: 0x19191c, trim: 0xb3262b, legs: 0x19191c, plume: 0x26262a, belts: 0x26211d } as const;
+const RUSSO_GERMAN = { front: 0xb3262b, trim: 0xe0b040, plume: 0xf3efe4 } as const;
+const GRENZER = { coat: 0x5e4128, front: 0x5e4128, legs: 0x4a78a8, plume: 0xe0b040, belts: 0x1f1a18 } as const;
 const VISTULA = { front: 0xe0b040, trim: 0xe0b040, hat: 'czapka' } as const;
 const GERMAN = { coat: 0x1f4a30, front: 0x1f4a30, trim: 0x17181a, legs: 0x6f757c, plume: 0x2f6b3c, belts: 0x17181a } as const;
 const MERCENARIES: Record<Nation, Partial<Outfit>[]> = {
@@ -62,12 +88,19 @@ const MERCENARIES: Record<Nation, Partial<Outfit>[]> = {
     { ...VISTULA, plume: 0x3f7a3a, trim: 0x3f7a3a, fringed: true }, { ...VISTULA, plume: 0xf3efe4, legs: 0x24386b }, // voltigeur, campaign trousers
   ],
   britain: [GERMAN, { ...GERMAN, hat: 'covered' }, { ...GERMAN, legs: 0x1f4a30, fringed: true }, { ...GERMAN, hat: 'covered', legs: 0x1f4a30 }],
+  prussia: [LUTZOW, { ...LUTZOW, hat: 'shako' }, { ...LUTZOW, legs: 0x5f666d }, { ...LUTZOW, hat: 'shako', fringed: true }],
+  russia: [RUSSO_GERMAN, { ...RUSSO_GERMAN, hat: 'covered' }, { ...RUSSO_GERMAN, legs: 0x5f666d, fringed: true }, { ...RUSSO_GERMAN, hat: 'covered', legs: 0x5f666d }],
+  austria: [GRENZER, { ...GRENZER, hat: 'covered' }, { ...GRENZER, trim: 0xe0b040 }, { ...GRENZER, trim: 0x3f7a3a, hat: 'covered' }],
 };
 const MERCENARY_HAIR = [5, 1, 0, 4];
 /** Bandsmen wear the army's color, loaded with gold lace, under tall white-plumed bearskins. */
 const BANDSMAN: Partial<Outfit> = { trim: GOLD_LACE, front: GOLD_LACE, fringed: true, hat: 'bearskin', plume: 0xf3efe4 };
+const GUNNERS: Record<Nation, Partial<Outfit>> = {
+  france: { coat: 0x22305c, front: 0x22305c, legs: 0x22305c }, britain: { coat: 0x22305c, front: 0x22305c, legs: 0x8d9096 },
+  prussia: { front: 0x18181b }, russia: { front: 0x18181b }, austria: { coat: 0x6b4a30, front: 0x6b4a30 },
+};
 function outfitFor(nation: Nation, kind: FigureKind, look: number): Outfit {
-  const base = { ...(nation === 'france' ? FRANCE : BRITAIN), hair: look };
+  const base = { ...ARMY[nation], hair: look };
   if (kind === 'infantry') return { ...base, ...INFANTRY[nation][look % 3] };
   if (kind === 'mercenary') return { ...base, ...MERCENARIES[nation][look], hair: MERCENARY_HAIR[look], sidearm: true };
   if (kind === 'sabers' || kind === 'cavalryFlag') return { ...base, ...SABERS[nation][look] };
@@ -75,7 +108,7 @@ function outfitFor(nation: Nation, kind: FigureKind, look: number): Outfit {
   if (kind === 'leader') return { ...base, ...GENERAL[nation], hair: 0 };
   if (kind === 'guard') return { ...base, ...GUARD[nation] };
   if (isMusician(kind)) return { ...base, ...BANDSMAN, hair: MUSICIANS.indexOf(kind) + 1 };
-  if (kind === 'crew') return { ...base, coat: 0x22305c, front: 0x22305c, trim: GRENADE_RED, legs: nation === 'france' ? 0x22305c : 0x8d9096, hat: look ? 'covered' : 'shako', hair: look * 3 + 1 };
+  if (kind === 'crew') return { ...base, ...GUNNERS[nation], trim: GRENADE_RED, hat: look ? 'covered' : 'shako', hair: look * 3 + 1 };
   return { ...base, hair: 5 };
 }
 
@@ -204,7 +237,7 @@ function lance(hold: Hold): THREE.BufferGeometry[] {
 function drum(hold: Hold, nation: Nation): THREE.BufferGeometry[] {
   // Slung at the hip and tipped toward the player.
   const shell = [
-    turned([[0.001, -0.17], [0.165, -0.17], [0.172, -0.16], [0.172, 0.16], [0.165, 0.17], [0.001, 0.17]], nation === 'france' ? 0x2a4486 : 0xa3262b, { sides: 20 }),
+    turned([[0.001, -0.17], [0.165, -0.17], [0.172, -0.16], [0.172, 0.16], [0.165, 0.17], [0.001, 0.17]], { france: 0x2a4486, britain: 0xa3262b, prussia: 0xb98a3a, russia: 0x2d5a3a, austria: 0xb98a3a }[nation], { sides: 20 }),
     turned([[0.001, 0.172], [0.158, 0.174]], 0xece4cf, { sides: 20 }),
     ...[-0.155, 0.155].map((y) => hoop([0, y, 0], 0.176, 0.015, GOLD_LACE)),
     ...Array.from({ length: 10 }, (_, i) => {
@@ -408,7 +441,7 @@ const upright = (at: V3, height: number, width: number, color: number) =>
 const visor = (color = 0x0f0f10) => ball([0, 1.715, 0.085], [0.09, 0.011, 0.068], color, 8);
 
 function hatOf(u: Outfit, nation: Nation): THREE.BufferGeometry[] {
-  const top = nation === 'france' ? 0.142 : 0.118;
+  const top = nation === 'britain' ? 0.118 : 0.142;
   const crest = (color: number, size: number) => limb([[0, 1.79, 0.13], [0, 1.95, 0.06], [0, 1.94, -0.08], [0, 1.78, -0.16]], [0.028 * size, 0.05 * size, 0.05 * size, 0.028 * size], color, { rings: 12, flatten: 0.8 });
   const shell = (color: number) => turned([[0.112, 1.68], [0.118, 1.73], [0.108, 1.81], [0.06, 1.87], [0.001, 1.885]], color, { steps: 14, depth: 1.12 });
   switch (u.hat) {
@@ -417,7 +450,7 @@ function hatOf(u: Outfit, nation: Nation): THREE.BufferGeometry[] {
       visor(), hoop([0, 1.725, 0], 0.108, 0.01, BRASS), ball([0, 1.82, 0.108], [0.042, 0.05, 0.018], BRASS, 7),
       // White cords looped across the front.
       limb([[-0.115, 1.89, 0.02], [0, 1.79, 0.128], [0.115, 1.89, 0.02]], [0.009, 0.01, 0.009], LEATHER, { sides: 5, rings: 9 }),
-      ...(nation === 'france' ? [ball([0, 1.99, 0.1], [0.035, 0.035, 0.035], u.plume, 7), upright([0, 2, 0.1], 0.21, 0.034, u.plume)]
+      ...(nation !== 'britain' ? [ball([0, 1.99, 0.1], [0.035, 0.035, 0.035], u.plume, 7), upright([0, 2, 0.1], 0.21, 0.034, u.plume)]
         : [limb([[0.105, 1.9, 0.04], [0.112, 2.0, 0.04]], [0.024, 0.03], u.plume === 0xf3efe4 ? 0xc42a2c : u.plume, { rings: 4 }), limb([[0.112, 2.0, 0.04], [0.112, 2.13, 0.035]], [0.032, 0.012], u.plume, { rings: 4 })]),
     ];
     case 'covered': return [ // a shako in its oilskin cover, with a pompon
@@ -451,13 +484,18 @@ function hatOf(u: Outfit, nation: Nation): THREE.BufferGeometry[] {
       limb([[0, 1.93, 0.13], [0, 2.05, 0.03], [0, 1.99, -0.12], [0, 1.7, -0.23], [0, 1.44, -0.24]], [0.035, 0.055, 0.055, 0.045, 0.01], 0x9c1f28, { rings: 14, flatten: 0.75 }),
       upright([0.13, 1.78, 0], 0.32, 0.034, 0xf3efe4), ball([0, 1.79, 0.13], [0.04, 0.045, 0.016], BRASS, 7),
     ];
+    case 'mitre': return [ // a tall brass plate in front of a red cloth cap
+      turned([[0.106, 1.69], [0.112, 1.75], [0.09, 1.9], [0.045, 2.03], [0.001, 2.07]], u.plume, { steps: 14 }),
+      limb([[0, 1.7, 0.075], [0, 1.8, 0.09], [0, 1.95, 0.066], [0, 2.09, 0.026], [0, 2.13, 0.012]], [0.1, 0.112, 0.088, 0.036, 0.008], BRASS, { sides: 16, rings: 14, flatten: 0.3 }),
+      hoop([0, 1.715, 0], 0.108, 0.018, u.trim), ball([0, 2.14, 0.01], [0.026, 0.026, 0.026], 0xf3efe4, 6),
+    ];
     case 'bicorne': {
       const lace = (z: number) => limb([[-0.3, 1.745, z], [-0.15, 1.89, z * 1.2], [0, 1.955, z * 1.3], [0.15, 1.89, z * 1.2], [0.3, 1.745, z]], [0.008, 0.013, 0.013, 0.013, 0.008], BRASS, { sides: 5, rings: 14 });
       const across = [
         ball([0, 1.745, 0], [0.118, 0.08, 0.122], 0x17161a, 10),
         limb([[-0.3, 1.735, 0], [-0.15, 1.8, 0], [0, 1.83, 0], [0.15, 1.8, 0], [0.3, 1.735, 0]], [0.03, 0.085, 0.112, 0.085, 0.03], 0x17161a, { sides: 12, rings: 14, flatten: 0.72 }),
         lace(0.05), lace(-0.05),
-        ball([0.03, 1.85, 0.09], [0.03, 0.03, 0.012], nation === 'france' ? GRENADE_RED : 0x111114, 7), ball([0.03, 1.85, 0.097], [0.016, 0.016, 0.01], 0xf3efe4, 6),
+        ball([0.03, 1.85, 0.09], [0.03, 0.03, 0.012], { france: GRENADE_RED, britain: 0x111114, prussia: 0x111114, russia: 0xe07a2a, austria: 0xe0b040 }[nation], 7), ball([0.03, 1.85, 0.097], [0.016, 0.016, 0.01], 0xf3efe4, 6),
         // White ostrich feathers along the top.
         limb([[-0.24, 1.81, 0], [-0.1, 1.91, 0], [0.1, 1.91, 0], [0.24, 1.81, 0]], [0.02, 0.036, 0.036, 0.02], u.plume, { rings: 10 }),
       ];
@@ -551,7 +589,7 @@ export function sculptHorse(nation: Nation, kind: FigureKind, look = 0): THREE.B
 
 /** A bronze field gun on its carriage. The muzzle points along +z. */
 export function sculptGun(nation: Nation): THREE.BufferGeometry {
-  const paintwork = nation === 'france' ? 0x5d6b46 : 0x6c7682;
+  const paintwork = { france: 0x5d6b46, britain: 0x6c7682, prussia: 0x6f8ea3, russia: 0x3d5e3c, austria: 0xb8923e }[nation];
   const iron = 0x2c2c30;
   const barrel = [
     turned([[0.001, -0.98], [0.055, -0.96], [0.06, -0.9], [0.045, -0.87], [0.16, -0.82], [0.172, -0.78], [0.16, -0.74], [0.15, -0.2], [0.162, -0.16], [0.15, -0.12], [0.125, 0.75], [0.14, 0.8], [0.155, 0.9], [0.13, 0.95], [0.075, 0.95], [0.07, 0.7]], BRONZE, { sides: 22 }),

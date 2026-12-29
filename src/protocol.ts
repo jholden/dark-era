@@ -2,8 +2,10 @@ import type { Difficulty } from './ai';
 import type { MapId, Point } from './map';
 import type { Command, Loadout, Role, Shot, Side, Soldier, UnitType } from './sim';
 
-export type Nation = 'france' | 'britain';
-export const NATIONS: Record<Nation, { name: string }> = { france: { name: 'France' }, britain: { name: 'Britain' } };
+export const NATIONS = {
+  france: { name: 'France' }, britain: { name: 'Britain' }, prussia: { name: 'Prussia' }, russia: { name: 'Russia' }, austria: { name: 'Austria' },
+};
+export type Nation = keyof typeof NATIONS;
 
 /** What never changes about a man. Sent once, the first time a player sees him. */
 export interface Recruit { id: number; side: Side; type: UnitType; role: Role; regiment: number; height: number }
@@ -22,6 +24,8 @@ export interface BattleView {
   countdown: number;
   time: number;
   health: number; // your general's, from 0 to 1
+  morale: number; // your army's, from 0 to 1
+  reserves: number; // legions you can still call in
   winner: Side | null;
   reason: string;
 }
@@ -29,7 +33,8 @@ export interface BattleView {
 export type ClientMessage =
   | { type: 'chooseMap'; map: MapId }
   | { type: 'addComputer'; difficulty: Difficulty }
-  | { type: 'ready'; nation: Nation; loadout: Loadout }
+  | { type: 'ready'; nation: Nation; loadout: Loadout; reserves: Loadout }
+  | { type: 'surrender' }
   | { type: 'command'; ids: number[]; command: Command }
   | { type: 'rematch' };
 

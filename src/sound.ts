@@ -1,11 +1,11 @@
-// Sword clashes, musket drill, the bands and the victory fanfare are recordings from public/audio; everything else is synthesized here.
+// Shouted orders, sword clashes, musket drill, horns, drums and bands are recordings from public/audio; everything else is synthesized here.
 import { Music } from './music';
 import { NATIONS, type Nation } from './protocol';
 
 const HEARING = 75;
 const BAND_HEARING = 85;
 const MOST_VOICES = 34;
-const CLASHES = 16, SCRAPES = 4, DRILLS = 6;
+const CLASHES = 16, SCRAPES = 4, DRILLS = 6, SHOUTS = 3;
 /** Each nation's band has its own march, with brass and drums recorded separately. */
 type Stems = Record<'brass' | 'drums', { source: AudioBufferSourceNode; gain: GainNode; pan: StereoPannerNode }>;
 export interface PlayingBand { nation: Nation; x: number; z: number; brass: boolean; drums: boolean }
@@ -15,7 +15,6 @@ export class Sound {
   private master!: GainNode;
   private effects!: GainNode;
   private noise!: AudioBuffer;
-  private hall!: ConvolverNode;
   private music: Music | null = null;
   private readonly recordings = new Map<string, AudioBuffer>();
   private readonly bands = new Map<Nation, Stems>();
@@ -24,12 +23,19 @@ export class Sound {
   private nextStep = 0;
   private nextBird = 0;
   muted = false;
+  /** Silences the battlefield, for the battles behind the menus. */
+  quiet = false;
   /** Where the camera looks and how far away it is. Sounds fade with distance from here. */
   ear = { x: 0, z: 0, zoom: 50 };
 
   /** Browsers only allow sound after a click, so call this from one. */
   start() {
-    if (this.context) return void this.context.resume();
+    if (this.context) {
+      if (this.context.state === 'running') return;
+      void this.context.resume();
+      if (this.wantsMusic) this.music?.play();
+      return;
+    }
     const context = new AudioContext();
     this.context = context;
     this.master = context.createGain();
@@ -44,24 +50,16 @@ export class Sound {
     this.effects = context.createGain();
     this.effects.gain.value = this.levels.effects;
     this.effects.connect(this.master);
-    // Echoes of a large open space.
-    const echo = context.createBuffer(2, context.sampleRate * 2.6, context.sampleRate);
-    for (const channel of [0, 1]) {
-      const wave = echo.getChannelData(channel);
-      for (let i = 0; i < wave.length; i++) wave[i] = (Math.random() * 2 - 1) * (1 - i / wave.length) ** 3.2;
-    }
-    this.hall = context.createConvolver();
-    this.hall.buffer = echo;
-    this.hall.connect(this.effects);
     this.breeze(context);
     const names = [
       ...Array.from({ length: CLASHES }, (_, i) => `clash-${i + 1}`), ...Array.from({ length: SCRAPES }, (_, i) => `scrape-${i + 1}`),
       ...(['ready', 'aim'] as const).flatMap((step) => Array.from({ length: DRILLS }, (_, i) => `${step}-${i + 1}`)),
-      'victory', 'cheer',
+      'victory', 'cheer', 'horn', 'beat', 'order-roll',
+      ...(['march', 'fire', 'charge'] as const).flatMap((order) => Array.from({ length: SHOUTS }, (_, i) => `order-${order}-${i + 1}`)),
       ...Object.keys(NATIONS).flatMap((nation) => [`band-${nation}-brass`, `band-${nation}-drums`]),
     ];
     for (const name of names) void this.record(context, name);
-    this.music = new Music(context, this.master, echo, this.noise);
+    this.music = new Music(context, this.master);
     this.music.setLevel(this.levels.music);
     if (this.wantsMusic) this.music.play();
   }
@@ -80,10 +78,9 @@ export class Sound {
     this.music?.setLevel(music);
   }
 
-  toggle(): boolean {
+  toggle() {
     this.muted = !this.muted;
     if (this.context) this.master.gain.setTargetAtTime(this.muted ? 0 : 0.85, this.context.currentTime, 0.05);
-    return this.muted;
   }
 
   private async record(context: AudioContext, name: string) {
@@ -114,7 +111,7 @@ export class Sound {
   /** An output placed on the battlefield, or null if it's too far away to hear or too much is playing. */
   private at(x: number, z: number, loudness: number, seconds: number, delay = 0): { out: AudioNode; when: number; far: number } | null {
     const context = this.context;
-    if (!context || this.muted || context.state !== 'running' || this.voices >= MOST_VOICES) return null;
+    if (!context || this.muted || this.quiet || context.state !== 'running' || this.voices >= MOST_VOICES) return null;
     const far = Math.hypot(x - this.ear.x, z - this.ear.z) / HEARING;
     if (far > 1) return null;
     const gain = context.createGain();
@@ -234,82 +231,29 @@ export class Sound {
     if (!v) return;
     for (const t of [0, 0.12]) this.burst(v.out, v.when + t, 0.09, 'bandpass', 3000, 5200, 0.7, 7);
   }
-  /** A great war horn: stacked brass that swells, holds and falls away. */
-  horn() {
-    const context = this.context;
-    if (!context || this.muted) return;
-    const start = context.currentTime + 0.03;
-    const throat = context.createBiquadFilter();
-    throat.type = 'lowpass';
-    throat.Q.value = 1.1;
-    const level = context.createGain();
-    level.gain.value = 0;
-    throat.connect(level);
-    level.connect(this.effects);
-    level.connect(this.hall);
-    for (const [at, pitch, length] of [[0, 87.3, 1.05], [1.15, 116.5, 2.9]]) {
-      level.gain.setValueAtTime(0.0001, start + at);
-      level.gain.exponentialRampToValueAtTime(0.3, start + at + 0.16);
-      level.gain.setValueAtTime(0.32, start + at + length * 0.7);
-      level.gain.exponentialRampToValueAtTime(0.0001, start + at + length);
-      throat.frequency.setValueAtTime(220, start + at);
-      throat.frequency.exponentialRampToValueAtTime(1500, start + at + 0.28);
-      throat.frequency.exponentialRampToValueAtTime(500, start + at + length);
-      for (const [ratio, share, detune] of [[1, 0.6, -7], [1, 0.6, 8], [1.5, 0.34, 3], [2, 0.36, -4], [3, 0.14, 5]]) {
-        const pipe = context.createOscillator(), share_ = context.createGain();
-        pipe.type = 'sawtooth';
-        pipe.frequency.setValueAtTime(pitch * ratio * 0.965, start + at);
-        pipe.frequency.exponentialRampToValueAtTime(pitch * ratio, start + at + 0.14);
-        pipe.detune.value = detune;
-        share_.gain.value = share;
-        pipe.connect(share_).connect(throat);
-        pipe.start(start + at);
-        pipe.stop(start + at + length);
-      }
-    }
-  }
+  /** The horn that opens a battle. */
+  horn() { this.announce('horn', 0.8); }
   /** Horns, trumpets and drums, with the whole army roaring behind them. */
   victory() {
-    const context = this.context;
-    if (!context) return;
-    for (const [name, level, delay] of [['victory', 0.95, 0], ['cheer', 0.5, 2.6], ['cheer', 0.6, 8]] as const) {
-      const recording = this.recordings.get(name);
-      if (!recording) continue; // still loading
-      const source = context.createBufferSource(), gain = context.createGain();
-      source.buffer = recording;
-      gain.gain.value = level;
-      source.connect(gain).connect(this.effects);
-      source.start(context.currentTime + delay);
-    }
+    this.announce('victory', 0.95);
+    this.announce('cheer', 0.5, 2.6);
+    this.announce('cheer', 0.6, 8);
   }
   /** One beat of the countdown. */
-  beat() { this.drum([0, 0.12]); }
-  /** A roar from the ranks as they break into a charge. */
-  charge(x: number, z: number) {
-    for (let i = 0; i < 7; i++) {
-      const v = this.at(x, z, 0.3, 1.7, Math.random() * 0.25);
-      if (!v) return;
-      const mouth = this.context!.createBiquadFilter();
-      mouth.type = 'bandpass';
-      mouth.Q.value = 1.3;
-      mouth.frequency.setValueAtTime(480, v.when);
-      mouth.frequency.exponentialRampToValueAtTime(950, v.when + 0.35);
-      mouth.connect(v.out);
-      const pitch = 120 + Math.random() * 90;
-      this.tone(mouth, v.when, 1.2 + Math.random() * 0.4, 'sawtooth', pitch, pitch * 1.28, 0.4);
-    }
-    const v = this.at(x, z, 0.12, 1.6);
-    if (v) this.burst(v.out, v.when, 1.5, 'bandpass', 700, 1300, 0.7, 0.7);
+  beat() { this.announce('beat', 0.8); }
+  /** The shouted order, or the drum, that passes your order to the men. */
+  order(kind: 'march' | 'fire' | 'charge' | 'roll') {
+    this.announce(kind === 'roll' ? 'order-roll' : `order-${kind}-${1 + Math.floor(Math.random() * SHOUTS)}`, { march: 0.75, fire: 0.8, charge: 0.65, roll: 0.45 }[kind]);
   }
-
-  /** Drum taps that answer your orders. */
-  drum(beats: number[]) {
-    const v = this.at(this.ear.x, this.ear.z, 0.4, 1.2);
-    if (!v) return;
-    for (const beat of beats) {
-      this.burst(v.out, v.when + beat, 0.11, 'highpass', 1700, 1100, 0.45);
-      this.tone(v.out, v.when + beat, 0.12, 'sine', 215, 130, 0.8);
-    }
+  /** Plays a recording that belongs to no place on the field. */
+  private announce(name: string, level: number, delay = 0) {
+    const recording = this.recordings.get(name);
+    if (!this.context || !recording) return; // still loading
+    const source = this.context.createBufferSource(), gain = this.context.createGain();
+    source.buffer = recording;
+    gain.gain.value = level;
+    source.connect(gain).connect(this.effects);
+    source.start(this.context.currentTime + delay);
   }
   /** Keeps each band's march playing from where the band is. Call every frame with those in sight. */
   playBands(playing: PlayingBand[]) {

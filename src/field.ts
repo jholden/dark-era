@@ -17,6 +17,10 @@ const NEAREST = 8, FARTHEST = 85;
 const CLOSE_UP = 19; // nearer than this, figures are drawn in full detail
 const NOBODY = new Set<number>();
 const EDGE = 12;
+/** How fast time runs behind the menus. */
+export const SLOW_MOTION = 0.22;
+/** A camera move behind the menus: from the first of each pair to the second. */
+export interface ScenicShot { sky: keyof typeof SKIES; from: Point; to: Point; zoom: [number, number]; turn: [number, number]; level: [number, number] }
 const FANFARE_SECONDS = 10; // the bands wait for it to end
 const SALUTE = { from: 3.5, until: 15 }; // when the victors fire into the air
 /** On automatic, these are tried in order until the game runs smoothly on this computer. */
@@ -41,12 +45,14 @@ export class Field {
   private readonly landscapes = new Map<MapId, Landscape>();
   private landscape!: Landscape;
   private side: Side = 'west';
-  private orbit = 0; // turns the camera on the title screen
-  private scenic = false;
+  private scenic: ScenicShot | null = null;
+  /** How far through the camera move the title screen is, from 0 to 1. */
+  scenicProgress = 0;
+  private clock = 0; // runs slowly behind the menus
   private snowy = false;
   private finale: { seconds: number; nextShot: number; winner: Side } | null = null;
   private nextSculpt = 0;
-  private readonly dawn = dawnSky();
+  private readonly skies = new Map<keyof typeof SKIES, THREE.Texture>();
   private mist = new THREE.Color();
   private automatic = true;
   private readonly raycaster = new THREE.Raycaster();
@@ -132,11 +138,19 @@ export class Field {
     this.focus = { x: p.x, z: p.z };
     if (zoom) this.zoom = this.zoomGoal = zoom;
   }
-  /** Slowly circles the scene, for the title screen. */
-  setScenic(on: boolean) {
-    this.scenic = on;
-    this.orbit = 0;
+  /** Follows a slow camera move, for the title screen, or gives the camera back. */
+  setScenic(shot: ScenicShot | null) {
+    this.scenic = shot;
+    this.scenicProgress = 0;
+    this.sound.quiet = shot !== null;
     this.showSky();
+  }
+  /** Sculpts a nation's army little by little, before it is needed. */
+  prepare(nation: Nation) { this.army.prepare(nation); }
+  /** Moves the men and smoke on without drawing them. */
+  catchUp(dt: number) {
+    this.army.animate(dt, NOBODY, true, null);
+    this.smoke.animate(dt, this.renderer.domElement.height, FIELD_OF_VIEW);
   }
   /** The end of the battle: the camera circles a general while the victors cheer and the beaten run. */
   celebrate(winner: Side, side: Side) {
@@ -165,11 +179,17 @@ export class Field {
   }
   private showSky() {
     const { snowy } = this;
-    this.sun.color.set(this.scenic ? 0xff9a4a : snowy ? 0xfff0dc : 0xffdfae);
-    this.sun.intensity = this.scenic ? 4.2 : snowy ? 2.3 : 3.3;
-    this.sky.intensity = this.scenic ? 0.5 : snowy ? 0.95 : 1.05;
-    this.scene.background = this.scenic ? this.dawn : this.mist;
-    this.fog.setMist(this.scenic ? new THREE.Color(DAWN_HORIZON) : this.mist);
+    const sky = this.scenic && SKIES[this.scenic.sky];
+    this.sun.color.set(sky ? sky.sun : snowy ? 0xfff0dc : 0xffdfae);
+    this.sun.intensity = sky ? sky.sunlight : snowy ? 2.3 : 3.3;
+    this.sky.intensity = sky ? sky.daylight : snowy ? 0.95 : 1.05;
+    this.scene.background = sky ? this.paintSky(this.scenic!.sky) : this.mist;
+    this.fog.setMist(sky ? new THREE.Color(sky.horizon) : this.mist);
+  }
+  private paintSky(name: keyof typeof SKIES): THREE.Texture {
+    let painted = this.skies.get(name);
+    if (!painted) this.skies.set(name, painted = skyTexture(SKIES[name]));
+    return painted;
   }
   zoomBy(wheelDelta: number) {
     this.zoomGoal = THREE.MathUtils.clamp(this.zoomGoal * Math.exp(wheelDelta * 0.0012), NEAREST, FARTHEST);
@@ -212,11 +232,10 @@ export class Field {
       if (fallen) this.sound.fall(fallen.x, fallen.z, isMounted(fallen.recruit.type));
     }
     for (const at of view.clashes) this.sound.clash(at.x, at.z);
-    let clicks = 0, cheered = false;
+    let clicks = 0;
     for (const f of this.mine(side)) {
       const last = before.get(f.recruit.id);
       if (!last || last === f.pose || clicks > 3) continue;
-      if (f.pose === 'charge' && !cheered) { this.sound.charge(f.x, f.z); cheered = true; }
       if (f.pose === 'ready' || f.pose === 'aim') { this.sound.drill(f.x, f.z, f.pose); clicks++; }
       if (f.pose === 'reload') { this.sound.ramrod(f.x, f.z); clicks++; }
     }
@@ -230,7 +249,9 @@ export class Field {
   render(dt: number, time: number, selected: Set<number>, pan: Point) {
     this.keepSmooth(dt);
     dt = Math.min(dt, 0.1);
-    blow(time, dt);
+    const pace = dt * (this.scenic ? SLOW_MOTION : 1);
+    this.clock += pace;
+    blow(this.clock, pace);
     this.zoom += (this.zoomGoal - this.zoom) * (1 - Math.exp(-dt * 10));
     if (this.finale) {
       this.salute(this.finale, dt);
@@ -241,14 +262,19 @@ export class Field {
     this.focus.z = THREE.MathUtils.clamp(this.focus.z + pan.z * speed * dt, -MAP.halfDepth, MAP.halfDepth);
     // Lower the camera as it comes closer, to look along the ranks rather than down on hats.
     const tilt = THREE.MathUtils.degToRad(THREE.MathUtils.mapLinear(Math.sqrt(this.zoom), Math.sqrt(NEAREST), Math.sqrt(FARTHEST), 24, 60));
+    if (this.scenic) {
+      const { from, to, zoom } = this.scenic, along = this.scenicProgress;
+      this.lookAt({ x: from.x + (to.x - from.x) * along, z: from.z + (to.z - from.z) * along }, zoom[0] + (zoom[1] - zoom[0]) * along);
+    }
     const height = groundHeight(this.focus.x, this.focus.z) + 1;
-    if (this.scenic) this.orbit += dt;
     const settled = this.finale ? 1 - Math.exp(-this.finale.seconds * 0.8) : 0; // eases into the closing shot
-    const level = this.scenic ? 0.05 + 0.03 * Math.sin(this.orbit * 0.05) : tilt + (0.42 - tilt) * settled;
-    const turn = this.scenic ? 0.85 + Math.sin(this.orbit * 0.045) * 0.28 : this.finale ? this.finale.seconds * 0.14 * settled : 0;
+    const along = this.scenicProgress, between = ([from, to]: [number, number]) => from + (to - from) * along;
+    const level = this.scenic ? between(this.scenic.level) : tilt + (0.42 - tilt) * settled;
+    const turn = this.scenic ? between(this.scenic.turn) : this.finale ? this.finale.seconds * 0.14 * settled : 0;
     this.camera.position.set(
       this.focus.x + Math.sin(turn) * Math.cos(level) * this.zoom, height + Math.sin(level) * this.zoom, this.focus.z + Math.cos(turn) * Math.cos(level) * this.zoom,
     );
+    this.camera.position.y = Math.max(this.camera.position.y, groundHeight(this.camera.position.x, this.camera.position.z) + 0.9);
     this.camera.lookAt(this.focus.x, height, this.focus.z);
     this.camera.updateMatrixWorld();
     this.aimSun();
@@ -256,19 +282,19 @@ export class Field {
     // Several updates can arrive between two frames; the fog only needs the latest.
     if (this.lookout) this.fog.look(this.lookout === 'everywhere' ? null : this.living().filter((f) => f.recruit.side === this.lookout && f.recruit.role !== 'gun').map((f) => ({ x: f.toX, z: f.toZ })));
     this.lookout = null;
-    this.fog.animate(dt);
+    this.fog.animate(pace);
     if (time > this.nextSculpt) {
       this.army.prepareOne();
       this.nextSculpt = time + 0.25;
     }
-    this.army.animate(dt, this.scenic ? NOBODY : selected, this.zoom < CLOSE_UP, this.scenic ? null : this.side);
+    this.army.animate(pace, this.scenic ? NOBODY : selected, this.zoom < CLOSE_UP, this.scenic ? null : this.side);
     if (this.landscape.snowfall) {
       const { focus, box, pixels } = (this.landscape.snowfall.material as THREE.ShaderMaterial).uniforms;
       focus.value.set(this.focus.x, height + this.zoom * 0.25, this.focus.z + this.zoom * 0.35);
       box.value = Math.max(16, this.zoom * 1.3);
       pixels.value = this.renderer.domElement.height;
     }
-    this.smoke.animate(dt, this.renderer.domElement.height, FIELD_OF_VIEW);
+    this.smoke.animate(pace, this.renderer.domElement.height, FIELD_OF_VIEW);
     this.sound.ear = { ...this.focus, zoom: this.zoom };
     const walkers = this.living().filter((f) => f.speed > 1.2 && Math.hypot(f.x - this.focus.x, f.z - this.focus.z) < 40);
     this.sound.footsteps(time, walkers.map((f) => ({ x: f.x, z: f.z, mounted: isMounted(f.recruit.type) })));
@@ -292,8 +318,8 @@ export class Field {
     const reach = Math.min(95, 14 + this.zoom * 1.05);
     const step = (reach * 2) / 2048 * 8; // move in steps so shadow edges don't shimmer
     const x = Math.round(this.focus.x / step) * step, z = Math.round((this.focus.z - this.zoom * 0.12) / step) * step;
-    // The title screen has the sun low behind the figures, so they stand dark against the dawn.
-    if (this.scenic) this.sun.position.set(x - 78, 19, z - 40);
+    // The title screen has the sun low and across from the camera, so the figures stand out against the sky.
+    if (this.scenic) this.sun.position.set(x - Math.sin(this.scenic.turn[0] + 1.15) * 82, 34, z - Math.cos(this.scenic.turn[0] + 1.15) * 82);
     else this.sun.position.set(x - 48, 62, z + 26);
     this.sun.target.position.set(x, 0, z);
     const camera = this.sun.shadow.camera;
@@ -351,13 +377,17 @@ function blowFrom(view: BattleView, f: Figure): Blow | null {
   return null;
 }
 
-const DAWN_HORIZON = '#eba65a';
-/** A smoky red dawn for the title screen. */
-function dawnSky(): THREE.Texture {
+interface Sky { bands: [number, string][]; horizon: string; sun: number; sunlight: number; daylight: number }
+const SKIES = {
+  dawn: { bands: [[0, '#1a2233'], [0.16, '#4a3a4a'], [0.27, '#a85a3c']], horizon: '#eba65a', sun: 0xff9a4a, sunlight: 5.6, daylight: 1.35 },
+  storm: { bands: [[0, '#1b2128'], [0.18, '#333c45'], [0.3, '#5f6a70']], horizon: '#939d9c', sun: 0xdfe6ea, sunlight: 4.2, daylight: 1.7 },
+  dusk: { bands: [[0, '#141a2c'], [0.16, '#33304c'], [0.28, '#7d4a5c']], horizon: '#c98a7c', sun: 0xffa07a, sunlight: 4.6, daylight: 1.35 },
+} satisfies Record<string, Sky>;
+function skyTexture({ bands, horizon }: Sky): THREE.Texture {
   const canvas = Object.assign(document.createElement('canvas'), { width: 4, height: 512 });
   const pen = canvas.getContext('2d')!;
   const sky = pen.createLinearGradient(0, 0, 0, 512);
-  for (const [at, color] of [[0, '#1a2233'], [0.16, '#4a3a4a'], [0.27, '#a85a3c'], [0.36, DAWN_HORIZON], [1, DAWN_HORIZON]] as const) sky.addColorStop(at, color);
+  for (const [at, color] of [...bands, [0.4, horizon], [1, horizon]] as const) sky.addColorStop(at, color);
   pen.fillStyle = sky;
   pen.fillRect(0, 0, 4, 512);
   const texture = new THREE.CanvasTexture(canvas);

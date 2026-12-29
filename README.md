@@ -1,6 +1,6 @@
 # Dark Era
 
-A Napoleonic real-time tactics game for Mac and Windows. You are a general on the field with your army. Fill eight slots with infantry, mercenaries, cavalry, artillery or a band, then kill the enemy general before he kills you, against the computer or a friend.
+A Napoleonic real-time tactics game for Mac and Windows. You are a general on the field with your army. Lead France, Britain, Prussia, Russia or Austria. Fill eight slots with infantry, mercenaries, cavalry, artillery or a band, choose four more legions as reinforcements, then kill the enemy general before he kills you, against the computer or a friend.
 
 ## Run from source
 
@@ -24,6 +24,7 @@ To play a friend on the same network, one player sends the invite shown in the l
 | Fire at will on or off | V |
 | Charge with bayonets, swords or lances | B |
 | Line, column, square | L, C, Q |
+| Call in your reinforcements, once | G |
 | Find yourself | Space |
 | Stop | S |
 | Sound on or off | M |
@@ -32,6 +33,10 @@ To play a friend on the same network, one player sends the invite shown in the l
 
 - **Hills:** men on high ground see farther, shoot and strike better, and are harder to hit from below. Marching uphill is slow.
 - **Woods:** men among the trees are harder to hit and harder to spot, but horses and guns move slowly.
+
+## Morale
+
+A legion loses heart as its men fall and runs when it has none left. Killing enemies and hearing a band raise it. The bar at the top shows the whole army; legions that are destroyed or running count as nothing.
 
 ## Build the installers
 
@@ -51,12 +56,14 @@ The apps are not signed with a paid developer certificate, so Mac and Windows wa
 - `src/protocol.ts`: messages between game and server, and the nations.
 - `server/`: matches, the authoritative battle loop, and what each player is allowed to see.
 - `src/main.ts`: title screen, settings, lobby, selection and orders.
+- `src/title.ts`: the five battles behind the menus.
+- `src/icons.ts`: the drawings on the order buttons.
 - `src/portraits.ts`: the pictures in the army slots.
 - `src/field.ts`: camera, light and automatic quality.
 - `src/figures.ts`, `src/shapes.ts`, `src/army.ts`: sculpting and animating the men, horses and guns.
 - `src/horse.ts`: the horse's body and its walk, trot and gallop.
 - `src/flags.ts`, `src/landscape.ts`, `src/fog.ts`, `src/smoke.ts`: flags and wind, forest, fog of war, powder smoke.
-- `src/sound.ts`, `src/music.ts`: every sound and the title music, synthesized in code.
+- `src/sound.ts`, `src/music.ts`: sounds and the title music.
 - `build/icon.png`, `public/icon.png`: the app icon.
 - `electron/main.ts`: the desktop window, which runs the server inside the app.
 
@@ -68,4 +75,6 @@ Everything in `public/audio` comes from public domain (CC0) sources:
 - Victory cheer: "Male Grunt/Yelling Sounds" (OpenGameArt), layered into a crowd. The fanfare uses the same instrument recordings as the bands.
 - Musket drill: layered from "RPG Audio" by Kenney, "100 CC0 metal and wood SFX" (OpenGameArt) and the Weapons and Apparel library above.
 - Bands: played with recorded trumpets, horns, trombone and drums from VSCO 2 Community Edition by Versilian Studios.
-- Marches: "The British Grenadiers" (traditional) and "La Marseillaise" (Rouget de Lisle, 1792).
+- Marches: "The British Grenadiers" (traditional), "La Marseillaise" (Rouget de Lisle, 1792), "Heil dir im Siegerkranz" (Prussia's royal anthem from 1795), "Gott erhalte Franz den Kaiser" (Haydn, 1797) and "Slava" (Russian traditional, printed 1790).
+- Shouted orders: "Fire!" from "Female RPG Voice Starter Pack", lowered in pitch; "March!" from "Orc Voice" (both OpenGameArt).
+- Title music: the Allegretto of Beethoven's Seventh Symphony, 1812. Played from the Mutopia Project's public domain score with the recorded instruments of GeneralUser GS by S. Christian Collins, whose license allows any use in music.

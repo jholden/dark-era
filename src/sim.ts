@@ -44,12 +44,14 @@ export interface Soldier extends Point {
 
 export interface Regiment { id: number; side: Side; type: UnitType; size: number; morale: number; routing: boolean; calmFor: number }
 
+/** Orders that carry no details. */
+export const PLAIN_ORDERS = ['stop', 'ready', 'aim', 'fire', 'reload', 'charge', 'reinforce'] as const;
 export type Command =
   | { kind: 'move'; x: number; z: number }
   | { kind: 'attack'; regiment: number }
   | { kind: 'form'; formation: Formation }
   | { kind: 'atWill'; on: boolean }
-  | { kind: 'stop' | 'ready' | 'aim' | 'fire' | 'reload' | 'charge' };
+  | { kind: (typeof PLAIN_ORDERS)[number] };
 
 export interface Shot { from: number; kind: 'musket' | 'cannon'; x: number; z: number; heading: number; reach: number }
 export interface Events { shots: Shot[]; deaths: number[]; clashes: Point[] }
@@ -60,6 +62,8 @@ export interface Battle {
   /** Ids of the enemies each side can see right now. */
   seen: Record<Side, Set<number>>;
   ground: Ground;
+  /** Legions each side has still to call in. */
+  reserves: Record<Side, SlotType[]>;
   countdown: number; // seconds until the horn sounds and the armies may move
   time: number; // seconds fought
   leaders: Partial<Record<Side, Soldier>>;
@@ -70,6 +74,8 @@ export interface Battle {
 
 export const SLOTS = 8;
 export const MOST_BATTERIES = 2;
+export const RESERVE_SLOTS = 4; // legions that can be called in later, all at once
+export const MOST_RESERVE_BATTERIES = 1;
 export const COUNTDOWN_SECONDS = 5;
 export const LEADER_HP = 16;
 /** Where each army starts from: opposite corners of the map. */
@@ -82,7 +88,7 @@ export const DRILL_SECONDS = 0.7; // to go from marching to ready, and from read
 // Distances are in map units (a man is about 1.8 tall), speeds in units per second.
 export const STATS = {
   infantry: { men: 24, hp: 1, speed: 2.4, range: 28, minRange: 0, reload: RELOAD_SECONDS, spacing: 0.95, reach: 1.7, strike: 1.4 },
-  mercenaries: { men: 12, hp: 2, speed: 3.3, range: 28, minRange: 0, reload: 3, spacing: 1.05, reach: 1.8, strike: 1.1 },
+  mercenaries: { men: 12, hp: 2, speed: 2.9, range: 28, minRange: 0, reload: 3, spacing: 1.05, reach: 1.8, strike: 1.1 },
   sabers: { men: 12, hp: 2, speed: 6.5, range: 0, minRange: 0, reload: 0, spacing: 2.1, reach: 2.4, strike: 0.9 },
   lancers: { men: 12, hp: 2, speed: 6.8, range: 0, minRange: 0, reload: 0, spacing: 2.1, reach: 3.4, strike: 1.5 },
   artillery: { men: 8, hp: 1, speed: 1.9, range: 65, minRange: 8, reload: 6, spacing: 1, reach: 1.5, strike: 1.4 },
@@ -99,6 +105,8 @@ const BAND_LEAST_MEN = 3; // fewer than this can't keep playing
 const BAND_MARCH = 1.2; // marching speed on foot
 const BAND_STEADY = 0.6; // share of the usual morale lost when a man falls
 const BAND_RECOVERY = 2; // how much faster morale returns
+const BAND_CHEER = 0.8; // morale gained each second, even in the thick of it
+const TRIUMPH = 55; // morale shared out when an enemy falls to a legion of one man, and less for larger ones
 const GUNS_PER_BATTERY = 2;
 const GUN_SPACING = 6;
 const FIRING_ARC = Math.PI / 3; // to each side of straight ahead
@@ -113,7 +121,7 @@ const WOODS_COVER = 0.6; // share of shots that still hit a man among the trees
 const WOODS_RIDING = 0.55, WOODS_HAULING = 0.6; // speed of horses and guns among the trees
 const RALLY_MORALE = 45;
 const RALLY_DISTANCE = 30;
-const CHARGE_SPEED = { foot: 2.3, horse: 1.75 };
+const CHARGE_SPEED = { foot: 1.6, horse: 1.35 };
 const FLEEING_SPEED = 1.9;
 const FULL_TILT = 0.7; // seconds of running before a charge hits at full force
 const GUARD_ZONE = 11; // bodyguards take on anyone this close to their general
@@ -125,12 +133,12 @@ const DRILL_ORDER: Drill[] = ['march', 'ready', 'aim'];
 export const otherSide = (side: Side): Side => (side === 'west' ? 'east' : 'west');
 export const hasGun = (s: Soldier) => s.role === 'gun' || (isMusketeer(s.type) && s.role === 'soldier');
 
-export function isValidLoadout(value: unknown): value is Loadout {
-  return Array.isArray(value) && value.length === SLOTS
-    && value.every((slot) => slot === null || SLOT_TYPES.includes(slot))
-    && value.some((slot) => slot !== null)
-    && value.filter((slot) => slot === 'artillery').length <= MOST_BATTERIES;
-}
+const fitsSlots = (value: unknown, slots: number, batteries: number): value is Loadout =>
+  Array.isArray(value) && value.length === slots && value.every((slot) => slot === null || SLOT_TYPES.includes(slot))
+  && value.filter((slot) => slot === 'artillery').length <= batteries;
+export const isValidLoadout = (value: unknown): value is Loadout => fitsSlots(value, SLOTS, MOST_BATTERIES) && value.some((slot) => slot !== null);
+/** Reserves may be left empty. */
+export const areValidReserves = (value: unknown): value is Loadout => fitsSlots(value, RESERVE_SLOTS, MOST_RESERVE_BATTERIES);
 
 // --- Setting up
 
@@ -143,38 +151,43 @@ const DEPLOYMENT: { types: SlotType[]; abreast: number; width: number; depth: nu
 export function emptyBattle(seed = 1, map: MapId = 'forest'): Battle {
   return {
     soldiers: [], regiments: new Map(), seen: { west: new Set(), east: new Set() }, ground: groundOf(map),
-    countdown: 0, time: 0, leaders: {}, winner: null, reason: '', random: randomFrom(seed),
+    reserves: { west: [], east: [] }, countdown: 0, time: 0, leaders: {}, winner: null, reason: '', random: randomFrom(seed),
   };
 }
 
-export function createBattle(loadouts: Record<Side, Loadout>, seed = 1, map: MapId = 'forest'): Battle {
+export function createBattle(loadouts: Record<Side, Loadout>, seed = 1, map: MapId = 'forest', reserves?: Record<Side, Loadout>): Battle {
   const battle = emptyBattle(seed, map);
   battle.countdown = COUNTDOWN_SECONDS;
   for (const side of ['west', 'east'] as const) {
-    // Each army waits in its own corner of the forest, facing the middle of the map.
-    const toCorner = { x: CORNER[side].x / CORNER_DISTANCE, z: CORNER[side].z / CORNER_DISTANCE };
-    const heading = headingTo(CORNER[side], { x: 0, z: 0 });
-    let back = 0;
-    while (battle.ground.woodsDepth({ x: toCorner.x * back, z: toCorner.z * back }) < 1.08) back++;
-    // Columns side by side: infantry in front, then horsemen, then guns and the band, with the general at the back.
-    const slots = loadouts[side].filter((slot) => slot !== null);
-    for (const { types, abreast, width, depth } of DEPLOYMENT) {
-      const legions = slots.filter((slot) => types.includes(slot));
-      for (let i = 0; i < legions.length; i += abreast) {
-        const row = legions.slice(i, i + abreast);
-        row.forEach((type, k) => {
-          const aside = (k - (row.length - 1) / 2) * width;
-          addRegiment(battle, side, type, toCorner.x * back + Math.cos(heading) * aside, toCorner.z * back - Math.sin(heading) * aside, heading, 'column');
-        });
-        back += depth;
-      }
-    }
-    back = Math.min(back + 3, CORNER_DISTANCE - 9);
-    const [leader] = addRegiment(battle, side, 'general', toCorner.x * back, toCorner.z * back, heading);
+    const { back, toCorner, heading } = deploy(battle, side, loadouts[side].filter((slot) => slot !== null));
+    const behind = Math.min(back + 3, CORNER_DISTANCE - 9);
+    const [leader] = addRegiment(battle, side, 'general', toCorner.x * behind, toCorner.z * behind, heading);
     battle.leaders[side] = leader;
+    if (reserves) battle.reserves[side] = reserves[side].filter((slot) => slot !== null);
   }
   updateSight(battle);
   return battle;
+}
+
+/** Draws up legions in columns in their side's own corner of the forest, facing the middle of the map. */
+function deploy(battle: Battle, side: Side, slots: SlotType[]) {
+  const toCorner = { x: CORNER[side].x / CORNER_DISTANCE, z: CORNER[side].z / CORNER_DISTANCE };
+  const heading = headingTo(CORNER[side], { x: 0, z: 0 });
+  let back = 0;
+  while (battle.ground.woodsDepth({ x: toCorner.x * back, z: toCorner.z * back }) < 1.08) back++;
+  // Columns side by side: infantry in front, then horsemen, then guns and the band.
+  for (const { types, abreast, width, depth } of DEPLOYMENT) {
+    const legions = slots.filter((slot) => types.includes(slot));
+    for (let i = 0; i < legions.length; i += abreast) {
+      const row = legions.slice(i, i + abreast);
+      row.forEach((type, k) => {
+        const aside = (k - (row.length - 1) / 2) * width;
+        addRegiment(battle, side, type, toCorner.x * back + Math.cos(heading) * aside, toCorner.z * back - Math.sin(heading) * aside, heading, 'column');
+      });
+      back += depth;
+    }
+  }
+  return { back, toCorner, heading };
 }
 
 export function addRegiment(
@@ -225,6 +238,10 @@ export function addRegiment(
 /** Carries out a command for the listed soldiers, skipping any this side may not command. */
 export function command(battle: Battle, side: Side, ids: number[], order: Command) {
   if (battle.winner) return;
+  if (order.kind === 'reinforce') {
+    if (battle.countdown === 0) deploy(battle, side, battle.reserves[side].splice(0));
+    return;
+  }
   const wanted = new Set(ids);
   const men = battle.soldiers.filter((s) => wanted.has(s.id) && s.side === side && !isRouting(battle, s));
   if (men.length === 0) return;
@@ -319,9 +336,8 @@ function march(men: Soldier[], to: Point) {
 }
 
 function attack(men: Soldier[], regiment: number, target: Point) {
-  const riders = men.filter((s) => isMounted(s.type));
-  startCharge(riders, regiment);
-  for (const type of ['infantry', 'mercenaries', 'artillery'] as const) {
+  startCharge(men.filter((s) => isMounted(s.type) || s.type === 'mercenaries'), regiment); // with the sword, the lance or the bayonet
+  for (const type of ['infantry', 'artillery'] as const) {
     const group = men.filter((s) => s.type === type);
     if (!group.length) continue;
     const center = middle(group);
@@ -496,6 +512,7 @@ export function step(battle: Battle, dt: number): Events {
     if (regiment.type === 'general') continue; // his guards never run
     regiment.morale -= (145 / regiment.size) * (hearsBand(s, bands) ? BAND_STEADY : 1);
     regiment.calmFor = 0;
+    hearten(battle, s);
   }
   battle.soldiers = battle.soldiers.filter((s) => byId.has(s.id) && !(s.role !== 'gun' && isRouting(battle, s) && Math.abs(s.x) >= MAP.halfWidth - 0.5));
   updateSight(battle);
@@ -820,6 +837,21 @@ const homeEdge = (side: Side) => (side === 'west' ? -MAP.halfWidth : MAP.halfWid
 
 export const isRouting = (battle: Battle, s: Soldier) => battle.regiments.get(s.regiment)!.routing;
 
+/** The enemies nearest to a man who falls take heart from it. */
+function hearten(battle: Battle, fallen: Soldier) {
+  const foe = closest(fallen, battle.soldiers.filter((s) => s.side !== fallen.side && s.role !== 'gun' && !isRouting(battle, s)));
+  const regiment = foe && battle.regiments.get(foe.regiment)!;
+  if (regiment) regiment.morale = Math.min(100, regiment.morale + TRIUMPH / regiment.size);
+}
+
+/** The spirit of a whole army from 0 to 1. Legions that are destroyed or running count for nothing. */
+export function armyMorale(battle: Battle, side: Side): number {
+  const standing = new Set(battle.soldiers.map((s) => s.regiment));
+  const legions = [...battle.regiments.values()].filter((r) => r.side === side && r.type !== 'general');
+  const size = legions.reduce((sum, r) => sum + r.size, 0);
+  return size ? legions.reduce((sum, r) => sum + (r.routing || !standing.has(r.id) ? 0 : r.morale * r.size), 0) / size / 100 : 1;
+}
+
 /** Where each band is playing. */
 function playingBands(battle: Battle): (Point & { side: Side })[] {
   return byRegiment(battle.soldiers.filter((s) => s.type === 'band' && s.role !== 'flag' && !isRouting(battle, s)))
@@ -833,6 +865,7 @@ function updateMorale(battle: Battle, dt: number, bands: (Point & { side: Side }
     if (regiment.type === 'general') continue;
     regiment.calmFor += dt;
     if (regiment.calmFor > 6) regiment.morale = Math.min(100, regiment.morale + 3 * dt * (listening.has(regiment.id) ? BAND_RECOVERY : 1));
+    if (listening.has(regiment.id)) regiment.morale = Math.min(100, regiment.morale + BAND_CHEER * dt);
     if (!regiment.routing && regiment.morale <= 0) {
       regiment.routing = true;
       regiment.morale = 0;
