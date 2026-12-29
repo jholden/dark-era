@@ -146,7 +146,7 @@ const KINDS: Record<SlotType, { name: string; about: string }> = {
   band: { name: 'Band', about: 'Men nearby march faster and stay brave' },
 };
 const loadout: Loadout = ['infantry', 'infantry', 'infantry', 'mercenaries', 'sabers', 'lancers', 'artillery', 'band'];
-const reserves: Loadout = ['infantry', 'infantry', 'sabers', 'lancers'];
+const reserves: Loadout = ['infantry'];
 let nation: Nation = 'france';
 let map: MapId = 'forest';
 let ready = false;
@@ -196,7 +196,7 @@ function showSlots() {
   }
   for (const [id, button] of nationButtons) { button.setAttribute('aria-pressed', String(id === nation)); button.disabled = ready; }
   const used = count(army, (slot) => slot !== null);
-  $('slot-hint').textContent = army === loadout ? `Army: ${used} of ${SLOTS} legions. Pick more below.` : used < RESERVE_SLOTS ? `Your army is full. Now picking reinforcements: ${used} of ${RESERVE_SLOTS}.` : 'Everything is full. Click a legion to remove it.';
+  $('slot-hint').textContent = army === loadout ? `Army: ${used} of ${SLOTS} legions. Pick more below.` : used < RESERVE_SLOTS ? 'Your army is full. Now pick one legion as your reinforcements.' : 'Everything is full. Click a legion to remove it.';
   $<HTMLButtonElement>('ready').disabled = ready || !isValidLoadout(loadout);
 }
 
@@ -230,11 +230,12 @@ function showLobby(lobby: Extract<ServerMessage, { type: 'lobby' }>) {
 }
 
 // --- Battle display
-/** Shows bad news across the screen for a few seconds. */
-function announce(text: string) {
+/** Shows news across the screen for a few seconds. */
+function announce(text: string, news: 'good' | 'bad' = 'bad') {
   const notice = $('notice');
   notice.textContent = text;
   notice.classList.remove('shown');
+  notice.classList.toggle('good', news === 'good');
   void notice.offsetWidth; // restarts the animation
   notice.classList.add('shown');
 }
@@ -266,7 +267,7 @@ function showHud(b: BattleView) {
   $('morale').classList.toggle('low', b.morale < 0.35);
   reinforce.hidden = b.reserves === 0;
   reinforce.disabled = b.countdown > 0;
-  reinforce.title = `${b.reserves} fresh legions march in from your corner, all at once`;
+  reinforce.title = 'A fresh legion marches in out of the mist, behind your starting corner';
   if (b.winner) showFinale(b.winner, b);
 }
 function showFinale(winner: Side, b: BattleView) {
@@ -303,6 +304,7 @@ function callReinforcements() {
   if (!battle || battle.winner || battle.countdown > 0 || !battle.reserves) return;
   send({ type: 'command', ids: [], command: { kind: 'reinforce' } });
   field.sound.horn();
+  announce('Reinforcements are marching in', 'good');
 }
 reinforce.onclick = () => { callReinforcements(); reinforce.blur(); };
 const surrender = labelled('surrender', 'surrender', 'Surrender');

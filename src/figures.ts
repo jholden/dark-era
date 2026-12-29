@@ -118,8 +118,8 @@ function outfitFor(nation: Nation, kind: FigureKind, look: number): Outfit {
   return { ...base, hair: 5 };
 }
 
-/** What the hands do in each pose. `drop` lowers the whole man onto bent knees. `rod` is how far along the musket its ramrod starts. A long tool runs from `butt` in direction `along`; hands grip it. */
-interface Hold { butt: V3; along: V3; right: number | V3; left: number | V3; lean?: number; tilt?: V3; rod?: number; drop?: number }
+/** What the hands do in each pose. `drop` lowers the whole man onto bent knees. `unfixed` has the bayonet back in its scabbard. `rod` is how far along the musket its ramrod starts. A long tool runs from `butt` in direction `along`; hands grip it. */
+interface Hold { butt: V3; along: V3; right: number | V3; left: number | V3; lean?: number; tilt?: V3; rod?: number; drop?: number; unfixed?: boolean }
 /** Limp arms for each death pose, with the weapon lying close along the body. */
 function limp(weapon: Pick<Hold, 'butt' | 'along'>): Record<(typeof DEATH_POSES)[number], Hold> {
   return {
@@ -136,10 +136,10 @@ const MUSKET: PerPose<Hold> = (() => {
     march, strideLeft: march, strideRight: march,
     ready: { butt: [0.03, 0.86, 0.27], along: [-0.06, 1, 0.12], right: 0.3, left: 0.68 },
     aim: { butt: [-0.15, 1.45, 0.08], along: [0.03, 0.01, 1], right: 0.3, left: 0.74, lean: 0.05, tilt: [-0.05, -0.02, 0.03] },
-    reload: { butt: [0.1, 0.03, 0.34], along: [-0.04, 1, 0.04], left: 1.02, right: [0.04, 1.6, 0.38] },
-    bite: { butt: [0.1, 0.03, 0.34], along: [-0.04, 1, 0.04], left: 1.02, right: [-0.02, 1.6, 0.16], tilt: [0, -0.01, 0.02] },
-    ramUp: { butt: [0.1, 0.03, 0.34], along: [-0.04, 1, 0.04], left: 1.02, right: [0, 1.88, 0.3], rod: 1.0 },
-    ramDown: { butt: [0.1, 0.03, 0.34], along: [-0.04, 1, 0.04], left: 1.02, right: [0.04, 1.56, 0.38], rod: 0.6, tilt: [0, -0.012, 0.02] },
+    reload: { butt: [0.1, 0.03, 0.34], along: [-0.04, 1, 0.04], left: 1.02, unfixed: true, right: [0.04, 1.6, 0.38] },
+    bite: { butt: [0.1, 0.03, 0.34], along: [-0.04, 1, 0.04], left: 1.02, unfixed: true, right: [-0.02, 1.6, 0.16], tilt: [0, -0.01, 0.02] },
+    ramUp: { butt: [0.1, 0.03, 0.34], along: [-0.04, 1, 0.04], left: 1.02, unfixed: true, right: [0, 1.88, 0.3], rod: 1.0 },
+    ramDown: { butt: [0.1, 0.03, 0.34], along: [-0.04, 1, 0.04], left: 1.02, unfixed: true, right: [0.04, 1.56, 0.38], rod: 0.6, tilt: [0, -0.012, 0.02] },
     strike: { butt: [-0.2, 1.02, -0.22], along: [0.12, 0.08, 1], right: 0.34, left: 0.82, lean: 0.12 },
     charge: { butt: [-0.19, 1.04, -0.3], along: [0.1, 0.13, 1], right: 0.34, left: 0.82, lean: 0.16 },
     // The shot throws the muzzle up and the butt back into his shoulder.
@@ -223,7 +223,7 @@ function musket(hold: Hold): THREE.BufferGeometry[] {
   return [
     limb([at(0, 0.05), at(0.18, 0.03), at(0.36), at(1.3)], [0.045, 0.036, 0.024, 0.017], WOOD, { sides: 7, rings: 9 }),
     limb([at(0.38, -0.02), at(1.48, -0.02)], [0.014, 0.011], STEEL, { sides: 6, rings: 2 }),
-    limb([at(1.46, -0.02), at(1.88, -0.02)], [0.009, 0.002], BLADE, { sides: 5, rings: 2 }),
+    limb(hold.unfixed ? [[0.172, 0.88, -0.13], [0.19, 0.46, -0.205]] : [at(1.46, -0.02), at(1.88, -0.02)], [0.009, 0.002], BLADE, { sides: 5, rings: 2 }),
     ball(at(0.4, -0.03), [0.025, 0.03, 0.025], STEEL, 5),
     // The ramrod sits under the barrel until it is needed.
     hold.rod === undefined ? limb([at(0.5, 0.022), at(1.42, 0.022)], [0.005, 0.005], STEEL, { sides: 4, rings: 2 }) : limb([along(hold, hold.rod), along(hold, hold.rod + 0.92)], [0.007, 0.007], STEEL, { sides: 4, rings: 2 }),

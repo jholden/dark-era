@@ -45,9 +45,9 @@ async function startMatch() {
   await a.until('lobby');
   const b = connect();
   await b.until('lobby');
-  a.send({ type: 'ready', nation: 'france', loadout: army, reserves: [null, null, null, null] });
+  a.send({ type: 'ready', nation: 'france', loadout: army, reserves: [null] });
   await b.until('lobby', (m) => m.opponentNation === 'france');
-  b.send({ type: 'ready', nation: 'britain', loadout: army, reserves: [null, null, null, null] });
+  b.send({ type: 'ready', nation: 'britain', loadout: army, reserves: [null] });
   await Promise.all([a.until('start'), b.until('start')]);
   return { a, b };
 }
@@ -80,11 +80,11 @@ it('turns away a third player, bad armies, duplicate nations and garbage', async
 
   a.socket.send('not json');
   a.socket.send('null');
-  a.send({ type: 'ready', nation: 'france', loadout: ['general', null, null, null, null, null, null, null] as never, reserves: [null, null, null, null] });
+  a.send({ type: 'ready', nation: 'france', loadout: ['general', null, null, null, null, null, null, null] as never, reserves: [null] });
   await a.until('error', (m) => m.message.includes('not allowed'));
-  a.send({ type: 'ready', nation: 'france', loadout: army, reserves: [null, null, null, null] });
+  a.send({ type: 'ready', nation: 'france', loadout: army, reserves: [null] });
   await b.until('lobby', (m) => m.opponentNation === 'france');
-  b.send({ type: 'ready', nation: 'france', loadout: army, reserves: [null, null, null, null] });
+  b.send({ type: 'ready', nation: 'france', loadout: army, reserves: [null] });
   await b.until('error', (m) => m.message.includes('already chose'));
 });
 
@@ -94,7 +94,7 @@ it('plays a match against the computer', async () => {
   a.send({ type: 'chooseMap', map: 'lake' });
   a.send({ type: 'addComputer', difficulty: 'medium' });
   await a.until('lobby', (m) => m.opponent === 'computer' && m.map === 'lake');
-  a.send({ type: 'ready', nation: 'britain', loadout: army, reserves: [null, null, null, null] });
+  a.send({ type: 'ready', nation: 'britain', loadout: army, reserves: [null] });
   const start = await a.until('start');
   if (start.map !== 'lake') throw new Error('wrong map');
   if (start.nations.east !== 'france') throw new Error('computer took the wrong nation');

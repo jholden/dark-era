@@ -29,6 +29,7 @@ export interface Soldier extends Point {
   chase: number | null; // regiment being charged
   attacking: boolean; // on foot, advancing to attack: he takes on enemies he meets on the way
   charging: boolean; // running at the enemy with bayonet, lance or sword
+  arriving: boolean; // still marching in out of the mist, from beyond the edge of the map
   momentum: number; // seconds spent charging, which makes the first blow count
   task: 'haul' | 'lift' | 'wheel' | 'trail' | 'ram' | null; // what a crewman's hands are doing at his gun
   serves: number | null; // the gun a crewman works, or the general a guard protects
@@ -75,12 +76,13 @@ export interface Battle {
 
 export const SLOTS = 8;
 export const MOST_BATTERIES = 2;
-export const RESERVE_SLOTS = 4; // legions that can be called in later, all at once
+export const RESERVE_SLOTS = 1; // legions that can be called in later
 export const MOST_RESERVE_BATTERIES = 1;
 export const COUNTDOWN_SECONDS = 5;
 export const LEADER_HP = 16;
 /** Where each army starts from: opposite corners of the map. */
 export const CORNER: Record<Side, Point> = { west: { x: -MAP.halfWidth, z: -MAP.halfDepth }, east: { x: MAP.halfWidth, z: MAP.halfDepth } };
+const MIST_DEPTH = 6; // how far beyond the corner reinforcements start
 const CORNER_DISTANCE = Math.hypot(MAP.halfWidth, MAP.halfDepth);
 export const TICK = 0.1;
 export const RELOAD_SECONDS = 4;
@@ -184,6 +186,7 @@ function deploy(battle: Battle, side: Side, slots: SlotType[]) {
   const toCorner = { x: CORNER[side].x / CORNER_DISTANCE, z: CORNER[side].z / CORNER_DISTANCE };
   const heading = headingTo(CORNER[side], { x: 0, z: 0 });
   let back = 0;
+  const men: Soldier[] = [];
   while (battle.ground.woodsDepth({ x: toCorner.x * back, z: toCorner.z * back }) < 1.08) back++;
   // Columns side by side: infantry in front, then horsemen, then guns and the band.
   for (const { types, abreast, width, depth } of DEPLOYMENT) {
@@ -192,12 +195,24 @@ function deploy(battle: Battle, side: Side, slots: SlotType[]) {
       const row = legions.slice(i, i + abreast);
       row.forEach((type, k) => {
         const aside = (k - (row.length - 1) / 2) * width;
-        addRegiment(battle, side, type, toCorner.x * back + Math.cos(heading) * aside, toCorner.z * back - Math.sin(heading) * aside, heading, 'column');
+        men.push(...addRegiment(battle, side, type, toCorner.x * back + Math.cos(heading) * aside, toCorner.z * back - Math.sin(heading) * aside, heading, 'column'));
       });
       back += depth;
     }
   }
-  return { back, toCorner, heading };
+  return { back, toCorner, heading, men };
+}
+/** Fresh legions come out of the mist beyond their corner and march to where an army first draws up. */
+function marchIn(battle: Battle, side: Side, slots: SlotType[]) {
+  const { toCorner, men } = deploy(battle, side, slots);
+  const nearest = Math.min(...men.map((s) => s.x * toCorner.x + s.z * toCorner.z));
+  const away = CORNER_DISTANCE + MIST_DEPTH - nearest;
+  for (const s of men) {
+    s.goal = { x: s.x, z: s.z, heading: s.heading };
+    s.arriving = true;
+    s.x += toCorner.x * away;
+    s.z += toCorner.z * away;
+  }
 }
 
 export function addRegiment(
@@ -218,7 +233,7 @@ export function addRegiment(
     side, type, role, regiment: id, x, z, heading,
     height: role === 'gun' ? 1 : 0.91 + battle.random() * 0.18,
     pace: role === 'gun' ? 1 : 0.88 + battle.random() * 0.24,
-    hp: role === 'leader' ? LEADER_HP : STATS[type].hp, formation: 'line', rank: 0, goal: null, chase: null, attacking: false, charging: false, momentum: 0, serves: null, task: null,
+    hp: role === 'leader' ? LEADER_HP : STATS[type].hp, formation: 'line', rank: 0, goal: null, chase: null, attacking: false, charging: false, arriving: false, momentum: 0, serves: null, task: null,
     drill: 'march', wanted: 'march', stageLeft: 0, fireIn: null, atWill: false,
     loaded: true, reloadLeft: 0, strikeLeft: 0, striking: 0,
   }));
@@ -249,11 +264,11 @@ export function addRegiment(
 export function command(battle: Battle, side: Side, ids: number[], order: Command) {
   if (battle.winner) return;
   if (order.kind === 'reinforce') {
-    if (battle.countdown === 0) deploy(battle, side, battle.reserves[side].splice(0));
+    if (battle.countdown === 0) marchIn(battle, side, battle.reserves[side].splice(0));
     return;
   }
   const wanted = new Set(ids);
-  const men = battle.soldiers.filter((s) => wanted.has(s.id) && s.side === side && !isRouting(battle, s));
+  const men = battle.soldiers.filter((s) => wanted.has(s.id) && s.side === side && !s.arriving && !isRouting(battle, s));
   if (men.length === 0) return;
 
   const attackers = withoutGeneral(men);
@@ -501,6 +516,7 @@ export function step(battle: Battle, dt: number): Events {
   const targets = enemiesByRegiment(battle);
   const bands = playingBands(battle);
   for (const s of battle.soldiers) {
+    if (s.arriving && Math.abs(s.x) < MAP.halfWidth - 2 && Math.abs(s.z) < MAP.halfDepth - 2) s.arriving = false;
     s.strikeLeft = Math.max(0, s.strikeLeft - dt);
     s.striking = Math.max(0, s.striking - dt);
     if (isRouting(battle, s)) {
@@ -819,6 +835,7 @@ function walk(battle: Battle, s: Soldier, place: Point, dt: number, multiplier: 
   return false;
 }
 
+const keptOnMap = (s: Soldier, p: Point) => (s.arriving ? p : clampToMap(p));
 /** Nobody shoves a cannon aside, or a flag bearer who has taken his place. */
 const standsFast = (s: Soldier) => s.role === 'gun' || (s.role === 'flag' && !s.goal && s.chase === null);
 /** Keeps bodies from overlapping. */
@@ -835,8 +852,8 @@ function separate(battle: Battle, grid: Grid) {
       const push = Math.min(0.15, (room - gap) / 2);
       const dx = gap > 0 ? (a.x - b.x) / gap : 1;
       const dz = gap > 0 ? (a.z - b.z) / gap : 0;
-      if (!standsFast(a)) Object.assign(a, clampToMap({ x: a.x + dx * push, z: a.z + dz * push }));
-      if (!standsFast(b)) Object.assign(b, clampToMap({ x: b.x - dx * push, z: b.z - dz * push }));
+      if (!standsFast(a)) Object.assign(a, keptOnMap(a, { x: a.x + dx * push, z: a.z + dz * push }));
+      if (!standsFast(b)) Object.assign(b, keptOnMap(b, { x: b.x - dx * push, z: b.z - dz * push }));
     }
   }
 }

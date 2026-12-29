@@ -247,10 +247,10 @@ export class Sound {
   /** The shouted order, or the drum, that passes your order to the men. */
   order(kind: 'march' | 'fire' | 'charge' | 'roll', nation: Nation) {
     const take = 1 + Math.floor(Math.random() * SHOUTS);
-    if (kind === 'roll') this.announce('order-roll', 0.25);
-    else if (kind === 'charge') this.announce(`order-charge-${take}`, 0.38);
-    else if (kind === 'fire') this.announce(`order-fire-${NATIONS[nation].language}-${take}`, 0.36);
-    else this.announce(`order-march-${NATIONS[nation].language}-${take}`, 0.26); // you give this one often, so it stays below the others
+    if (kind === 'roll') this.announce('order-roll', 0.1);
+    else if (kind === 'charge') this.announce(`order-charge-${take}`, 0.16);
+    else if (kind === 'fire') this.announce(`order-fire-${NATIONS[nation].language}-${take}`, 0.15);
+    else this.announce(`order-march-${NATIONS[nation].language}-${take}`, 0.1); // you give this one often, so it stays below the others
   }
   /** Plays a recording that belongs to no place on the field. */
   private announce(name: string, level: number, delay = 0) {

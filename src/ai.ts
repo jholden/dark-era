@@ -42,9 +42,8 @@ export function pickArmy(difficulty: Difficulty): Loadout {
 }
 /** What the computer holds back to call in when the battle turns against it. */
 export function pickReserves(difficulty: Difficulty): Loadout {
-  const reserves: Loadout = ['infantry', 'infantry', 'sabers', 'lancers'];
-  const count = { idle: 0, easy: 1, medium: 2, hard: 4 }[difficulty];
-  return reserves.map((slot, i) => (i < count ? slot : null));
+  if (difficulty === 'idle') return [null];
+  return [Math.random() < 0.5 ? 'infantry' : 'sabers'];
 }
 /** Whether a computer of this difficulty makes a decision on this tick. */
 export function thinksNow(difficulty: Difficulty, tick: number, tickSeconds: number): boolean {
