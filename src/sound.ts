@@ -8,7 +8,7 @@ const MOST_VOICES = 56;
 const GUNSHOTS = {
   musket: { takes: 8, level: 0.6, seconds: 1.5, delay: 0.09 }, rifle: { takes: 4, level: 0.6, seconds: 1.5, delay: 0.09 }, cannon: { takes: 4, level: 1.4, seconds: 3.6, delay: 0 },
 };
-const CLASHES = 16, SCRAPES = 4, DRILLS = 6, SHOUTS = 3;
+const CLASHES = 16, SCRAPES = 4, DRILLS = 6, SHOUTS = 3, CRIES = 12;
 /** Each nation's band has its own march, with brass and drums recorded separately. */
 type Stems = Record<'brass' | 'drums', { source: AudioBufferSourceNode; gain: GainNode; pan: StereoPannerNode }>;
 export interface PlayingBand { nation: Nation; x: number; z: number; brass: boolean; drums: boolean }
@@ -60,7 +60,7 @@ export class Sound {
       ...Array.from({ length: CLASHES }, (_, i) => `clash-${i + 1}`), ...Array.from({ length: SCRAPES }, (_, i) => `scrape-${i + 1}`),
       ...(['ready', 'aim'] as const).flatMap((step) => Array.from({ length: DRILLS }, (_, i) => `${step}-${i + 1}`)),
       ...Object.entries(GUNSHOTS).flatMap(([kind, { takes }]) => Array.from({ length: takes }, (_, i) => `${kind}-${i + 1}`)),
-      'victory', 'cheer', 'horn', 'beat', 'order-roll',
+      ...Array.from({ length: CRIES }, (_, i) => `cry-${i + 1}`), 'victory', 'cheer', 'horn', 'beat', 'order-roll',
       ...['charge', ...[...new Set(Object.values(NATIONS).map(({ language }) => language))].flatMap((language) => [`march-${language}`, `fire-${language}`])]
         .flatMap((order) => Array.from({ length: SHOUTS }, (_, i) => `order-${order}-${i + 1}`)),
       ...Object.keys(NATIONS).flatMap((nation) => [`band-${nation}-brass`, `band-${nation}-drums`]),
@@ -203,17 +203,11 @@ export class Sound {
     this.tone(out, when, 0.1, 'sine', 170, 75, 0.6);
     if (Math.random() < 0.5) this.burst(out, when, 0.035, 'bandpass', 1250, 800, 0.7, 5);
   }
-  fall(x: number, z: number, horse: boolean) {
-    const v = this.at(x, z, 0.5, 1.2);
+  /** A man cries out as he is hit, then his body strikes the ground. */
+  fall(x: number, z: number, cries: boolean) {
+    const v = this.at(x, z, 0.5, 1.5, Math.random() * 0.2);
     if (!v) return;
-    // A short cry, then the body hitting the ground.
-    const pitch = horse ? 620 : 150 + Math.random() * 90;
-    const throat = this.context!.createBiquadFilter();
-    throat.type = 'bandpass';
-    throat.frequency.value = horse ? 1300 : 720;
-    throat.Q.value = 1.6;
-    throat.connect(v.out);
-    this.tone(throat, v.when, horse ? 0.5 : 0.28, 'sawtooth', pitch * 1.25, pitch * 0.7, 0.5);
+    if (cries) this.replay(v.out, v.when, `cry-${1 + Math.floor(Math.random() * CRIES)}`, 0.9);
     this.burst(v.out, v.when + 0.55, 0.2, 'lowpass', 320, 70, 0.9);
   }
   /** Muskets being cocked, or the stock coming up into the shoulder. Two men a moment apart sound like a rank. */

@@ -382,7 +382,8 @@ function perform(action: Action) {
   else if (action === 'atWill') orderSelected({ kind: 'atWill', on: !allAtWill(chosen().filter(armed)) });
   else if (action === 'stop' || action === 'ready' || action === 'aim' || action === 'fire' || action === 'reload' || action === 'charge') orderSelected({ kind: action });
   // The men's own guns answer the rest of the drill.
-  if (action === 'fire' || action === 'charge') field.sound.order(action, nations[side]);
+  const canCharge = () => field.seesEnemies(side) && chosen().some((f) => f.recruit.type !== 'artillery' && f.recruit.type !== 'band');
+  if (action === 'fire' || (action === 'charge' && canCharge())) field.sound.order(action, nations[side]);
   else if (isFormation(action) || action === 'stop') field.sound.order('roll', nations[side]);
 }
 

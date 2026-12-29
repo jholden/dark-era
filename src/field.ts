@@ -256,9 +256,10 @@ export class Field {
         this.sound.gunshot('cannon', shot.x, shot.z);
       } else this.sound.gunshot(shooter?.recruit.type === 'riflemen' ? 'rifle' : 'musket', shot.x, shot.z);
     }
+    let cries = 0; // a few voices say enough when a whole rank goes down
     for (const id of view.deaths) {
       const fallen = this.army.kill(id, (f) => blowFrom(view, f));
-      if (fallen) this.sound.fall(fallen.x, fallen.z, isMounted(fallen.recruit.type));
+      if (fallen) this.sound.fall(fallen.x, fallen.z, cries++ < MOST_CRIES);
     }
     for (const at of view.clashes) this.sound.clash(at.x, at.z);
     let clicks = 0;
@@ -373,6 +374,9 @@ export class Field {
     return { x: ((p.x + 1) / 2) * innerWidth, y: ((1 - p.y) / 2) * innerHeight };
   }
 
+  /** Whether any enemy is in sight to charge at. */
+  seesEnemies(side: Side): boolean { return this.living().some((f) => f.recruit.side !== side && f.recruit.role !== 'gun'); }
+
   /** The regiments of a side's flag bearers among these men. */
   flagsAmong(ids: number[], side: Side): number[] {
     return ids.map((id) => this.army.figures.get(id)?.recruit).filter((r) => r?.side === side && r.role === 'flag').map((r) => r!.regiment);
@@ -403,6 +407,7 @@ export class Field {
   }
 }
 
+const MOST_CRIES = 4; // at the same moment
 /** Works out what killed a man from the shots and blows of the same moment. */
 function blowFrom(view: BattleView, f: Figure): Blow | null {
   for (const shot of view.shots) {
