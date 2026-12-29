@@ -63,7 +63,7 @@ it('plays a match: orders obeyed, enemy orders refused, leaving forfeits, rematc
   b.socket.close();
   await a.until('state', (m) => m.battle.winner === 'attacker');
   a.send({ type: 'rematch' });
-  await a.until('lobby', (m) => !m.ready && !m.opponentHere);
+  await a.until('lobby', (m) => !m.ready && m.opponent === 'none');
 });
 
 it('turns away a third player, bad armies, duplicate nations and garbage', async () => {
@@ -81,4 +81,18 @@ it('turns away a third player, bad armies, duplicate nations and garbage', async
   await b.until('lobby', (m) => m.opponentNation === 'france');
   b.send({ type: 'ready', nation: 'france', loadout: army });
   await b.until('error', (m) => m.message.includes('already chose'));
+});
+
+it('plays a match against the computer', async () => {
+  const a = connect('solo1');
+  await a.until('lobby');
+  a.send({ type: 'swapSides' });
+  a.send({ type: 'addComputer' });
+  await a.until('lobby', (m) => m.opponent === 'computer' && m.side === 'defender');
+  a.send({ type: 'ready', nation: 'britain', loadout: army });
+  const start = await a.until('start');
+  if (start.nations.attacker !== 'france') throw new Error('computer took the wrong nation');
+  const first = await a.until('state');
+  const enemy = first.battle.units.find((u) => u.side === 'attacker')!;
+  await a.until('state', (m) => m.battle.units.find((u) => u.id === enemy.id)!.x > enemy.x + 1);
 });

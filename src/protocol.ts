@@ -8,12 +8,13 @@ export const NATIONS: Record<Nation, { name: string; color: number }> = {
 
 export type ClientMessage =
   | { type: 'swapSides' }
+  | { type: 'addComputer' }
   | { type: 'ready'; nation: Nation; loadout: Loadout }
   | { type: 'order'; orders: { unitId: number; order: Order }[] }
   | { type: 'rematch' };
 
 export type ServerMessage =
-  | { type: 'lobby'; side: Side; ready: boolean; opponentHere: boolean; opponentNation: Nation | null }
+  | { type: 'lobby'; side: Side; ready: boolean; opponent: 'none' | 'human' | 'computer'; opponentNation: Nation | null }
   | { type: 'start'; side: Side; nations: Record<Side, Nation> }
   | { type: 'state'; battle: Battle; shots: Shot[] }
   | { type: 'error'; message: string; fatal: boolean };

@@ -1,12 +1,15 @@
 import type { WebSocket } from 'ws';
+import { AI_LOADOUTS, commandArmy } from '../src/ai';
 import { NATIONS, type ClientMessage, type Nation, type ServerMessage } from '../src/protocol';
 import {
   TICK, createBattle, finish, giveOrder, isValidLoadout, otherSide, step,
   type Battle, type Loadout, type Order, type Side,
 } from '../src/sim';
 
+const TICKS_PER_AI_DECISION = 10;
+
 interface Player {
-  socket: WebSocket;
+  socket: WebSocket | null; // null for the computer
   side: Side;
   choice: { nation: Nation; loadout: Loadout } | null; // null until ready
 }
@@ -15,8 +18,9 @@ export class Room {
   private players: Player[] = [];
   private battle: Battle | null = null;
   private timer: NodeJS.Timeout | undefined;
+  private ticks = 0;
 
-  get isEmpty() { return this.players.length === 0; }
+  get isEmpty() { return !this.players.some((p) => p.socket); }
 
   join(socket: WebSocket): boolean {
     if (this.players.length >= 2 || this.battle) return false;
@@ -60,7 +64,11 @@ export class Room {
     }
     if (this.battle) return;
 
-    if (message.type === 'swapSides') {
+    if (message.type === 'addComputer') {
+      if (this.opponentOf(player)) return;
+      this.players.push({ socket: null, side: otherSide(player.side), choice: null });
+      this.sendLobby();
+    } else if (message.type === 'swapSides') {
       if (this.players.some((p) => p.choice)) return; // loadouts were picked for a side
       for (const p of this.players) p.side = otherSide(p.side);
       this.sendLobby();
@@ -72,6 +80,13 @@ export class Room {
         return send(player, { type: 'error', message: 'Your opponent already chose that nation.', fatal: false });
       }
       player.choice = { nation: message.nation, loadout: message.loadout };
+      const opponent = this.opponentOf(player);
+      if (opponent && !opponent.socket) {
+        opponent.choice = {
+          nation: (Object.keys(NATIONS) as Nation[]).find((n) => n !== message.nation)!,
+          loadout: AI_LOADOUTS[Math.floor(Math.random() * AI_LOADOUTS.length)],
+        };
+      }
       this.sendLobby();
       this.startIfReady();
     }
@@ -88,6 +103,9 @@ export class Room {
   }
 
   private tick() {
+    if (this.ticks++ % TICKS_PER_AI_DECISION === 0) {
+      for (const p of this.players) if (!p.socket) commandArmy(this.battle!, p.side);
+    }
     const shots = step(this.battle!, TICK);
     if (this.battle!.winner) this.endBattle(shots);
     else this.sendState(shots);
@@ -107,7 +125,7 @@ export class Room {
       const opponent = this.opponentOf(p);
       send(p, {
         type: 'lobby', side: p.side, ready: p.choice !== null,
-        opponentHere: opponent !== undefined, opponentNation: opponent?.choice?.nation ?? null,
+        opponent: !opponent ? 'none' : opponent.socket ? 'human' : 'computer', opponentNation: opponent?.choice?.nation ?? null,
       });
     }
   }
@@ -116,7 +134,8 @@ export class Room {
 }
 
 function send(player: Player, message: ServerMessage) {
-  if (player.socket.readyState === player.socket.OPEN) player.socket.send(JSON.stringify(message));
+  const { socket } = player;
+  if (socket && socket.readyState === socket.OPEN) socket.send(JSON.stringify(message));
 }
 
 function parse(raw: string): ClientMessage | null {

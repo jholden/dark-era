@@ -49,7 +49,7 @@ socket.onmessage = (event) => {
 };
 socket.onclose = () => {
   if (!fatalError) $('status').textContent = 'Connection lost. Reload the page to rejoin.';
-  $<HTMLButtonElement>('ready').disabled = $<HTMLButtonElement>('swap').disabled = true;
+  for (const id of ['ready', 'swap', 'computer']) $<HTMLButtonElement>(id).disabled = true;
   if (battle && !battle.winner) showResult('Connection lost', 'Reload the page to start again.');
   $('rematch').hidden = true;
 };
@@ -100,6 +100,7 @@ function refreshLoadout() {
 }
 refreshLoadout();
 
+$('computer').onclick = () => send({ type: 'addComputer' });
 $('swap').onclick = () => send({ type: 'swapSides' });
 $('ready').onclick = () => {
   const nation = document.querySelector<HTMLInputElement>('input[name=nation]:checked')!.value as Nation;
@@ -120,7 +121,9 @@ function showLobby(lobby: Extract<ServerMessage, { type: 'lobby' }>) {
   $<HTMLFieldSetElement>('nations').disabled = $<HTMLFieldSetElement>('loadout').disabled = ready;
   $<HTMLButtonElement>('swap').disabled = ready || lobby.opponentNation !== null;
   refreshLoadout();
-  $('status').textContent = !lobby.opponentHere ? 'Waiting for an opponent to join.'
+  $('computer').hidden = $('invite').hidden = lobby.opponent !== 'none';
+  $('status').textContent = lobby.opponent === 'none' ? 'Waiting for an opponent to join.'
+    : lobby.opponent === 'computer' ? 'You are fighting the computer. Press Ready to start.'
     : lobby.opponentNation ? `Your opponent is ready as ${NATIONS[lobby.opponentNation].name}.`
     : ready ? 'Waiting for your opponent to get ready.' : 'Your opponent is here.';
 }
