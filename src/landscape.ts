@@ -320,14 +320,14 @@ function mill({ halfWidth: w, look }: Building): THREE.BufferGeometry[] {
 /** A stone church: a long nave under a slate roof, and a square tower with a spire at one end. */
 function church({ halfWidth: w, halfDepth: d }: Building): THREE.BufferGeometry[] {
   const stone = 0xa9a08e, dark = CHURCH_PANE, slate = 0x4a5157, tall = 5.2, side = d * 0.92, tower = -w + side, top = 11.5, nave = w * 2 - side * 2, middle = w - nave / 2;
-  const arch = (x: number, y: number, z: number, wide: number, high: number) => [box([x, y, z], [wide, high, 0.12], dark), paint(new THREE.CylinderGeometry(wide / 2, wide / 2, 0.12, 14).rotateX(Math.PI / 2).translate(x, y + high / 2, z), dark)];
+  const arch = (x: number, y: number, z: number, wide: number, high: number, color = dark) => [box([x, y, z], [wide, high, 0.12], color), paint(new THREE.CylinderGeometry(wide / 2, wide / 2, 0.12, 14).rotateX(Math.PI / 2).translate(x, y + high / 2, z), color)];
   const spire = paint(new THREE.ConeGeometry(side * 1.5, 7, 4).rotateY(Math.PI / 4).translate(tower, top + 3.5, 0), slate);
   return [
     box([middle, tall / 2 - 0.8, 0], [nave, tall + 1.6, d * 2], stone), ...roof(nave, d, tall, 3.4, slate, stone).map((g) => g.translate(middle, 0, 0)),
     ...[-1, 1].flatMap((s) => [-0.32, 0, 0.32].flatMap((k) => arch(middle + k * nave, 2.6, s * (d + 0.02), 0.75, 2.2))),
     ...[-1, 1].flatMap((s) => [-0.48, -0.16, 0.16, 0.48].map((k) => box([middle + k * nave, 1.9, s * (d + 0.12)], [0.4, 4.6, 0.4], 0x8f8776))), // buttresses
     box([tower, top / 2 - 0.8, 0], [side * 2, top + 1.6, side * 2], stone), box([tower, 5.6, 0], [side * 2 + 0.24, 0.26, side * 2 + 0.24], 0x8f8776), box([tower, top, 0], [side * 2 + 0.4, 0.4, side * 2 + 0.4], 0x8f8776),
-    ...[-1, 1].flatMap((s) => arch(tower, 9, s * (side + 0.02), 1.1, 1.7)), ...arch(tower, 1.3, side + 0.02, 1.5, 2.6),
+    ...[-1, 1].flatMap((s) => arch(tower, 9, s * (side + 0.02), 1.1, 1.7)), ...arch(tower, 1.3, side + 0.02, 1.5, 2.6, 0x4c3723),
     spire, box([tower, top + 7.6, 0], [0.1, 1.5, 0.1], 0xc9a24a), box([tower, top + 7.9, 0], [0.75, 0.1, 0.1], 0xc9a24a),
   ];
 }
