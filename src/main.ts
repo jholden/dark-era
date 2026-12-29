@@ -1,7 +1,7 @@
 import { DIFFICULTIES, type Difficulty } from './ai';
 import type { Figure } from './army';
 import { Field, edgePan, type Graphics } from './field';
-import { MAPS, MAP_IDS, type MapId } from './map';
+import { MAPS, MAP_IDS, groundOf, type MapId } from './map';
 import { portraits } from './portraits';
 import { NATIONS, type BattleView, type ClientMessage, type Nation, type ServerMessage } from './protocol';
 import {
@@ -308,6 +308,12 @@ function perform(action: Action) {
 }
 
 /** Lists who is selected and lights up the next step of the drill. */
+const HIGH_GROUND = 2; // how far above the plain counts as worth mentioning
+/** Tells the player when most of the men he has selected stand on useful ground. */
+function groundUnder(men: Figure[]): string {
+  const ground = groundOf(map), most = (test: (f: Figure) => boolean) => men.filter(test).length > men.length / 2;
+  return most((f) => ground.rise(f) > HIGH_GROUND) ? '. On high ground' : most((f) => ground.inWoods(f)) ? '. Under cover of the woods' : '';
+}
 function showSelection() {
   const men = chosen();
   const guns = men.filter(armed);
@@ -320,7 +326,7 @@ function showSelection() {
   ].filter(([n]) => n).map(([n, name]) => `${n} ${name}`);
   const doing = (['ready', 'aim', 'reload'] as const).map((pose) => [guns.filter((f) => f.pose === pose).length, { ready: 'ready', aim: 'aiming', reload: 'reloading' }[pose]] as const)
     .filter(([n]) => n).map(([n, name]) => `${n} ${name}`);
-  $('chosen').textContent = men.length === 1 && men[0].recruit.role === 'leader' ? 'You, the general. Your bodyguards follow you.' : men.length ? parts.join(', ') + (doing.length ? `: ${doing.join(', ')}` : '') : 'Drag to select soldiers. Double-click one to select his legion.';
+  $('chosen').textContent = men.length === 1 && men[0].recruit.role === 'leader' ? 'You, the general. Your bodyguards follow you.' : men.length ? parts.join(', ') + (doing.length ? `: ${doing.join(', ')}` : '') + groundUnder(men) : 'Drag to select soldiers. Double-click one to select his legion.';
   const most = (pose: string) => guns.length > 0 && guns.filter((f) => f.pose === pose).length > guns.length / 2;
   const next: Action | null = most('march') ? 'ready' : most('ready') ? 'aim' : most('aim') ? 'fire' : null;
   for (const [action, button] of buttons) {

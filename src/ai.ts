@@ -143,7 +143,10 @@ function advancePoint(battle: Battle, side: Side, group: Group, army: Group[], i
   }
   const peers = army.filter((g) => g.type === group.type);
   const place = (peers.indexOf(group) - (peers.length - 1) / 2) * 20;
-  // First the middle of the map, then the enemy's corner, then the other two.
+  // First take the nearest hill, then the enemy's corner, then the other two.
+  const [hill, ...others] = battle.ground.spec.hills;
+  const height = others.reduce((best, h) => (distance(h, group.at) < distance(best, group.at) ? h : best), hill);
+  if (battle.time < 65) return clampToMap({ x: height.x, z: height.z + place * 0.7 });
   const [x, z] = [[0, 0], [0.7, 0.7], [0.75, -0.6], [-0.75, 0.6], [0.8, 0.8]][Math.floor(battle.time / 65) % 5];
   return clampToMap({ x: ahead * MAP.halfWidth * x - (group.type === 'artillery' ? ahead * 14 : 0), z: ahead * MAP.halfDepth * z + place });
 }

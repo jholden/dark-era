@@ -45,7 +45,8 @@ export class FogOfWar {
   private readonly goal = new Float32Array(COLUMNS * ROWS);
   private readonly shown = new Float32Array(COLUMNS * ROWS);
   private readonly texture = new THREE.DataTexture(this.pixels, COLUMNS, ROWS);
-  private readonly cells: (Point & { sight: number })[] = [];
+  private readonly cells: (Point & { sight: number; open: boolean })[] = [];
+  private ground: Ground | null = null;
   /** The color everything fades to at the border, as it appears on screen. */
   readonly mistColor = { value: new THREE.Color() };
   private readonly uniforms = {
@@ -58,12 +59,16 @@ export class FogOfWar {
     this.texture.magFilter = this.texture.minFilter = THREE.LinearFilter;
     for (let row = 0; row < ROWS; row++) for (let column = 0; column < COLUMNS; column++) {
       const p = { x: ((column + 0.5) / COLUMNS - 0.5) * WIDTH, z: ((row + 0.5) / ROWS - 0.5) * DEPTH };
-      this.cells.push({ ...p, sight: 0 });
+      this.cells.push({ ...p, sight: 0, open: true });
     }
   }
 
   setGround(ground: Ground) {
-    for (const cell of this.cells) cell.sight = ground.sightTo(cell);
+    this.ground = ground;
+    for (const cell of this.cells) {
+      cell.sight = ground.sightTo(cell);
+      cell.open = !ground.inWoods(cell);
+    }
   }
 
   /** `color` is what the sky behind the mist shows. */
@@ -73,10 +78,10 @@ export class FogOfWar {
 
   /** With no men given, the whole field is lit, as behind the menu. */
   look(men: Point[] | null) {
-    const observers = men && lookouts(men);
+    const observers = men && lookouts(men).map((o) => ({ ...o, outlook: this.ground?.outlook(o) ?? 0 }));
     this.cells.forEach((cell, i) => {
-      let near = Infinity;
-      if (observers) for (const o of observers) near = Math.min(near, distance(o, cell));
+      let near = Infinity; // distance to the nearest man, less what high ground gains him
+      if (observers) for (const o of observers) near = Math.min(near, distance(o, cell) - (cell.open ? o.outlook : 0));
       this.goal[i] = (observers ? THREE.MathUtils.clamp((cell.sight - near) / SOFT_EDGE + 0.5, 0, 1) : 1);
     });
   }

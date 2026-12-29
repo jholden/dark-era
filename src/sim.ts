@@ -99,6 +99,12 @@ const GUN_SPACING = 6;
 const FIRING_ARC = Math.PI / 3; // to each side of straight ahead
 const POINT_BLANK_HIT = 0.32;
 const FORMATION_SPEED: Record<Formation, number> = { line: 1, column: 1.2, square: 0.45 };
+/** High ground: how much each unit of height above the enemy helps, and the limits. */
+const HIGH_SHOT = { perRise: 0.08, least: 0.65, most: 1.45 };
+const HIGH_BLOW = { perRise: 0.06, least: 0.75, most: 1.35 };
+const CLIMB = { cost: 1, least: 0.5, most: 1.12 }; // marching speed on a slope
+const WOODS_COVER = 0.6; // share of shots that still hit a man among the trees
+const WOODS_RIDING = 0.55, WOODS_HAULING = 0.6; // speed of horses and guns among the trees
 const RALLY_MORALE = 45;
 const RALLY_DISTANCE = 30;
 const CHARGE_SPEED = { foot: 2.3, horse: 1.75 };
@@ -509,13 +515,21 @@ function workGun(battle: Battle, s: Soldier, dt: number, wound: (s: Soldier) => 
   if (s.role === 'gun') fireCannon(battle, s, target, wound, events);
   else {
     const d = target ? distance(s, target) : STATS.infantry.range;
-    if (target && battle.random() < POINT_BLANK_HIT * (1 - 0.72 * (d / STATS.infantry.range))) wound(target);
+    if (target && battle.random() < POINT_BLANK_HIT * (1 - 0.72 * (d / STATS.infantry.range)) * aimAt(battle, s, target)) wound(target);
     events.shots.push({ from: s.id, kind: 'musket', x: s.x, z: s.z, heading: s.heading, reach: d });
   }
   s.fireIn = null;
   s.drill = 'ready';
   s.wanted = 'ready';
   s.reloadLeft = STATS[s.type].reload;
+}
+
+/** How the ground changes a shot: better from above, worse at a man among the trees. */
+function aimAt(battle: Battle, from: Soldier, at: Soldier): number {
+  return fromAbove(battle, from, at, HIGH_SHOT) * (battle.ground.inWoods(at) ? WOODS_COVER : 1);
+}
+function fromAbove(battle: Battle, s: Soldier, enemy: Soldier, gain: typeof HIGH_SHOT): number {
+  return Math.max(gain.least, Math.min(gain.most, 1 + (battle.ground.rise(s) - battle.ground.rise(enemy)) * gain.perRise));
 }
 
 /** Roundshot flies past the point of aim, so deep formations suffer most. */
@@ -527,7 +541,7 @@ function fireCannon(battle: Battle, gun: Soldier, target: Soldier | null, wound:
     if (s.side === gun.side || s.role === 'gun') continue;
     const ahead = (s.x - gun.x) * forward.x + (s.z - gun.z) * forward.z;
     const aside = Math.abs((s.x - gun.x) * forward.z - (s.z - gun.z) * forward.x);
-    if (ahead > reach - 1.5 && ahead < reach + 9 && aside < 1 && battle.random() < 0.65) {
+    if (ahead > reach - 1.5 && ahead < reach + 9 && aside < 1 && battle.random() < 0.65 * aimAt(battle, gun, s)) {
       wound(s);
       wound(s); // roundshot kills a horseman outright
     }
@@ -566,7 +580,7 @@ function melee(battle: Battle, s: Soldier, grid: Grid, wound: (s: Soldier) => vo
   events.clashes.push({ x: s.x, z: s.z });
   // The first blow of a charge lands with the weight of the run behind it, above all a lance.
   const impact = s.charging && s.momentum >= FULL_TILT ? (s.type === 'lancers' ? 2.6 : 1.8) : 1;
-  if (battle.random() < meleeChance(battle, s, enemy) * impact) wound(enemy);
+  if (battle.random() < meleeChance(battle, s, enemy) * impact * fromAbove(battle, s, enemy, HIGH_BLOW)) wound(enemy);
   // A lance at full tilt carries on into the man behind.
   if (impact > 1 && s.type === 'lancers' && next && battle.random() < meleeChance(battle, s, next) * impact) wound(next);
   s.momentum = 0;
@@ -645,9 +659,19 @@ const crewOf = (battle: Battle, post: Soldier) =>
 
 // --- Movement helpers
 
+/** How the ground changes a man's speed: slower uphill, a little faster down, and trees hold up horses and guns. */
+function going(battle: Battle, s: Soldier, to: Point, remaining: number): number {
+  const { ground } = battle;
+  const reach = Math.min(1, remaining) / (remaining || 1);
+  const climb = ground.rise({ x: s.x + (to.x - s.x) * reach, z: s.z + (to.z - s.z) * reach }) - ground.rise(s);
+  const slope = Math.max(CLIMB.least, Math.min(CLIMB.most, 1 - climb * CLIMB.cost));
+  const slowed = isMounted(s.type) ? WOODS_RIDING : s.role === 'gun' ? WOODS_HAULING : 1;
+  return slope * (slowed < 1 && ground.inWoods(s) ? slowed : 1);
+}
+
 function walk(battle: Battle, s: Soldier, to: Point, dt: number, multiplier: number): boolean {
   const remaining = distance(s, to);
-  const stride = STATS[s.role === 'crew' ? 'infantry' : s.type].speed * s.pace * multiplier * dt;
+  const stride = STATS[s.role === 'crew' ? 'infantry' : s.type].speed * s.pace * multiplier * going(battle, s, to, remaining) * dt;
   if (remaining <= stride) {
     s.x = to.x;
     s.z = to.z;

@@ -2,21 +2,25 @@
 
 export interface Point { x: number; z: number }
 export interface Tree extends Point { size: number; kind: number }
+/** Hills come in pairs mirrored through the middle, so neither corner has the better ground. */
+interface Hill extends Point { radius: number; height: number }
+const mirrored = (hill: Hill): Hill[] => [hill, { ...hill, x: -hill.x, z: -hill.z }];
 interface Oval extends Point { halfWidth: number; halfDepth: number }
 
 export const MAP_IDS = ['forest', 'snow', 'lake'] as const;
 export type MapId = (typeof MAP_IDS)[number];
-interface MapSpec { name: string; clearing: Oval; ice?: Oval; snowy: boolean; seed: number; treeSpacing: number; relief: number }
+interface MapSpec { name: string; clearing: Oval; ice?: Oval; snowy: boolean; seed: number; treeSpacing: number; relief: number; hills: Hill[] }
 export const MAPS: Record<MapId, MapSpec> = {
-  forest: { name: 'Forest clearing', clearing: { x: 0, z: 0, halfWidth: 70, halfDepth: 45 }, snowy: false, seed: 1805, treeSpacing: 4.6, relief: 1 },
-  snow: { name: 'Winter forest', clearing: { x: 0, z: 0, halfWidth: 70, halfDepth: 45 }, snowy: true, seed: 1812, treeSpacing: 4.6, relief: 1 },
-  lake: { name: 'Frozen lake', clearing: { x: 0, z: 0, halfWidth: 78, halfDepth: 52 }, ice: { x: 0, z: 0, halfWidth: 44, halfDepth: 36 }, snowy: true, seed: 1807, treeSpacing: 5.4, relief: 0.7 },
+  forest: { name: 'Forest clearing', clearing: { x: 0, z: 0, halfWidth: 70, halfDepth: 45 }, snowy: false, seed: 1805, treeSpacing: 4.6, relief: 1, hills: [{ x: 0, z: 0, radius: 20, height: 6 }, ...mirrored({ x: -36, z: 21, radius: 15, height: 4.5 })] },
+  snow: { name: 'Winter forest', clearing: { x: 0, z: 0, halfWidth: 70, halfDepth: 45 }, snowy: true, seed: 1812, treeSpacing: 4.6, relief: 1, hills: mirrored({ x: -27, z: 14, radius: 20, height: 6 }) },
+  lake: { name: 'Frozen lake', clearing: { x: 0, z: 0, halfWidth: 78, halfDepth: 52 }, ice: { x: 0, z: 0, halfWidth: 44, halfDepth: 36 }, snowy: true, seed: 1807, treeSpacing: 5.4, relief: 0.7, hills: mirrored({ x: -55, z: 25, radius: 15, height: 5.5 }) },
 };
 
 export const MAP = { halfWidth: 90, halfDepth: 60 };
 const TRUNK_RADIUS = 0.45;
 const SIGHT_OPEN = 55;
 const SIGHT_INTO_WOODS = 24;
+const SIGHT_PER_RISE = 3; // how much farther a man sees for each unit he stands above the plain
 
 export const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.z - b.z);
 
@@ -83,9 +87,21 @@ export class Ground {
 
   /** How far away a man standing at `p` can be spotted. */
   sightTo(p: Point) { return this.inWoods(p) ? SIGHT_INTO_WOODS : SIGHT_OPEN; }
+  /** Extra sight from high ground. It doesn't help to see into the woods. */
+  outlook(observer: Point) { return this.rise(observer) * SIGHT_PER_RISE; }
   isSeen(p: Point, observers: Point[]): boolean {
-    const sight = this.sightTo(p);
-    return observers.some((o) => distance(o, p) <= sight);
+    const sight = this.sightTo(p), open = !this.inWoods(p);
+    return observers.some((o) => distance(o, p) <= sight + (open ? this.outlook(o) : 0));
+  }
+
+  /** How high a hill lifts this spot above the plain. This is the height that matters in a fight. */
+  rise(p: Point): number {
+    let rise = 0;
+    for (const hill of this.spec.hills) {
+      const t = distance(hill, p) / hill.radius;
+      if (t < 1) rise += hill.height * (1 - t * t * (3 - 2 * t));
+    }
+    return rise;
   }
 
   /** The tree trunk a man at `p` is walking into, if any. */
@@ -93,12 +109,13 @@ export class Ground {
     return this.trunks.get(cellKey(p.x, p.z))?.find((t) => distance(t, p) < TRUNK_RADIUS + 0.35);
   }
 
-  /** Height of the ground. Only the drawing uses this; it doesn't change how men fight. */
+  /** Height of the ground as drawn: the hills, plus gentle bumps that don't change how men fight. */
   height(x: number, z: number): number {
     const rolling = Math.sin(x * 0.07 + 1) * Math.cos(z * 0.09) * 1.15 + Math.sin(x * 0.045 - z * 0.06 + 2) * 1.05 + Math.sin(x * 0.17 + z * 0.13) * 0.22;
-    if (!this.spec.ice) return rolling * this.spec.relief;
+    const rise = this.rise({ x, z });
+    if (!this.spec.ice) return rise + rolling * this.spec.relief;
     const shore = Math.max(0, Math.min(1, (this.iceDepth({ x, z }) - 0.98) / 0.35));
-    return shore * shore * (3 - 2 * shore) * (1.3 + rolling * this.spec.relief);
+    return rise + shore * shore * (3 - 2 * shore) * (1.3 + rolling * this.spec.relief);
   }
 }
 

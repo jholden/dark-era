@@ -28,6 +28,11 @@ To play a friend on the same network, one player sends the invite shown in the l
 | Stop | S |
 | Sound on or off | M |
 
+## Ground
+
+- **Hills:** men on high ground see farther, shoot and strike better, and are harder to hit from below. Marching uphill is slow.
+- **Woods:** men among the trees are harder to hit and harder to spot, but horses and guns move slowly.
+
 ## Build the installers
 
 On GitHub, open Actions, choose "Build desktop apps" and press "Run workflow". The Mac and Windows installers appear on the finished run. `npm run package` builds one for the computer you are on, into `release/`.
