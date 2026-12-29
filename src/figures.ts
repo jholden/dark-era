@@ -6,14 +6,14 @@ import { MUSICIANS } from './sim';
 import { BLADE, BRASS, BRONZE, EYE, HAIR, LIPS, SKIN, STEEL, ball, bend, fewer, hoop, isDetailed, limb, merge, pad, paint, posable, turned, vec, type V3 } from './shapes';
 
 /** Every figure has these poses, in this order. The first is the base; the rest are blended in. */
-export const FIGURE_POSES = ['march', 'ready', 'aim', 'reload', 'bite', 'ramUp', 'ramDown', 'strike', 'charge', 'kick', 'cheer', 'strideLeft', 'strideRight', 'sprawled', 'crumpled', 'spread', 'twisted'] as const;
-type FigurePose = (typeof FIGURE_POSES)[number];
+export const FIGURE_POSES = ['march', 'ready', 'aim', 'reload', 'bite', 'ramUp', 'ramDown', 'strike', 'charge', 'kick', 'cheer', 'kneel', 'kneelAim', 'strideLeft', 'strideRight', 'sprawled', 'crumpled', 'spread', 'twisted'] as const;
+export type FigurePose = (typeof FIGURE_POSES)[number];
 /** Ways a body can end up. Each of the dead gets his own mixture. */
 export const DEATH_POSES = ['sprawled', 'crumpled', 'spread', 'twisted'] as const;
 const isDead = (pose: FigurePose) => (DEATH_POSES as readonly string[]).includes(pose);
-/** Steps of loading that only men with a gun to load have. */
-type Loading = 'bite' | 'ramUp' | 'ramDown';
-type PerPose<T> = Record<Exclude<FigurePose, Loading>, T> & Partial<Record<Loading, T>>;
+/** Poses that only men with a musket to load or level have. The others copy 'reload'. */
+type MusketOnly = 'bite' | 'ramUp' | 'ramDown' | 'kneel' | 'kneelAim';
+type PerPose<T> = Record<Exclude<FigurePose, MusketOnly>, T> & Partial<Record<MusketOnly, T>>;
 type Musician = (typeof MUSICIANS)[number];
 export type FigureKind = 'infantry' | 'infantryFlag' | 'mercenary' | 'sabers' | 'lancers' | 'cavalryFlag' | 'crew' | 'leader' | 'guard' | Musician;
 /** How many different looks each kind of man has. */
@@ -93,6 +93,14 @@ const MERCENARIES: Record<Nation, Partial<Outfit>[]> = {
   austria: [GRENZER, { ...GRENZER, hat: 'covered' }, { ...GRENZER, trim: 0xe0b040 }, { ...GRENZER, trim: 0x3f7a3a, hat: 'covered' }],
 };
 const MERCENARY_HAIR = [5, 1, 0, 4];
+/** The bravest man in the legion carries its flag, dressed like nobody else in it. */
+const FLAG_BEARER: Record<Nation, Partial<Outfit>> = {
+  france: { coat: 0x141f45, front: GOLD_LACE, legs: 0xf0ebdd, hat: 'guardHelmet', armor: BRASS, cape: 0x8e1f28 },
+  britain: { coat: 0x6e1420, front: GOLD_LACE, legs: 0xf0ebdd, hat: 'bearskin', plume: 0xf3efe4, armor: STEEL, cape: 0x1d2b57 },
+  prussia: { coat: 0x131318, front: 0xd5d9de, legs: 0xe9e4d6, hat: 'colpack', armor: 0x26262a, cape: 0xb0262b },
+  russia: { coat: 0x142f22, front: GOLD_LACE, legs: 0xe9e4d6, hat: 'mitre', plume: 0xb0262b, armor: 0x26262a, cape: 0xd08a2e },
+  austria: { coat: 0xe9e4d6, front: GOLD_LACE, legs: 0xa3262b, hat: 'bearskin', plume: 0xe0b040, armor: 0x26262a, cape: 0x3a2a12 },
+};
 /** Bandsmen wear the army's color, loaded with gold lace, under tall white-plumed bearskins. */
 const BANDSMAN: Partial<Outfit> = { trim: GOLD_LACE, front: GOLD_LACE, fringed: true, hat: 'bearskin', plume: 0xf3efe4 };
 const GUNNERS: Record<Nation, Partial<Outfit>> = {
@@ -103,7 +111,8 @@ function outfitFor(nation: Nation, kind: FigureKind, look: number): Outfit {
   const base = { ...ARMY[nation], hair: look };
   if (kind === 'infantry') return { ...base, ...INFANTRY[nation][look % 3] };
   if (kind === 'mercenary') return { ...base, ...MERCENARIES[nation][look], hair: MERCENARY_HAIR[look], sidearm: true };
-  if (kind === 'sabers' || kind === 'cavalryFlag') return { ...base, ...SABERS[nation][look] };
+  if (kind === 'infantryFlag' || kind === 'cavalryFlag') return { ...base, ...FLAG_BEARER[nation], trim: GOLD_LACE, fringed: true, sidearm: kind === 'infantryFlag', hair: 5 };
+  if (kind === 'sabers') return { ...base, ...SABERS[nation][look] };
   if (kind === 'lancers') return { ...base, ...LANCERS[nation][look], hair: look + 3 };
   if (kind === 'leader') return { ...base, ...GENERAL[nation], hair: 0 };
   if (kind === 'guard') return { ...base, ...GUARD[nation] };
@@ -112,8 +121,8 @@ function outfitFor(nation: Nation, kind: FigureKind, look: number): Outfit {
   return { ...base, hair: 5 };
 }
 
-/** What the hands do in each pose. `rod` is how far along the musket its ramrod starts. A long tool runs from `butt` in direction `along`; hands grip it. */
-interface Hold { butt: V3; along: V3; right: number | V3; left: number | V3; lean?: number; tilt?: V3; rod?: number }
+/** What the hands do in each pose. `drop` lowers the whole man onto bent knees. `rod` is how far along the musket its ramrod starts. A long tool runs from `butt` in direction `along`; hands grip it. */
+interface Hold { butt: V3; along: V3; right: number | V3; left: number | V3; lean?: number; tilt?: V3; rod?: number; drop?: number }
 /** Limp arms for each death pose, with the weapon lying close along the body. */
 function limp(weapon: Pick<Hold, 'butt' | 'along'>): Record<(typeof DEATH_POSES)[number], Hold> {
   return {
@@ -123,6 +132,7 @@ function limp(weapon: Pick<Hold, 'butt' | 'along'>): Record<(typeof DEATH_POSES)
     twisted: { ...weapon, right: [0.02, 1.02, -0.26], left: [0.54, 1.14, 0.12], lean: 0.1, tilt: [0.05, -0.02, 0.02] },
   };
 }
+const KNEELING = 0.44;
 const MUSKET: PerPose<Hold> = (() => {
   const march: Hold = { butt: [0.2, 0.93, 0.13], along: [0.02, 1, -0.16], left: 0.03, right: [-0.255, 0.83, 0.06] };
   return {
@@ -138,13 +148,27 @@ const MUSKET: PerPose<Hold> = (() => {
     // The shot throws the muzzle up and the butt back into his shoulder.
     kick: { butt: [-0.16, 1.44, -0.05], along: [0.03, 0.34, 1], right: 0.3, left: 0.7, lean: -0.1, tilt: [-0.03, 0, -0.06] },
     cheer: { butt: [-0.3, 1.5, 0.12], along: [0.08, 1, 0.04], right: 0.35, left: [0.36, 1.86, 0.1] },
+    // On one knee, bayonet out toward the horses.
+    kneel: { butt: [-0.2, 0.84, -0.36], along: [0.14, 0.4, 1], right: 0.36, left: 0.8, lean: 0.1, drop: KNEELING },
+    kneelAim: { butt: [-0.15, 1.45, 0.08], along: [0.03, 0.01, 1], right: 0.3, left: 0.74, lean: 0.05, tilt: [-0.05, -0.02, 0.03], drop: KNEELING },
     ...limp({ butt: [-0.24, 0.42, 0.1], along: [-0.03, 1, 0] }),
   };
 })();
-/** The gun crew carry the rammer like a musket until there is a barrel to load. */
+/**
+ * The gun crew sling the rammer on their backs until there is a barrel to load. They never drill with muskets, so some of
+ * those poses serve other work here: 'ready' pushes a wheel, 'aim' lifts the trail, 'bite' and 'kick' hold the wheel and the trail.
+ */
 const RAMMER: PerPose<Hold> = (() => {
   const back: Hold = { butt: [-0.2, 1.08, -0.6], along: [0.04, 0.02, 1], right: 0.38, left: 0.74 };
-  return { ...MUSKET, reload: back, bite: back, ramUp: back, ramDown: { ...back, butt: [-0.2, 1.04, -0.26], lean: 0.16 } };
+  const slung = { butt: [-0.42, 0.42, -0.2] as V3, along: [0.5, 1, -0.02] as V3 };
+  return {
+    ...MUSKET, march: { ...slung, right: [-0.255, 0.83, 0.06], left: [0.255, 0.83, 0.06] }, strideLeft: { ...slung, right: [-0.255, 0.83, 0.06], left: [0.255, 0.83, 0.06] }, strideRight: { ...slung, right: [-0.255, 0.83, 0.06], left: [0.255, 0.83, 0.06] },
+    ready: { ...slung, right: [-0.1, 0.98, 0.6], left: [0.1, 0.98, 0.6], lean: 0.3 },
+    aim: { ...slung, right: [-0.12, 0.92, 0.5], left: [0.12, 0.92, 0.5], lean: 0.32, drop: 0.24 },
+    bite: { ...slung, right: [-0.2, 1.3, 0.48], left: [0.2, 1.3, 0.48], lean: 0.06 },
+    kick: { ...slung, right: [-0.13, 0.88, 0.52], left: [0.13, 0.88, 0.52], lean: 0.3, drop: 0.22 },
+    reload: back, ramUp: back, ramDown: { ...back, butt: [-0.2, 1.04, -0.26], lean: 0.16 },
+  };
 })();
 const POLE: PerPose<Hold> = (() => {
   const carry: Hold = { butt: [-0.02, 0.86, 0.27], along: [0, 1, 0], right: 0.2, left: 0.58 };
@@ -524,6 +548,7 @@ const FEET: PerPose<{ left: V3; right: V3 }> = (() => {
     strideLeft: { left: [0.09, 0.11, 0.36], right: [-0.09, 0.2, -0.34] },
     strideRight: { left: [0.09, 0.2, -0.34], right: [-0.09, 0.11, 0.36] },
     charge: stand, kick: braced, cheer: stand,
+    kneel: { left: [0.11, 0.09, 0.3], right: [-0.1, 0.12, -0.4] }, kneelAim: { left: [0.11, 0.09, 0.3], right: [-0.1, 0.12, -0.4] },
     sprawled: { left: [0.24, 0.12, 0.02], right: [-0.12, 0.24, 0.2] },
     crumpled: { left: [0.11, 0.5, 0.36], right: [-0.1, 0.4, 0.26] },
     spread: { left: [0.36, 0.15, 0], right: [-0.33, 0.15, 0.06] },
@@ -531,9 +556,15 @@ const FEET: PerPose<{ left: V3; right: V3 }> = (() => {
   };
 })();
 
-function legs(u: Outfit, feet: { left: V3; right: V3 }): THREE.BufferGeometry[] {
+/** The crew's work with the gun, in the poses they borrow from the musket drill. */
+const CREW_FEET: Partial<Record<FigurePose, { left: V3; right: V3 }>> = {
+  ready: { left: [0.1, 0.09, 0.22], right: [-0.1, 0.12, -0.36] }, aim: { left: [0.14, 0.09, 0.14], right: [-0.14, 0.1, -0.18] },
+  bite: { left: [0.1, 0.09, 0.08], right: [-0.1, 0.09, -0.06] }, kick: { left: [0.15, 0.09, 0.12], right: [-0.15, 0.09, -0.12] },
+};
+
+function legs(u: Outfit, feet: { left: V3; right: V3 }, drop = 0): THREE.BufferGeometry[] {
   return ([[1, feet.left], [-1, feet.right]] as const).flatMap(([side, ankle]) => {
-    const hip: V3 = [side * 0.085, 0.9, 0];
+    const hip: V3 = [side * 0.085, 0.9 - drop, 0];
     const knee = bend(hip, ankle, 0.42, 0.42, [0, 0, 1]);
     const calf = vec(knee).lerp(vec(ankle), 0.35).toArray() as V3;
     return [
@@ -573,9 +604,12 @@ export function sculptFigure(nation: Nation, kind: FigureKind, look = 0): THREE.
   return posable(FIGURE_POSES.map((pose) => {
     const hold = holds[pose] ?? holds.reload;
     const tool = isMusician(kind) ? instrument(kind, hold, nation) : flag ? flagPole(hold, nation) : kind === 'lancers' ? lance(hold) : isRider(kind) ? saber(hold) : kind === 'crew' ? rammer(hold) : musket(hold);
+    // A man without a pose of his own stands as he does to reload.
+    const feet = (kind === 'crew' && CREW_FEET[pose]) || (holds[pose] && FEET[pose]) || FEET.reload;
     const streaming = pose === 'charge'; // strides are added on top of other poses, so they must not move the cape
     const man = [...upperBody(u, hold, nation, kind === 'infantry', streaming), ...tool];
-    return merge([...man, ...(isRider(kind) ? riderLegs(u, pose) : legs(u, FEET[pose] ?? FEET.reload))]);
+    if (hold.drop) for (const part of man) part.translate(0, -hold.drop, 0);
+    return merge([...man, ...(isRider(kind) ? riderLegs(u, pose) : legs(u, feet, hold.drop))]);
   }));
 }
 

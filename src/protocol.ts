@@ -11,10 +11,10 @@ export type Nation = keyof typeof NATIONS;
 /** What never changes about a man. Sent once, the first time a player sees him. */
 export interface Recruit { id: number; side: Side; type: UnitType; role: Role; regiment: number; height: number }
 
-export const POSES = ['march', 'ready', 'aim', 'reload', 'empty', 'strike', 'charge'] as const;
+export const POSES = ['march', 'ready', 'aim', 'reload', 'empty', 'strike', 'charge', 'haul', 'lift', 'wheel', 'trail'] as const;
 export type Pose = (typeof POSES)[number];
-/** id, x, z, heading, index into POSES, 1 if running away, 1 if firing at will */
-export type Sighting = [number, number, number, number, number, number, number];
+/** id, x, z, heading, index into POSES, 1 if running away, 1 if firing at will, 1 if kneeling in a square */
+export type Sighting = [number, number, number, number, number, number, number, number];
 
 export interface BattleView {
   recruits: Recruit[];
@@ -48,8 +48,8 @@ export type ServerMessage =
 export function poseOf(s: Soldier): Pose {
   if (s.striking > 0) return 'strike';
   if (s.charging) return 'charge';
-  const atWork = s.role !== 'crew' || s.serves !== null;
-  if (s.reloadLeft > 0 && !s.goal && atWork) return 'reload';
+  if (s.role === 'crew' && s.serves !== null && s.task) return s.task === 'ram' ? 'reload' : s.task;
+  if (s.reloadLeft > 0 && !s.goal) return 'reload';
   if (!s.loaded && !s.goal) return 'empty'; // his gun is, and he waits for the order to reload
   return s.drill;
 }

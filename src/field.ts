@@ -355,6 +355,11 @@ export class Field {
     return { x: ((p.x + 1) / 2) * innerWidth, y: ((1 - p.y) / 2) * innerHeight };
   }
 
+  /** How many of a side's flag bearers are among those who just fell. */
+  flagsLost(deaths: number[], side: Side): number {
+    return deaths.filter((id) => { const r = this.army.figures.get(id)?.recruit; return r?.side === side && r.role === 'flag'; }).length;
+  }
+
   figureAt(screenX: number, screenY: number): Figure | null {
     const unit = innerHeight / (2 * Math.tan(THREE.MathUtils.degToRad(FIELD_OF_VIEW) / 2) * this.zoom); // pixels per map unit
     let best: Figure | null = null;
@@ -362,7 +367,11 @@ export class Field {
     for (const f of this.living()) {
       const big = isMounted(f.recruit.type) || f.recruit.role === 'gun';
       const p = this.onScreen(f, big ? 1.2 : 0.95);
-      const d = Math.hypot(p.x - screenX, (p.y - screenY) * (big ? 1 : 0.65)) / Math.max(9, unit * (big ? 1.3 : 0.62));
+      let d = Math.hypot(p.x - screenX, (p.y - screenY) * (big ? 1 : 0.65)) / Math.max(9, unit * (big ? 1.3 : 0.62));
+      if (f.recruit.role === 'flag') { // clicking on his flag counts too
+        const cloth = this.onScreen(f, isMounted(f.recruit.type) ? 3.9 : 3.1);
+        d = Math.min(d, Math.hypot(cloth.x - screenX, cloth.y - screenY) / Math.max(12, unit * 1.1));
+      }
       if (d < bestDistance) { best = f; bestDistance = d; }
     }
     return best;

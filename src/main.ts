@@ -73,6 +73,8 @@ socket.onmessage = (event) => {
   } else if (message.type === 'state') {
     battle = message.view;
     field.show(battle, side, nations);
+    const flagsLost = field.flagsLost(battle.deaths, side);
+    if (flagsLost && !battle.winner) announce(flagsLost > 1 ? `You have lost ${flagsLost} flag bearers` : 'You have lost a flag bearer');
     const you = field.leader(side);
     if (justStarted && you) {
       field.lookAt(you, 26);
@@ -228,6 +230,14 @@ function showLobby(lobby: Extract<ServerMessage, { type: 'lobby' }>) {
 }
 
 // --- Battle display
+/** Shows bad news across the screen for a few seconds. */
+function announce(text: string) {
+  const notice = $('notice');
+  notice.textContent = text;
+  notice.classList.remove('shown');
+  void notice.offsetWidth; // restarts the animation
+  notice.classList.add('shown');
+}
 let lastBeat = 0;
 /** Counts down with a drum beat, then sounds the horn. */
 function showCountdown(b: BattleView) {
@@ -378,7 +388,7 @@ function showSelection() {
   ].filter(([n]) => n).map(([n, name]) => `${n} ${name}`);
   const doing = (['ready', 'aim', 'empty', 'reload'] as const).map((pose) => [guns.filter((f) => f.pose === pose).length, { ready: 'ready', aim: 'aiming', empty: 'need to reload', reload: 'reloading' }[pose]] as const)
     .filter(([n]) => n).map(([n, name]) => `${n} ${name}`);
-  $('chosen').textContent = men.length === 1 && men[0].recruit.role === 'leader' ? 'You, the general. Your bodyguards follow you.' : men.length ? parts.join(', ') + (doing.length ? `: ${doing.join(', ')}` : '') + groundUnder(men) : 'Drag to select soldiers. Double-click one to select his legion.';
+  $('chosen').textContent = men.length === 1 && men[0].recruit.role === 'leader' ? 'You, the general. Your bodyguards follow you.' : men.length ? parts.join(', ') + (doing.length ? `: ${doing.join(', ')}` : '') + groundUnder(men) : 'Drag to select soldiers. Double-click a flag bearer to select his whole legion.';
   const most = (pose: string) => guns.length > 0 && guns.filter((f) => f.pose === pose).length > guns.length / 2;
   const next: Action | null = most('march') ? 'ready' : most('ready') ? 'aim' : most('aim') ? 'fire' : most('empty') ? 'reload' : null;
   for (const [action, button] of buttons) {
@@ -440,7 +450,7 @@ addEventListener('pointerup', (event) => {
     const man = field.figureAt(event.clientX, event.clientY);
     const own = man && man.recruit.side === side && !man.routing ? man : null;
     const regiment = own?.recruit.regiment ?? -1;
-    const double = own && lastClick.regiment === regiment && performance.now() - lastClick.at < 350;
+    const double = own?.recruit.role === 'flag' && lastClick.regiment === regiment && performance.now() - lastClick.at < 350;
     men = double ? field.mine(side).filter((f) => f.recruit.regiment === regiment) : own ? [own] : [];
     lastClick = { regiment, at: performance.now() };
   }

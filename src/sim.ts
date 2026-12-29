@@ -30,6 +30,7 @@ export interface Soldier extends Point {
   attacking: boolean; // on foot, advancing to attack: he takes on enemies he meets on the way
   charging: boolean; // running at the enemy with bayonet, lance or sword
   momentum: number; // seconds spent charging, which makes the first blow count
+  task: 'haul' | 'lift' | 'wheel' | 'trail' | 'ram' | null; // what a crewman's hands are doing at his gun
   serves: number | null; // the gun a crewman works, or the general a guard protects
   drill: Drill;
   wanted: Drill;
@@ -106,6 +107,8 @@ const BAND_MARCH = 1.2; // marching speed on foot
 const BAND_STEADY = 0.6; // share of the usual morale lost when a man falls
 const BAND_RECOVERY = 2; // how much faster morale returns
 const BAND_CHEER = 0.8; // morale gained each second, even in the thick of it
+/** Morale lost when a flag bearer falls: by his own legion, and by every other. */
+const FLAG_LOST = { own: 35, others: 7 };
 const TRIUMPH = 55; // morale shared out when an enemy falls to a legion of one man, and less for larger ones
 const GUNS_PER_BATTERY = 2;
 const GUN_SPACING = 6;
@@ -216,7 +219,7 @@ export function addRegiment(
     side, type, role, regiment: id, x, z, heading,
     height: role === 'gun' ? 1 : 0.91 + battle.random() * 0.18,
     pace: role === 'gun' ? 1 : 0.88 + battle.random() * 0.24,
-    hp: role === 'leader' ? LEADER_HP : STATS[type].hp, formation: 'line', rank: 0, goal: null, chase: null, attacking: false, charging: false, momentum: 0, serves: null,
+    hp: role === 'leader' ? LEADER_HP : STATS[type].hp, formation: 'line', rank: 0, goal: null, chase: null, attacking: false, charging: false, momentum: 0, serves: null, task: null,
     drill: 'march', wanted: 'march', stageLeft: 0, fireIn: null, atWill: false,
     loaded: true, reloadLeft: 0, strikeLeft: 0, striking: 0,
   }));
@@ -516,6 +519,9 @@ export function step(battle: Battle, dt: number): Events {
     if (s.hp > 0 || s.role === 'gun') continue;
     byId.delete(s.id);
     events.deaths.push(s.id);
+    if (s.role === 'flag') {
+      for (const r of battle.regiments.values()) if (r.side === s.side && r.type !== 'general') r.morale -= r.id === s.regiment ? FLAG_LOST.own : FLAG_LOST.others;
+    }
     const regiment = battle.regiments.get(s.regiment)!;
     if (regiment.type === 'general') continue; // his guards never run
     regiment.morale -= (145 / regiment.size) * (hearsBand(s, bands) ? BAND_STEADY : 1);
@@ -647,7 +653,8 @@ function melee(battle: Battle, s: Soldier, grid: Grid, wound: (s: Soldier) => vo
   return true;
 }
 
-const holdsSquare = (m: Soldier) => isMusketeer(m.type) && m.formation === 'square' && !m.goal && !m.charging;
+/** Whether he is kneeling in a square with his bayonet out. */
+export const holdsSquare = (m: Soldier) => isMusketeer(m.type) && m.formation === 'square' && !m.goal && !m.charging;
 function meleeChance(battle: Battle, s: Soldier, enemy: Soldier): number {
   if (s.role === 'crew' || s.role === 'flag' || s.type === 'band') return 0.1;
   if (s.role === 'leader' || s.role === 'guard') return holdsSquare(enemy) ? 0.15 : 0.6;
@@ -720,25 +727,44 @@ function guardGeneral(battle: Battle, s: Soldier, grid: Grid, dt: number): boole
   return true;
 }
 
-/** Crews keep their places around their gun, and guards around their general. */
+/** Crews keep their hands on their gun, and guards keep their places around their general. */
 function attend(battle: Battle, instantly: boolean) {
   for (const post of battle.soldiers) {
     if (post.role !== 'gun' && post.role !== 'leader') continue;
     if (post.chase !== null) continue; // everyone charges together
+    const isGun = post.role === 'gun', hauling = isGun && post.goal !== null;
     crewOf(battle, post).forEach((s, i) => {
-      const [side, ahead] = (post.role === 'gun' ? GUN_PLACES : GUARD_PLACES)[i];
+      const work = isGun ? (hauling ? HAULING : post.reloadLeft > 0 ? LOADING : STANDING_BY)[i] : null;
+      const [side, ahead] = work?.place ?? (isGun ? SPARE_HANDS[i % SPARE_HANDS.length] : GUARD_PLACES[i]);
+      const heading = post.heading + (work?.turn ?? 0);
       const place = {
         x: post.x + Math.sin(post.heading) * ahead + Math.cos(post.heading) * side,
         z: post.z + Math.cos(post.heading) * ahead - Math.sin(post.heading) * side,
       };
-      if (post.role === 'gun') s.reloadLeft = post.reloadLeft; // the crew loads it together
-      if (instantly) Object.assign(s, place, { heading: post.heading });
-      else s.goal = distance(s, place) > (post.role === 'gun' ? 0.3 : 0.8) ? { ...place, heading: post.heading } : null;
+      const away = distance(s, place);
+      if (instantly || (isGun && away <= 0.15)) Object.assign(s, place, { heading, goal: null });
+      else s.goal = away > (isGun ? 0.15 : 0.8) ? { ...place, heading } : null;
+      s.task = work && away < (hauling ? 0.9 : 0.2) ? work.task : null;
     });
   }
 }
+/** Where each of a gun's crew works, sideways and ahead of it, and which way he turns from the way it points. */
+interface Work { place: [number, number]; turn: number; task: NonNullable<Soldier['task']> }
+const IN = Math.PI / 2;
+const STANDING_BY: Work[] = [
+  { place: [-1.12, 0], turn: IN, task: 'wheel' }, { place: [1.12, 0], turn: -IN, task: 'wheel' },
+  { place: [-0.78, -1.15], turn: IN, task: 'trail' }, { place: [0.78, -1.15], turn: -IN, task: 'trail' },
+];
+/** One man rams the charge down the muzzle while the others steady the gun. */
+const LOADING: Work[] = [{ place: [-0.2, 2.5], turn: Math.PI, task: 'ram' }, ...STANDING_BY.slice(1)];
+/** Two men push at the wheels and two lift the trail. They stand a little close, because they lag a step behind. */
+const HAULING: Work[] = [
+  { place: [-0.62, -0.98], turn: 0, task: 'haul' }, { place: [0.62, -0.98], turn: 0, task: 'haul' },
+  { place: [-0.27, -2.08], turn: 0, task: 'lift' }, { place: [0.27, -2.08], turn: 0, task: 'lift' },
+];
+/** Anyone more than four waits nearby. */
+const SPARE_HANDS = [[-2.4, -1], [2.4, -1], [-2.4, -2.6], [2.4, -2.6]];
 /** Sideways and ahead. The last guard's place is the banner's. */
-const GUN_PLACES = [[-1.25, -0.1], [1.25, -0.1], [-1.25, -1.9], [1.25, -1.9], [-2.4, -1], [2.4, -1], [-2.4, -2.6], [2.4, -2.6]];
 const GUARD_PLACES = [[-2, 2.4], [2, 2.4], [-3.1, -0.3], [3.1, -0.3], [-2.2, -3], [2.2, -3], [0, 4.2], [0, -5.6], [0, -3.2]];
 const crewOf = (battle: Battle, post: Soldier) =>
   battle.soldiers.filter((s) => s.serves === post.id && !isRouting(battle, s));

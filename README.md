@@ -16,7 +16,7 @@ To play a friend on the same network, one player sends the invite shown in the l
 | Action | Control |
 |---|---|
 | Select a soldier, or several | Click, or drag a box |
-| Select his whole legion | Double-click |
+| Select a whole legion | Double-click its flag bearer, or his flag |
 | Add to the selection | Shift |
 | Save or recall a group | Ctrl+1 to 9, then 1 to 9 |
 | Move or attack | Right-click |
@@ -42,6 +42,8 @@ To play a friend on the same network, one player sends the invite shown in the l
 ## Morale
 
 A legion loses heart as its men fall and runs when it has none left. Killing enemies and hearing a band raise it. The bar at the top shows the whole army; legions that are destroyed or running count as nothing.
+
+Losing a flag bearer costs his legion a lot of morale, and every other legion a little.
 
 ## Build the installers
 
