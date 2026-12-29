@@ -112,7 +112,9 @@ const GUN_SPACING = 6;
 const FIRING_ARC = Math.PI / 3; // to each side of straight ahead
 const POINT_BLANK_HIT = { infantry: 0.32, mercenaries: 0.42 };
 const BAYONET = { infantry: { onFoot: 0.25, mounted: 0.2 }, mercenaries: { onFoot: 0.45, mounted: 0.36 } };
-const FORMATION_SPEED: Record<Formation, number> = { line: 1, column: 1.2, square: 0.45 };
+const FORMATION_SPEED: Record<Formation, number> = { line: 1, column: 1.2, square: 0.45, skirmish: 1.1 };
+const SPREAD_OUT = 0.6; // share of shots that still hit a man in a skirmish line
+const RIDDEN_DOWN = 1.5; // how much better horsemen strike men with no comrades beside them
 /** High ground: how much each unit of height above the enemy helps, and the limits. */
 const HIGH_SHOT = { perRise: 0.08, least: 0.65, most: 1.45 };
 const HIGH_BLOW = { perRise: 0.06, least: 0.75, most: 1.35 };
@@ -566,7 +568,7 @@ function workGun(battle: Battle, s: Soldier, dt: number, wound: (s: Soldier) => 
 
 /** How the ground changes a shot: better from above, worse at a man among the trees. */
 function aimAt(battle: Battle, from: Soldier, at: Soldier): number {
-  return fromAbove(battle, from, at, HIGH_SHOT) * (battle.ground.inWoods(at) ? WOODS_COVER : 1);
+  return fromAbove(battle, from, at, HIGH_SHOT) * (battle.ground.inWoods(at) ? WOODS_COVER : 1) * (at.formation === 'skirmish' ? SPREAD_OUT : 1);
 }
 function fromAbove(battle: Battle, s: Soldier, enemy: Soldier, gain: typeof HIGH_SHOT): number {
   return Math.max(gain.least, Math.min(gain.most, 1 + (battle.ground.rise(s) - battle.ground.rise(enemy)) * gain.perRise));
@@ -635,7 +637,8 @@ function meleeChance(battle: Battle, s: Soldier, enemy: Soldier): number {
     if (isRouting(battle, enemy)) return 0.95;
     if (holdsSquare(enemy)) return s.type === 'lancers' ? 0.1 : 0.08;
     const skill = s.type === 'sabers' ? 1 : 0.8;
-    return skill * (isMounted(enemy.type) ? 0.25 : enemy.type === 'artillery' ? 0.8 : 0.45);
+    const exposed = isMusketeer(enemy.type) && enemy.formation === 'skirmish' ? RIDDEN_DOWN : 1;
+    return skill * exposed * (isMounted(enemy.type) ? 0.25 : enemy.type === 'artillery' ? 0.8 : 0.45);
   }
   const skill = BAYONET[s.type === 'mercenaries' ? 'mercenaries' : 'infantry'];
   if (isMounted(enemy.type)) return holdsSquare(s) ? 0.55 : skill.mounted;

@@ -1,5 +1,5 @@
 // Where each man stands in a formation, relative to its middle.
-export const FORMATIONS = ['line', 'column', 'square'] as const;
+export const FORMATIONS = ['line', 'column', 'square', 'skirmish'] as const;
 export type Formation = (typeof FORMATIONS)[number];
 
 /** `ahead` and `side` are distances from the middle; `turn` is added to the formation's heading. */
@@ -9,6 +9,7 @@ const COLUMN_FILES = 4;
 
 export function formationSlots(count: number, formation: Formation, spacing: number): Slot[] {
   if (formation === 'square' && count >= 8) return squareSlots(count, spacing * 0.85);
+  if (formation === 'skirmish') return skirmishSlots(count, spacing * 2.2);
   const files = formation === 'column' ? Math.min(COLUMN_FILES, count) : count;
   const ranks = Math.ceil(count / files);
   return Array.from({ length: count }, (_, i) => {
@@ -21,6 +22,11 @@ export function formationSlots(count: number, formation: Formation, spacing: num
       rank,
     };
   });
+}
+
+/** Two loose ranks, the second covering the gaps in the first. */
+function skirmishSlots(count: number, spacing: number): Slot[] {
+  return Array.from({ length: count }, (_, i) => ({ ahead: i % 2 ? -spacing * 0.6 : spacing * 0.6, side: ((i - (count - 1) / 2) * spacing) / 2, turn: 0, rank: i % 2 }));
 }
 
 /** A hollow square with every man facing outward. */

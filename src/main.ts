@@ -3,6 +3,7 @@ import '@fontsource/cinzel/latin-700.css';
 import '@fontsource/eb-garamond/latin-400.css';
 import { DIFFICULTIES, type Difficulty } from './ai';
 import type { Figure } from './army';
+import { FORMATIONS, type Formation } from './formation';
 import { Field, edgePan, type Graphics } from './field';
 import { flagPicture } from './flags';
 import { ICONS } from './icons';
@@ -277,7 +278,7 @@ function showResult(outcome: string, reason: string) {
 }
 
 // --- Orders
-type Action = Command['kind'] | 'line' | 'column' | 'square' | 'general';
+type Action = Command['kind'] | Formation | 'general';
 
 // The general's own decisions
 const labelled = (id: string, icon: string, label: string, key = '') => {
@@ -315,16 +316,18 @@ const ACTIONS: { action: Action; key: string; label: string; hint: string }[] = 
   { action: 'line', key: 'L', label: 'Line', hint: 'Everyone selected forms one line, one man deep' },
   { action: 'column', key: 'C', label: 'Column', hint: 'Marches faster, but few can fire and cannon hurt more' },
   { action: 'square', key: 'Z', label: 'Square', hint: 'Stops cavalry. Slow to move' },
+  { action: 'skirmish', key: 'K', label: 'Skirmish', hint: 'Spread out: much harder to shoot, but cavalry cuts them down' },
   { action: 'stop', key: 'X', label: 'Stop', hint: 'Halt and shoulder arms' },
   { action: 'general', key: 'Space', label: 'You', hint: 'Find and select yourself' },
 ];
 const DRILL_ACTIONS: Action[] = ['ready', 'aim', 'fire', 'reload'];
+const isFormation = (action: Action): action is Formation => (FORMATIONS as readonly string[]).includes(action);
 const buttons = new Map(ACTIONS.map(({ action, key, label, hint }) => {
   const button = Object.assign(document.createElement('button'), { type: 'button', title: hint });
   button.innerHTML = ICONS[action];
   button.append(Object.assign(document.createElement('span'), { textContent: label }), Object.assign(document.createElement('kbd'), { textContent: key }));
   button.onclick = () => { perform(action); button.blur(); };
-  $(DRILL_ACTIONS.includes(action) ? 'drill' : 'orders-other').append(button);
+  $(DRILL_ACTIONS.includes(action) ? 'drill' : isFormation(action) ? 'formations' : 'orders-other').append(button);
   return [action, button] as const;
 }));
 
@@ -348,12 +351,12 @@ function findGeneral() {
 function perform(action: Action) {
   if (action === 'general') return findGeneral();
   if (!selected.size) return;
-  if (action === 'line' || action === 'column' || action === 'square') orderSelected({ kind: 'form', formation: action });
+  if (isFormation(action)) orderSelected({ kind: 'form', formation: action });
   else if (action === 'atWill') orderSelected({ kind: 'atWill', on: !allAtWill(chosen().filter(armed)) });
   else if (action === 'stop' || action === 'ready' || action === 'aim' || action === 'fire' || action === 'reload' || action === 'charge') orderSelected({ kind: action });
   // The men's own guns answer the rest of the drill.
   if (action === 'fire' || action === 'charge') field.sound.order(action, nations[side]);
-  else if (action === 'line' || action === 'column' || action === 'square' || action === 'stop') field.sound.order('roll', nations[side]);
+  else if (isFormation(action) || action === 'stop') field.sound.order('roll', nations[side]);
 }
 
 /** Lists who is selected and lights up the next step of the drill. */

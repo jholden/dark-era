@@ -25,7 +25,7 @@ To play a friend on the same network, one player sends the invite shown in the l
 | Ready, aim, fire, reload | R, T, F, G |
 | Fire at will on or off | V |
 | Charge with bayonets, swords or lances | B |
-| Line, column, square | L, C, Z |
+| Line, column, square, skirmish | L, C, Z, K |
 | Call in your reinforcements, once | H |
 | Find yourself | Space |
 | Stop | X |
