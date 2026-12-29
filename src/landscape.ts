@@ -25,7 +25,7 @@ const sway = (stiffness: string, amount: number) => `
   vec2 lean = vec2(dot(instanceMatrix[0].xz, windDirection), dot(instanceMatrix[2].xz, windDirection));
   transformed.xz += lean * bendBy;`;
 
-export interface Landscape { group: THREE.Group; surface: THREE.Mesh; grass: THREE.Object3D; snowfall: THREE.Points | null }
+export interface Landscape { group: THREE.Group; surface: THREE.Mesh; grass: THREE.Object3D; falling: Falling }
 export function buildLandscape(fog: FogOfWar, ground: Ground, lamps: boolean): Landscape {
   setGround(ground);
   const group = new THREE.Group();
@@ -33,9 +33,9 @@ export function buildLandscape(fog: FogOfWar, ground: Ground, lamps: boolean): L
   const surface = buildSurface(fog, ground, land);
   const grass = new THREE.Group().add(buildGrass(fog, ground, land));
   if (!ground.spec.snowy) grass.add(buildFlowers(fog, ground, land));
-  const snowfall = ground.spec.snowy ? buildSnowfall() : null;
-  group.add(surface, grass, ...buildTrees(fog, ground), buildRocks(fog, ground, land), ...buildFarms(fog, ground, lamps), ...buildRiver(fog, ground), ...(snowfall ? [snowfall] : []));
-  return { group, surface, grass, snowfall };
+  const falling = ground.spec.snowy ? buildSnowfall() : buildRain();
+  group.add(surface, grass, ...buildTrees(fog, ground), buildRocks(fog, ground, land), ...buildFarms(fog, ground, lamps), ...buildRiver(fog, ground), falling);
+  return { group, surface, grass, falling };
 }
 
 /** Bumps the surface by a noise pattern, so low sun picks out every tuft and drift. */
@@ -61,6 +61,14 @@ const coverColor = (snowy: boolean) => `
       vec3 wheat = ${snowy ? 'plowed' : 'mix(vec3(0.27, 0.185, 0.06), vec3(0.56, 0.41, 0.15), row)'} * (0.8 + 0.4 * worn);
       diffuseColor.rgb = mix(diffuseColor.rgb, vCover.y < 0.0 ? wheat : plowed, field * 0.9);
     }
+  }`;
+/** Rain gathers in low spots and wheel ruts, and mirrors the sky. */
+const PUDDLES = `
+  if (wet > 0.0) {
+    float puddle = smoothstep(0.6, 0.72, noise(vField.xz * 0.4 + 3.0) * 0.7 + noise(vField.xz * 1.7) * 0.3 + 0.1 * vCover.x) * smoothstep(0.93, 0.985, normalize(cross(dFdx(vField), dFdy(vField))).y) * wet;
+    roughnessFactor = mix(mix(roughnessFactor, 0.6, wet), 0.08, puddle);
+    diffuseColor.rgb *= 1.0 - 0.45 * puddle;
+    normal = normalize(mix(normal, normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz), puddle));
   }`;
 function buildSurface(fog: FogOfWar, ground: Ground, land: Land): THREE.Mesh {
   const { snowy } = ground.spec, columns = 280, rows = 210;
@@ -129,7 +137,7 @@ function buildSurface(fog: FogOfWar, ground: Ground, land: Land): THREE.Mesh {
     declareFragment: 'varying float vIce; float bare = 0.0; varying vec4 vCover;', color: snowyColor + coverColor(true),
     relief: `roughnessFactor = mix(roughnessFactor, 0.2, bare); if (bare < 0.5) ${bumps('noise(p * 0.8) * 0.75 + noise(p * 2.6) * 0.3', 0.7)}`,
   } : {
-    declare: 'attribute vec4 cover; varying vec4 vCover;', vertex: 'vCover = cover;', declareFragment: 'varying vec4 vCover;', color: grassy + coverColor(false), relief: bumps('noise(p * 1.1) * 0.6 + noise(p * 3.7) * 0.4', 0.85),
+    declare: 'attribute vec4 cover; varying vec4 vCover;', vertex: 'vCover = cover;', declareFragment: 'varying vec4 vCover;', color: grassy + coverColor(false), relief: bumps('noise(p * 1.1) * 0.6 + noise(p * 3.7) * 0.4', 0.85) + PUDDLES,
   });
   const mesh = new THREE.Mesh(geometry, material);
   mesh.receiveShadow = true;
@@ -137,10 +145,46 @@ function buildSurface(fog: FogOfWar, ground: Ground, land: Land): THREE.Mesh {
   return mesh;
 }
 
-/** Flakes drift past the camera in a box that follows it. */
-function buildSnowfall(): THREE.Points {
+/** Rain or snow, in a box that follows the camera. */
+type Falling = (THREE.Points | THREE.LineSegments) & { material: THREE.ShaderMaterial };
+/** Lets as much fall as the weather asks for. A little snow always falls on snowy maps. */
+export function letFall(falling: Falling, storm: number) {
+  const all = falling.geometry.attributes.position.count, always = falling instanceof THREE.Points ? CALM_FLAKES : 0;
+  falling.geometry.setDrawRange(0, Math.floor((always + (all - always) * storm) / 2) * 2);
+}
+const DROPS = 4200;
+function buildRain(): Falling {
+  const random = randomFrom(5);
+  const places: number[] = [], ends: number[] = [];
+  for (let i = 0; i < DROPS; i++) { const p = [random(), random(), random()]; places.push(...p, ...p); ends.push(0, 1); }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(places, 3));
+  geometry.setAttribute('end', new THREE.Float32BufferAttribute(ends, 1));
+  const material = new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false,
+    uniforms: { windTime: wind.time, windDirection: wind.direction, focus: { value: new THREE.Vector3() }, box: { value: 60 }, pixels: { value: 800 } },
+    vertexShader: `
+      attribute float end; uniform float windTime; uniform vec2 windDirection; uniform vec3 focus; uniform float box; varying float vFade;
+      void main() {
+        float speed = 0.9 + fract(position.x * 7.3 + position.y * 3.1) * 0.25;
+        vec3 fall = vec3(windDirection.x * 0.16, -1.0, windDirection.y * 0.16);
+        // A whole number of boxes each second keeps the drops from jumping when the box grows.
+        vec3 p = (fract(position + fall * windTime * speed - focus / box) - 0.5) * box + focus;
+        p -= fall * end * (0.35 + box * 0.012);
+        vec4 view = viewMatrix * vec4(p, 1.0);
+        gl_Position = projectionMatrix * view;
+        vFade = smoothstep(1.5, 6.0, -view.z) * (1.0 - end * 0.8);
+      }`,
+    fragmentShader: 'varying float vFade; void main() { gl_FragColor = vec4(0.78, 0.86, 0.93, 0.34 * vFade); }',
+  });
+  const lines = new THREE.LineSegments(geometry, material);
+  lines.frustumCulled = false;
+  return lines;
+}
+const FLAKES = 7600, CALM_FLAKES = 2600;
+function buildSnowfall(): Falling {
   const random = randomFrom(3);
-  const flakes = Array.from({ length: 2600 * 3 }, () => random());
+  const flakes = Array.from({ length: FLAKES * 3 }, () => random());
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(flakes, 3));
   const material = new THREE.ShaderMaterial({

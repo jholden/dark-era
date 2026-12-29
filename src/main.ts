@@ -8,6 +8,7 @@ import { Field, edgePan, type Graphics } from './field';
 import { flagPicture } from './flags';
 import { ICONS } from './icons';
 import { MAPS, MAP_IDS, RANDOM_MAP, type MapId } from './battlefields';
+import { FORECASTS, type Forecast } from './weather';
 import { WALL_SHELTER } from './map';
 import { portraits } from './portraits';
 import { NATIONS, type BattleView, type ClientMessage, type Nation, type ServerMessage } from './protocol';
@@ -69,6 +70,7 @@ socket.onmessage = (event) => {
     $<HTMLImageElement>('flag').src = flagPicture(nations[side]);
     justStarted = true;
     lastBeat = 0;
+    storming = false;
     $('role').textContent = NATIONS[nations[side]].name;
     goTo('battle');
   } else if (message.type === 'state') {
@@ -166,6 +168,8 @@ for (const [id, button] of nationButtons) button.prepend(Object.assign(new Image
 const mapInfo = (id: MapId) => (id === 'random' ? RANDOM_MAP : MAPS[id]);
 const mapButtons = MAP_IDS.map((id) => [id, choice('maps', mapInfo(id).name, () => send({ type: 'chooseMap', map: id }))] as const);
 
+const FORECAST_NAMES: Record<Forecast, string> = { surprise: 'Surprise me', clear: 'Clear', stormy: 'Stormy' };
+const forecastButtons = FORECASTS.map((id) => [id, choice('weather', FORECAST_NAMES[id], () => send({ type: 'chooseWeather', forecast: id }))] as const);
 const DIFFICULTY_NAMES: Record<Difficulty, string> = { easy: 'Easy', medium: 'Medium', hard: 'Hard', idle: 'Does nothing' };
 const difficultyButtons = DIFFICULTIES.map((id) => [id, choice('computer', DIFFICULTY_NAMES[id], () => send({ type: 'addComputer', difficulty: id }))] as const);
 
@@ -217,8 +221,8 @@ function showLobby(lobby: Extract<ServerMessage, { type: 'lobby' }>) {
   ready = lobby.ready;
   map = lobby.map;
   $('map-about').textContent = mapInfo(map).about;
-  for (const [id, button] of mapButtons) {
-    button.setAttribute('aria-pressed', String(id === map));
+  for (const [button, isChosen] of [...mapButtons.map(([id, b]) => [b, id === map] as const), ...forecastButtons.map(([id, b]) => [b, id === lobby.forecast] as const)]) {
+    button.setAttribute('aria-pressed', String(isChosen));
     button.disabled = !lobby.host || ready || lobby.opponentNation !== null;
   }
   for (const [id, button] of difficultyButtons) {
@@ -242,7 +246,7 @@ const LAUREL = `<svg class="laurel" viewBox="0 0 60 120" aria-hidden="true"><pat
   return [-1, 1].map((side) => `<ellipse cx="0" cy="-10" rx="4.6" ry="11" transform="translate(${x.toFixed(1)} ${y.toFixed(1)}) rotate(${(-62 + t * 78 + side * 40).toFixed(0)})" />`).join('');
 }).join('')}</svg>`;
 /** Shows news across the screen for a few seconds, under the flags of the regiments it is about. */
-function announce(text: string, news: 'good' | 'bad' = 'bad', regiments: number[] = []) {
+function announce(text: string, news: 'good' | 'bad' | 'sky' = 'bad', regiments: number[] = []) {
   const notice = $('notice');
   notice.textContent = text;
   if (regiments.length) {
@@ -251,6 +255,7 @@ function announce(text: string, news: 'good' | 'bad' = 'bad', regiments: number[
   }
   notice.classList.remove('shown');
   notice.classList.toggle('good', news === 'good');
+  notice.classList.toggle('sky', news === 'sky');
   void notice.offsetWidth; // restarts the animation
   notice.classList.add('shown');
 }
@@ -273,7 +278,17 @@ function showCountdown(b: BattleView) {
     field.sound.horn();
   }
 }
+let storming = false;
+/** Says so when the weather turns, and what it means. */
+function showWeather({ storm }: BattleView) {
+  const { snowy } = field.ground.spec, now = storm > (storming ? 0.2 : 0.4);
+  if (now !== storming) announce(!now ? 'The sky is clearing' : snowy ? 'A blizzard: you can hardly see' : 'Rain: more muskets will misfire', 'sky');
+  storming = now;
+  $('storm').hidden = !now;
+  $('storm').textContent = snowy ? 'Blizzard' : 'Rain';
+}
 function showHud(b: BattleView) {
+  showWeather(b);
   const seconds = Math.floor(b.time);
   $('clock').textContent = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
   $<HTMLProgressElement>('health').value = b.health;

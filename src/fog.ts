@@ -49,7 +49,12 @@ export class FogOfWar {
   private ground: Ground | null = null;
   /** The color everything fades to at the border, as it appears on screen. */
   readonly mistColor = { value: new THREE.Color() };
+  /** How soaked everything is, from 0 to 1. */
+  readonly wet = { value: 0 };
+  /** Share of the usual distance that men can see through the weather. */
+  clarity = 1;
   private readonly uniforms = {
+    wet: this.wet,
     mistColor: this.mistColor, mapEdge: { value: new THREE.Vector2(MAP.halfWidth, MAP.halfDepth) },
     fogMap: { value: this.texture }, fogSize: { value: new THREE.Vector2(WIDTH, DEPTH) },
     hazeFrom: { value: 0 }, hazeMost: { value: 0 },
@@ -87,8 +92,8 @@ export class FogOfWar {
     const observers = men && lookouts(men).map((o) => ({ ...o, outlook: this.ground?.outlook(o) ?? 0 }));
     this.cells.forEach((cell, i) => {
       let near = Infinity; // distance to the nearest man, less what high ground gains him
-      if (observers) for (const o of observers) near = Math.min(near, distance(o, cell) - (cell.open ? o.outlook : 0));
-      this.goal[i] = (observers ? THREE.MathUtils.clamp((cell.sight - near) / SOFT_EDGE + 0.5, 0, 1) : 1);
+      if (observers) for (const o of observers) near = Math.min(near, distance(o, cell) - (cell.open ? o.outlook * this.clarity : 0));
+      this.goal[i] = (observers ? THREE.MathUtils.clamp((cell.sight * this.clarity - near) / SOFT_EDGE + 0.5, 0, 1) : 1);
     });
   }
 
@@ -130,7 +135,7 @@ export class FogOfWar {
           vField = (modelMatrix * fieldPosition).xyz;`);
       shader.fragmentShader = shader.fragmentShader
         .replace('#include <common>', `#include <common>
-          varying vec3 vField; uniform sampler2D fogMap; uniform vec2 fogSize; uniform vec2 windDrift; uniform vec3 mistColor; uniform vec2 mapEdge; uniform vec2 clouds; uniform float hazeFrom; uniform float hazeMost;
+          varying vec3 vField; uniform sampler2D fogMap; uniform vec2 fogSize; uniform vec2 windDrift; uniform vec3 mistColor; uniform vec2 mapEdge; uniform vec2 clouds; uniform float hazeFrom; uniform float hazeMost; uniform float wet;
           ${extra.figure ? 'varying float vShine; varying float vCloth; varying float vSkin; varying float vWear; varying vec3 vBody;' : ''} ${extra.declareFragment ?? ''}
           float bell(float v) { return exp(-v * v); } // pow() of a negative number breaks on some graphics cards
           float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
@@ -140,7 +145,8 @@ export class FogOfWar {
           }`)
         .replace('#include <color_fragment>', `#include <color_fragment>
           ${extra.figure ? WORN_CLOTH : ''}
-          ${extra.color ?? ''}`)
+          ${extra.color ?? ''}
+          diffuseColor.rgb *= 1.0 - 0.25 * wet;`)
         .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>\n${extra.figure ? 'roughnessFactor = mix(mix(mix(0.58, 0.95, vCloth), 0.5, vSkin), 0.27, vShine);' : ''}`)
         .replace('#include <metalnessmap_fragment>', `#include <metalnessmap_fragment>\n${extra.figure ? 'metalnessFactor = mix(metalnessFactor, 0.72, vShine);' : ''}`)
         .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>\n${extra.figure ? CLOTH_FOLDS : ''}\n${extra.relief ?? ''}`)

@@ -1,5 +1,6 @@
 import type { Difficulty } from './ai';
 import type { MapId } from './battlefields';
+import type { Forecast } from './weather';
 import type { Point } from './map';
 import { isDown, type Command, type Events, type Loadout, type Role, type Shot, type Side, type Soldier, type UnitType } from './sim';
 
@@ -26,6 +27,7 @@ export interface BattleView {
   flags: Events['flags'];
   countdown: number;
   time: number;
+  storm: number; // how hard it rains or snows, from 0 to 1
   health: number; // your general's, from 0 to 1
   morale: number; // your army's, from 0 to 1
   reserves: number; // legions you can still call in
@@ -35,6 +37,7 @@ export interface BattleView {
 
 export type ClientMessage =
   | { type: 'chooseMap'; map: MapId }
+  | { type: 'chooseWeather'; forecast: Forecast }
   | { type: 'addComputer'; difficulty: Difficulty }
   | { type: 'ready'; nation: Nation; loadout: Loadout; reserves: Loadout }
   | { type: 'surrender' }
@@ -42,7 +45,7 @@ export type ClientMessage =
   | { type: 'rematch' };
 
 export type ServerMessage =
-  | { type: 'lobby'; side: Side; ready: boolean; opponent: 'none' | 'human' | 'computer'; opponentNation: Nation | null; difficulty: Difficulty | null; map: MapId; host: boolean }
+  | { type: 'lobby'; side: Side; ready: boolean; opponent: 'none' | 'human' | 'computer'; opponentNation: Nation | null; difficulty: Difficulty | null; map: MapId; forecast: Forecast; host: boolean }
   | { type: 'start'; side: Side; nations: Record<Side, Nation>; map: MapId; mapSeed: number }
   | { type: 'state'; view: BattleView }
   | { type: 'error'; message: string; fatal: boolean };

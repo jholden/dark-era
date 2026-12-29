@@ -1,5 +1,6 @@
 // Battle rules for individual soldiers. No networking or drawing here.
 // Randomness comes from the battle's own seed, so a battle can be replayed exactly.
+import { CLEAR, STORM, clarity, stormAt, type Weather } from './weather';
 import { formationSlots, type Formation, type Slot } from './formation';
 import type { MapId } from './battlefields';
 import { MAP, clampToMap, distance, groundOf, lookouts, randomFrom, type Ground, type Point } from './map';
@@ -64,6 +65,7 @@ export interface Shot { from: number; kind: 'musket' | 'cannon' | 'canister'; x:
 export interface Events { shots: Shot[]; deaths: number[]; clashes: Point[]; flags: { by: number; from: number }[] } // flags: who took one up, and which fallen man had it
 
 export interface Battle {
+  weather: Weather;
   soldiers: Soldier[];
   fallenFlags: (Point & { from: number; regiment: number; at: number })[]; // lying on the ground, and when someone notices
   regiments: Map<number, Regiment>;
@@ -179,7 +181,7 @@ const DEPLOYMENT: { types: SlotType[]; abreast: number; width: number; depth: nu
 
 export function emptyBattle(seed = 1, map: MapId = 'forest', mapSeed?: number): Battle {
   return {
-    soldiers: [], fallenFlags: [], regiments: new Map(), seen: { west: new Set(), east: new Set() }, ground: groundOf(map, mapSeed),
+    weather: CLEAR, soldiers: [], fallenFlags: [], regiments: new Map(), seen: { west: new Set(), east: new Set() }, ground: groundOf(map, mapSeed),
     reserves: { west: [], east: [] }, countdown: 0, time: 0, leaders: {}, winner: null, reason: '', random: randomFrom(seed),
   };
 }
@@ -680,7 +682,7 @@ function workGun(battle: Battle, s: Soldier, dt: number, wound: (s: Soldier) => 
   if (s.drill !== 'aim' || s.fireIn === null) return;
   s.fireIn -= dt;
   if (s.fireIn > 0) return;
-  if (s.role !== 'gun' && battle.random() < (battle.ground.spec.snowy ? MISFIRE.snow : MISFIRE.dry)) {
+  if (s.role !== 'gun' && battle.random() < (battle.ground.spec.snowy ? MISFIRE.snow : MISFIRE.dry) + stormOn(battle).misfire * stormNow(battle)) {
     // Only a click. He is still loaded, and tries again with the next volley.
     s.fireIn = null;
     s.drill = s.wanted = 'ready';
@@ -905,7 +907,8 @@ function going(battle: Battle, s: Soldier, to: Point, remaining: number): number
   const slowed = isMounted(s.type) ? WOODS_RIDING : s.role === 'gun' ? WOODS_HAULING : 1;
   const footing = ground.footing(s);
   const soft = footing ? SOFT_GROUND[footing][isMounted(s.type) ? 'horse' : s.role === 'gun' ? 'gun' : 'foot'] : 1;
-  return slope * soft * (slowed < 1 && ground.inWoods(s) ? slowed : 1);
+  const beaten = 1 - stormOn(battle)[isMounted(s.type) ? 'horse' : s.role === 'gun' ? 'gun' : 'foot'] * stormNow(battle);
+  return slope * soft * beaten * (slowed < 1 && ground.inWoods(s) ? slowed : 1);
 }
 
 /** Where a man heads first on his way to `end`. Finding a way takes thought, so he keeps to it for a moment. */
@@ -1030,6 +1033,10 @@ const homeEdge = (side: Side) => (side === 'west' ? -MAP.halfWidth : MAP.halfWid
 
 // --- Morale, sight and victory
 
+/** How hard it rains or snows now, from 0 to 1, and what that does here. */
+export const stormNow = (battle: Battle) => stormAt(battle.weather, battle.time);
+const stormOn = (battle: Battle) => STORM[battle.ground.spec.snowy ? 'snow' : 'rain'];
+
 export const isRouting = (battle: Battle, s: Soldier) => battle.regiments.get(s.regiment)!.routing;
 
 /** The enemies nearest to a man who falls take heart from it. */
@@ -1080,9 +1087,10 @@ function updateMorale(battle: Battle, dt: number, bands: (Point & { side: Side }
 }
 
 function updateSight(battle: Battle) {
+  const clear = clarity(battle.ground.spec.snowy, stormNow(battle));
   for (const side of ['west', 'east'] as const) {
     const observers = lookouts(battle.soldiers.filter((s) => s.side === side && s.role !== 'gun'));
-    battle.seen[side] = new Set(battle.soldiers.filter((s) => s.side !== side && battle.ground.isSeen(s, observers)).map((s) => s.id));
+    battle.seen[side] = new Set(battle.soldiers.filter((s) => s.side !== side && battle.ground.isSeen(s, observers, clear)).map((s) => s.id));
   }
 }
 

@@ -4,9 +4,10 @@ import { FORMATIONS } from '../src/formation';
 import { MAP_IDS, type MapId } from '../src/battlefields';
 import { NATIONS, POSES, poseOf, type BattleView, type ClientMessage, type Nation, type ServerMessage } from '../src/protocol';
 import {
-  LEADER_HP, PLAIN_ORDERS, TICK, areValidReserves, armyMorale, giveOrder, createBattle, finish, isRouting, isValidLoadout, otherSide, squareDuty, step,
+  LEADER_HP, PLAIN_ORDERS, TICK, areValidReserves, armyMorale, giveOrder, createBattle, finish, isRouting, isValidLoadout, otherSide, squareDuty, step, stormNow,
   type Battle, type Command, type Events, type Loadout, type Side,
 } from '../src/sim';
+import { FORECASTS, forecastWeather, type Forecast } from '../src/weather';
 
 const QUIET: Events = { shots: [], deaths: [], clashes: [], flags: [] };
 
@@ -23,6 +24,7 @@ export class Room {
   private timer: NodeJS.Timeout | undefined;
   private ticks = 0;
   private map: MapId = 'forest';
+  private forecast: Forecast = 'surprise';
   private difficulty: Difficulty = 'medium'; // of the computer, if one is playing
 
   get isEmpty() { return !this.players.some((p) => p.socket); }
@@ -81,9 +83,12 @@ export class Room {
       if (!opponent) this.players.push({ socket: null, side: otherSide(player.side), choice: null, introduced: new Set() });
       this.sendLobby();
     } else if (message.type === 'chooseMap') {
-      const armiesChosen = this.players.some((p) => p.choice);
-      if (player !== this.players[0] || armiesChosen || !MAP_IDS.includes(message.map)) return;
+      if (!this.mayChooseField(player) || !MAP_IDS.includes(message.map)) return;
       this.map = message.map;
+      this.sendLobby();
+    } else if (message.type === 'chooseWeather') {
+      if (!this.mayChooseField(player) || !FORECASTS.includes(message.forecast)) return;
+      this.forecast = message.forecast;
       this.sendLobby();
     } else if (message.type === 'ready') {
       if (!Object.hasOwn(NATIONS, message.nation) || !isValidLoadout(message.loadout) || !areValidReserves(message.reserves)) {
@@ -105,12 +110,16 @@ export class Room {
     }
   }
 
+  /** The host picks the map and the weather, until someone has chosen an army for them. */
+  private mayChooseField(player: Player) { return player === this.players[0] && !this.players.some((p) => p.choice); }
+
   private startIfReady() {
     const west = this.players.find((p) => p.side === 'west')?.choice;
     const east = this.players.find((p) => p.side === 'east')?.choice;
     if (!west || !east) return;
     const seed = Math.floor(Math.random() * 2 ** 31), mapSeed = Math.floor(Math.random() * 2 ** 31);
     this.battle = createBattle({ west: west.loadout, east: east.loadout }, seed, this.map, { west: west.reserves, east: east.reserves }, mapSeed);
+    this.battle.weather = forecastWeather(this.forecast, Math.random);
     for (const p of this.players) p.introduced.clear();
     const nations = { west: west.nation, east: east.nation };
     for (const p of this.players) send(p, { type: 'start', side: p.side, nations, map: this.map, mapSeed });
@@ -141,7 +150,7 @@ export class Room {
       send(p, {
         type: 'lobby', side: p.side, ready: p.choice !== null,
         opponent: !opponent ? 'none' : opponent.socket ? 'human' : 'computer', opponentNation: opponent?.choice?.nation ?? null,
-        difficulty: opponent && !opponent.socket ? this.difficulty : null, map: this.map, host: p === this.players[0],
+        difficulty: opponent && !opponent.socket ? this.difficulty : null, map: this.map, forecast: this.forecast, host: p === this.players[0],
       });
     }
   }
@@ -185,7 +194,7 @@ function viewFor(battle: Battle, player: Player, events: Events): BattleView {
     deaths: events.deaths.filter((id) => player.introduced.has(id)),
     clashes: events.clashes.slice(0, 6),
     flags: events.flags.filter(({ by }) => player.introduced.has(by)),
-    countdown: battle.countdown, time: battle.time, health: Math.max(0, battle.leaders[player.side]!.hp) / LEADER_HP,
+    countdown: battle.countdown, time: battle.time, storm: Math.round(stormNow(battle) * 100) / 100, health: Math.max(0, battle.leaders[player.side]!.hp) / LEADER_HP,
     morale: armyMorale(battle, player.side), reserves: battle.reserves[player.side].length, winner: battle.winner, reason: battle.reason,
   };
 }

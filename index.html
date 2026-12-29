@@ -48,6 +48,8 @@
         <h3>Battlefield</h3>
         <div id="maps" class="choices"></div>
         <p id="map-about"></p>
+        <h3>Weather</h3>
+        <div id="weather" class="choices"></div>
         <h3>Computer opponent</h3>
         <div id="computer" class="choices" role="group" aria-label="Play against the computer"></div>
         <details id="friend">
@@ -74,7 +76,7 @@
 
   <header id="hud" hidden>
     <label class="gauge">General <progress id="health" value="1" max="1"></progress></label>
-    <div id="crest"><img id="flag" alt=""><strong id="clock"></strong><span id="role"></span></div>
+    <div id="crest"><img id="flag" alt=""><strong id="clock"></strong><em id="storm" hidden></em><span id="role"></span></div>
     <label class="gauge">Morale <progress id="morale" value="1" max="1"></progress></label>
   </header>
   <aside id="general-orders" hidden><button id="reinforce" type="button"></button><button id="surrender" type="button"></button></aside>

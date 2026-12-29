@@ -56,6 +56,8 @@ export class Sound {
     this.effects.gain.value = this.levels.effects;
     this.effects.connect(this.master);
     this.breeze(context);
+    this.rain = this.hiss(context, 'highpass', 1900, 0.4);
+    this.gale = this.hiss(context, 'bandpass', 480, 1.1);
     const names = [
       ...Array.from({ length: CLASHES }, (_, i) => `clash-${i + 1}`), ...Array.from({ length: SCRAPES }, (_, i) => `scrape-${i + 1}`),
       ...(['ready', 'aim'] as const).flatMap((step) => Array.from({ length: DRILLS }, (_, i) => `${step}-${i + 1}`)),
@@ -94,6 +96,42 @@ export class Sound {
     const response = await fetch(`/audio/${name}.ogg`);
     if (!response.ok) throw new Error(`Missing recording ${name}`);
     this.recordings.set(name, await context.decodeAudioData(await response.arrayBuffer()));
+  }
+
+  /** Rain drumming on the ground, or a howling wind, from 0 to 1. */
+  setWeather(storm: number, snowy: boolean) {
+    if (!this.context) return;
+    const now = this.context.currentTime;
+    this.rain.gain.setTargetAtTime(snowy ? 0 : storm * 0.05, now, 0.5);
+    this.gale.gain.setTargetAtTime(snowy ? storm * 0.11 : storm * 0.03, now, 0.5);
+  }
+  private rain!: GainNode;
+  private gale!: GainNode;
+  /** A sound that never stops, made from filtered noise. */
+  private hiss(context: AudioContext, type: BiquadFilterType, frequency: number, q: number): GainNode {
+    const source = context.createBufferSource(), filter = context.createBiquadFilter(), level = context.createGain();
+    source.buffer = this.noise;
+    source.loop = true;
+    Object.assign(filter, { type });
+    filter.frequency.value = frequency;
+    filter.Q.value = q;
+    level.gain.value = 0;
+    source.connect(filter).connect(level).connect(this.effects);
+    source.start();
+    return level;
+  }
+  /** A long, low rumble: a cannon's roar slowed far down. */
+  thunder(delay: number) {
+    const recording = this.recordings.get(`cannon-${1 + Math.floor(Math.random() * GUNSHOTS.cannon.takes)}`);
+    if (!this.context || !recording || this.quiet) return;
+    const source = this.context.createBufferSource(), dull = this.context.createBiquadFilter(), gain = this.context.createGain();
+    source.buffer = recording;
+    source.playbackRate.value = 0.3 + Math.random() * 0.1;
+    dull.type = 'lowpass';
+    dull.frequency.value = 420;
+    gain.gain.value = 0.9;
+    source.connect(dull).connect(gain).connect(this.effects);
+    source.start(this.context.currentTime + delay);
   }
 
   /** Soft wind through the leaves, always running. */

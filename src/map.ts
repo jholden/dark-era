@@ -273,9 +273,9 @@ export class Ground {
   sightTo(p: Point) { return this.inWoods(p) ? SIGHT_INTO_WOODS : SIGHT_OPEN; }
   /** Extra sight from high ground. It doesn't help to see into the woods. */
   outlook(observer: Point) { return this.rise(observer) * SIGHT_PER_RISE; }
-  isSeen(p: Point, observers: Point[]): boolean {
+  isSeen(p: Point, observers: Point[], clarity = 1): boolean {
     const sight = this.sightTo(p), open = !this.inWoods(p);
-    return observers.some((o) => distance(o, p) <= sight + (open ? this.outlook(o) : 0));
+    return observers.some((o) => distance(o, p) <= (sight + (open ? this.outlook(o) : 0)) * clarity);
   }
 
   /** How high a hill lifts this spot above the plain. This is the height that matters in a fight. */

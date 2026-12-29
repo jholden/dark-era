@@ -5,19 +5,24 @@ import { Army, type Blow, type Figure } from './army';
 import { blow, newWind } from './flags';
 import { FogOfWar } from './fog';
 import { Glow } from './glow';
-import { buildLandscape, groundHeight, setGround, type Landscape } from './landscape';
+import { buildLandscape, groundHeight, letFall, setGround, type Landscape } from './landscape';
 import { lightOf, type Light } from './light';
 import { buildMist } from './mist';
 import type { MapId } from './battlefields';
 import { MAP, groundOf, type Ground, type Point } from './map';
 import type { BattleView, Nation } from './protocol';
 import { isMounted, isMusketeer, type Side, type UnitType } from './sim';
+import { clarity } from './weather';
 import { Smoke } from './smoke';
 import { Sound } from './sound';
 
 const FIELD_OF_VIEW = 40;
 const NEAREST = 8, FARTHEST = 85;
 const CLOSE_UP = 19; // nearer than this, figures are drawn in full detail
+const RAINCLOUD = new THREE.Color(0x59646b), BLIZZARD = new THREE.Color(0xbac5d1);
+const THUNDER_AFTER = 1.1; // seconds behind the lightning
+/** For people who asked their computer for less motion: no flashes. */
+const STILL = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const HAZE = 0.5; // how much of the distance fades away
 const NOBODY = new Set<number>();
 const EDGE = 12;
@@ -58,11 +63,14 @@ export class Field {
   scenicProgress = 0;
   private clock = 0; // runs slowly behind the menus
   private light!: Light;
+  private storm = { now: 0, goal: 0 };
+  private lightning = { next: 0, since: Infinity };
   private turned = 0; // how far the player has turned the camera
   private finale: { seconds: number; nextShot: number; winner: Side } | null = null;
   private nextSculpt = 0;
   private readonly skies = new Map<keyof typeof SKIES, THREE.Texture>();
   private mist = new THREE.Color();
+  private readonly background = new THREE.Color(); // the mist, as the weather colors it
   private automatic = true;
   private readonly raycaster = new THREE.Raycaster();
   private focus: Point = { x: 0, z: 0 };
@@ -199,6 +207,28 @@ export class Field {
     this.smoke.shot(new THREE.Vector3(f.x + Math.sin(f.heading) * 1.3, f.y + (cannon ? 1.08 : 3), f.z + Math.cos(f.heading) * 1.3), f.heading, cannon);
     if (cannon) { this.army.fired(f.recruit.id); this.sound.gunshot('cannon', f.x, f.z); } else this.sound.gunshot('musket', f.x, f.z);
   }
+  /** Clouds roll in, everything gets wet, and lightning strikes somewhere out of sight. */
+  private weather(dt: number) {
+    const { storm, lightning, light } = this, { snowy } = this.ground.spec;
+    storm.now += (storm.goal - storm.now) * (1 - Math.exp(-dt * 1.5));
+    if (storm.now < 0.001) storm.now = 0;
+    this.fog.wet.value = snowy ? 0 : storm.now;
+    letFall(this.landscape.falling, storm.now);
+    this.sound.setWeather(this.scenic ? 0 : storm.now, snowy);
+    if (this.scenic) return;
+    lightning.since += dt;
+    if (!snowy && storm.now > 0.6 && this.clock > lightning.next) {
+      if (lightning.next > 0) { lightning.since = 0; this.sound.thunder(THUNDER_AFTER); }
+      lightning.next = this.clock + 14 + Math.random() * 26;
+    }
+    const flash = STILL ? 0 : Math.exp(-lightning.since * 5) * (lightning.since < 1.5 ? 1 : 0);
+    this.sun.intensity = light.sunlight * (1 - 0.72 * storm.now);
+    this.sky.intensity = light.daylight * (1 - 0.12 * storm.now) + flash * 1.6;
+    this.fog.setClouds({ cover: light.clouds.cover + 0.25 * storm.now, shade: light.clouds.shade });
+    this.background.copy(this.mist).lerp(snowy ? BLIZZARD : RAINCLOUD, storm.now * 0.8);
+    this.scene.background = this.background;
+    this.fog.setMist(this.background);
+  }
   private showSky() {
     const sky = this.scenic && SKIES[this.scenic.sky];
     this.sun.color.set(sky ? sky.sun : this.light.sun);
@@ -219,6 +249,7 @@ export class Field {
 
   clear() {
     this.finale = null;
+    this.storm = { now: 0, goal: 0 };
     this.turned = 0;
     this.army.clear();
     this.sound.stopBands();
@@ -235,6 +266,8 @@ export class Field {
     for (const { by, from } of view.flags) this.army.raiseFlag(by, from, nations);
     const before = new Map(this.mine(side).map((f) => [f.recruit.id, f.pose]));
     this.army.report(view.men);
+    this.storm.goal = view.storm;
+    this.fog.clarity = clarity(this.ground.spec.snowy, view.storm);
     this.lookout = view.winner ? 'everywhere' : side;
 
     for (const shot of view.shots) {
@@ -314,7 +347,8 @@ export class Field {
     );
     this.camera.position.y = Math.max(this.camera.position.y, groundHeight(this.camera.position.x, this.camera.position.z) + 0.9);
     this.camera.lookAt(this.focus.x, height, this.focus.z);
-    this.fog.setHaze(this.zoom * 1.05, this.scenic ? 0 : HAZE);
+    this.fog.setHaze(this.zoom * 1.05, this.scenic ? 0 : HAZE + 0.35 * this.storm.now);
+    this.weather(pace);
     this.camera.updateMatrixWorld();
     this.aimSun();
 
@@ -327,12 +361,10 @@ export class Field {
       this.nextSculpt = time + 0.25;
     }
     this.army.animate(pace, this.scenic ? NOBODY : selected, this.zoom < CLOSE_UP, this.scenic ? null : this.side);
-    if (this.landscape.snowfall) {
-      const { focus, box, pixels } = (this.landscape.snowfall.material as THREE.ShaderMaterial).uniforms;
-      focus.value.set(this.focus.x + sin * this.zoom * 0.35, height + this.zoom * 0.25, this.focus.z + cos * this.zoom * 0.35);
-      box.value = Math.max(16, this.zoom * 1.3);
-      pixels.value = this.renderer.domElement.height;
-    }
+    const { focus, box, pixels } = this.landscape.falling.material.uniforms;
+    focus.value.set(this.focus.x + sin * this.zoom * 0.35, height + this.zoom * 0.25, this.focus.z + cos * this.zoom * 0.35);
+    box.value = Math.max(16, this.zoom * 1.3);
+    pixels.value = this.renderer.domElement.height;
     this.smoke.animate(pace, this.renderer.domElement.height, FIELD_OF_VIEW);
     this.sound.ear = { ...this.focus, zoom: this.zoom, turned: this.turned };
     const walkers = this.living().filter((f) => f.speed > 1.2 && Math.hypot(f.x - this.focus.x, f.z - this.focus.z) < 40);

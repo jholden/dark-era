@@ -79,6 +79,7 @@ progress.low::-webkit-progress-value { background: linear-gradient(#e8685a, #8f1
 #morale { direction: rtl; }
 #crest { width: 178px; padding: 7px 10px 9px; display: flex; flex-direction: column; align-items: center; background: var(--plate); box-shadow: inset 0 0 0 1px #000, inset 0 0 0 2px var(--bronze), 0 8px 24px #000a; }
 #crest img { width: 74px; height: 46px; object-fit: cover; box-shadow: 0 0 0 1px #000, 0 0 0 2px var(--gold); }
+#storm { font: 600 14px var(--display); color: #b9d3e6; }
 #clock { margin-top: 4px; font: 700 23px/1.1 var(--display); color: var(--bright); font-variant-numeric: tabular-nums; }
 #role { font-size: 15px; line-height: 1.1; color: var(--muted); }
 
@@ -114,6 +115,7 @@ kbd { font: 12px/1 monospace; opacity: .75; }
 #notice .laurel:last-child { transform: scaleX(-1); }
 #notice.shown .colors { animation: colors-fall 4s ease-out; }
 #notice.good.shown .colors { animation: colors-rise .9s ease-out; }
+#notice.sky { color: #d8e8f4; background: linear-gradient(90deg, #22384a00, #22384ad8 22%, #22384ad8 78%, #22384a00); }
 #notice.shown { animation: notice 4s ease-out; }
 #countdown { position: fixed; top: 36%; left: 50%; transform: translate(-50%, -50%); font: 700 170px/1 var(--display); color: var(--bright); text-shadow: 0 4px 34px #000; pointer-events: none; }
 #countdown.beat { animation: beat .9s ease-out; }
