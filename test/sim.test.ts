@@ -128,7 +128,7 @@ describe('formations', () => {
     const everyone = men.flat();
     order(battle, 'west', everyone, { kind: 'form', formation: 'line' });
     run(battle, 40);
-    const line = everyone.filter((s) => s.role === 'soldier').sort((a, b) => a.z - b.z);
+    const line = [...everyone].sort((a, b) => a.z - b.z);
     expect(Math.max(...line.map((s) => s.x)) - Math.min(...line.map((s) => s.x))).toBeLessThan(1);
     line.slice(1).forEach((s, i) => expect(Math.abs(s.z - line[i].z - 0.95)).toBeLessThan(0.3));
     // Regiments stay side by side rather than mixing.

@@ -1,6 +1,6 @@
 // Draws and animates every man, horse, gun and flag. The fallen stay where they drop.
 import * as THREE from 'three';
-import { DEATH_POSES, FIGURE_POSES, FLAG_TOP, LOOKS, SADDLE, isRider, sculptFigure, sculptGun, sculptHorse, type FigureKind, type FigurePose } from './figures';
+import { DEATH_POSES, FIGURE_POSES, FLAG_HEIGHT, FLAG_TILT, FLAG_TOP, LOOKS, SADDLE, isRider, sculptFigure, sculptGun, sculptHorse, type FigureKind, type FigurePose } from './figures';
 import { FLAGS, makeFlagMesh, wind } from './flags';
 import type { FogOfWar } from './fog';
 import { HORSE_WEIGHTS, collapse, ride, type Motion } from './horse';
@@ -116,6 +116,11 @@ function tumble(f: Figure, fall: Fall, dt: number) {
     fall.tilt = flat;
     fall.tiltSpeed = fall.tiltSpeed > 1.2 ? -fall.tiltSpeed * 0.2 : 0;
   }
+}
+/** How much of each tilt a flag bearer has: a little to one side, and a little forward or back. */
+function tiltOf(id: number, pose: number): number {
+  const sideways = Math.sin(id * 12.9898) * 0.75, forward = Math.sin(id * 78.233) * 0.6;
+  return Math.max(0, pose === READY ? sideways : pose === AIM ? -sideways : pose === POUR ? forward : pose === KICK ? -forward : 0);
 }
 const AT_REST: Pose[] = ['march', 'ready', 'empty'];
 const TRAIL_UP = 0.2; // how far a gun tips when its crew lifts the trail
@@ -382,7 +387,7 @@ export class Army {
       else if (i === RIGHT) f.weights[i] = Math.max(0, -swing);
       else if (f.kick > 0 && f.deadFor === null && !f.kneeling) f.weights[i] = i === KICK ? kicked : i === AIM ? 1 - kicked : 0;
       else {
-        const goal = pose === RAM_UP ? (i === RAM_UP ? ramming : i === RAM_DOWN ? 1 - ramming : 0) : i === pose ? 1 : 0;
+        const goal = pose === RAM_UP ? (i === RAM_UP ? ramming : i === RAM_DOWN ? 1 - ramming : 0) : i === pose ? 1 : f.flag ? tiltOf(f.recruit.id, i) : 0;
         f.weights[i] += (goal - f.weights[i]) * (pose === RAM_UP ? 1 - Math.exp(-dt * 18) : blend);
       }
     }
@@ -428,7 +433,7 @@ export class Army {
     mesh.setMatrixAt(f.slot, matrix);
     setPose(mesh, f.slot, f.weights);
     if (horse) setPose(horse.mesh, f.slot, f.horse!.weights);
-    if (f.flag) this.placeFlag(f.flag, f.flagTurn, size, fallen);
+    if (f.flag) this.placeFlag(f, f.flag, size, fallen);
   }
 
   /** The horse goes down on its side, lies a moment, then sinks slowly out of sight. */
@@ -452,9 +457,15 @@ export class Army {
     f.flagTurn += Math.atan2(Math.sin(off), Math.cos(off)) * (1 - Math.exp(-dt * 3));
   }
 
-  private placeFlag(flag: NonNullable<Figure['flag']>, facing: number, size: number, fallen: number) {
-    position.fromArray(FLAG_TOP).applyMatrix4(matrix);
-    turn.setFromAxisAngle(UP, facing);
+  private placeFlag(f: Figure, flag: NonNullable<Figure['flag']>, size: number, fallen: number) {
+    // The cloth follows its pole, which each bearer holds at a slightly different angle.
+    const sideways = (f.weights[READY] - f.weights[AIM]) * FLAG_TILT, forward = (f.weights[POUR] - f.weights[KICK]) * FLAG_TILT;
+    position.fromArray(FLAG_TOP);
+    position.x += sideways * FLAG_HEIGHT;
+    position.z += forward * FLAG_HEIGHT;
+    position.applyMatrix4(matrix);
+    turn.setFromAxisAngle(UP, f.flagTurn);
+    if (!fallen) turn.premultiply(tip.setFromUnitVectors(UP, toppling.set(sideways, 1, forward).normalize().applyAxisAngle(UP, f.heading)));
     if (fallen > 0) {
       turn.multiply(tip.setFromAxisAngle(SIDEWAYS, (-Math.PI / 2) * fallen));
       position.y = Math.max(position.y, groundHeight(position.x, position.z) + 0.1);

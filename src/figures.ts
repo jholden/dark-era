@@ -167,10 +167,13 @@ const RAMMER: PerPose<Hold> = (() => {
     reload: back, ramUp: back, ramDown: { ...back, butt: [-0.2, 1.04, -0.26], lean: 0.16 },
   };
 })();
+/** A flag bearer never drills with a musket, so those poses tip his pole instead: left, right, forward and back. */
+export const FLAG_TILT = 0.2;
 const POLE: PerPose<Hold> = (() => {
   const carry: Hold = { butt: [-0.02, 0.86, 0.27], along: [0, 1, 0], right: 0.2, left: 0.58 };
   return {
-    march: carry, ready: carry, aim: carry, reload: carry, strike: carry, charge: carry, kick: carry, cheer: carry, strideLeft: carry, strideRight: carry,
+    march: carry, strike: carry, charge: carry, cheer: carry, strideLeft: carry, strideRight: carry,
+    ready: { ...carry, along: [FLAG_TILT, 1, 0] }, aim: { ...carry, along: [-FLAG_TILT, 1, 0] }, reload: { ...carry, along: [0, 1, FLAG_TILT] }, kick: { ...carry, along: [0, 1, -FLAG_TILT] },
     ...limp({ butt: [-0.02, 0.86, 0.16], along: [0, 1, 0] }),
   };
 })();
@@ -208,6 +211,7 @@ const HORN: PerPose<Hold> = (() => {
 
 /** Where a flag's cloth meets its pole, relative to the bearer. */
 export const FLAG_TOP: V3 = [-0.02, 3.72, 0.27];
+export const FLAG_HEIGHT = FLAG_TOP[1] - 0.86; // above the foot of its pole
 const POLE_LENGTH = 2.95;
 
 const along = (hold: Hold, distance: number): V3 =>
@@ -602,7 +606,7 @@ export function sculptFigure(nation: Nation, kind: FigureKind, look = 0): THREE.
     const hold = holds[pose] ?? holds.reload;
     const tool = isMusician(kind) ? instrument(kind, hold, nation) : flag ? flagPole(hold, nation) : kind === 'lancers' ? lance(hold) : isRider(kind) ? saber(hold) : kind === 'crew' ? rammer(hold) : musket(hold);
     // A man without a pose of his own stands as he does to reload.
-    const feet = (kind === 'crew' && CREW_FEET[pose]) || (holds[pose] && FEET[pose]) || FEET.reload;
+    const feet = kind === 'infantryFlag' && !isDead(pose) && !pose.startsWith('stride') ? FEET.march : (kind === 'crew' && CREW_FEET[pose]) || (holds[pose] && FEET[pose]) || FEET.reload;
     const streaming = pose === 'charge'; // strides are added on top of other poses, so they must not move the cape
     const man = [...upperBody(u, hold, nation, kind === 'infantry', streaming), ...tool];
     if (hold.drop) for (const part of man) part.translate(0, -hold.drop, 0);
