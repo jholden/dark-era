@@ -57,7 +57,7 @@ const coverColor = (snowy: boolean) => `
       vec2 rows = normalize(vCover.zw + 0.0001);
       float row = 0.5 + 0.5 * sin(dot(vField.xz, rows) * 7.0 + noise(vField.xz * 0.7) * 1.2);
       row = mix(row, 0.5, smoothstep(50.0, 110.0, length(vField - cameraPosition))); // too fine to see from far away
-      vec3 plowed = ${snowy ? 'mix(vec3(0.2, 0.17, 0.15), vec3(0.72, 0.77, 0.84), smoothstep(0.25, 0.6, row))' : 'mix(vec3(0.085, 0.056, 0.035), vec3(0.2, 0.14, 0.085), row)'};
+      vec3 plowed = ${snowy ? 'mix(vec3(0.36, 0.35, 0.36), vec3(0.6, 0.65, 0.72), smoothstep(0.05, 0.75, row * 0.75 + worn * 0.35))' : 'mix(vec3(0.085, 0.056, 0.035), vec3(0.2, 0.14, 0.085), row)'};
       vec3 wheat = ${snowy ? 'plowed' : 'mix(vec3(0.27, 0.185, 0.06), vec3(0.56, 0.41, 0.15), row)'} * (0.8 + 0.4 * worn);
       diffuseColor.rgb = mix(diffuseColor.rgb, vCover.y < 0.0 ? wheat : plowed, field * 0.9);
     }
