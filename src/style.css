@@ -7,6 +7,7 @@
   --display: Cinzel, Georgia, serif;
 }
 body { margin: 0; overflow: hidden; background: #050607; color: var(--paper); font: 18px/1.4 'EB Garamond', Georgia, serif; user-select: none; }
+#backdrop { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 #field { position: fixed; inset: 0; width: 100%; height: 100%; }
 #drag-box { position: fixed; border: 1px solid var(--bright); background: #ffe3a01c; pointer-events: none; }
 h1, h2, h3 { margin: 0; font-family: var(--display); font-weight: 700; line-height: 1.1; }

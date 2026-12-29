@@ -35,7 +35,7 @@ app.whenReady().then(async () => {
   // A friend's game is a page from another computer, so it gets no extra powers.
   session.defaultSession.setPermissionRequestHandler((_contents, permission, allow) => allow(permission === 'fullscreen'));
   const window = new BrowserWindow({
-    width: 1280, height: 800, minWidth: 900, minHeight: 640,
+    width: 1280, height: 800, minWidth: 900, minHeight: 640, show: false,
     title: 'Dark Era', icon: join(__dirname, '../dist/icon.png'), backgroundColor: '#14181a', autoHideMenuBar: true,
     webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true, autoplayPolicy: 'no-user-gesture-required' },
   });
@@ -56,7 +56,7 @@ app.whenReady().then(async () => {
     },
     { role: 'editMenu' },
   ]));
-  window.maximize();
+  window.once('ready-to-show', () => window.maximize()); // not before there is something to see
   // If a friend's computer can't be reached, come back rather than leave a blank window.
   window.webContents.on('did-fail-load', (_event, code, _description, failedUrl, isMainFrame) => {
     const ABORTED = -3;

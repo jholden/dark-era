@@ -3,7 +3,8 @@ import type { MapId, Point } from './map';
 import type { Command, Loadout, Role, Shot, Side, Soldier, UnitType } from './sim';
 
 export const NATIONS = {
-  france: { name: 'France' }, britain: { name: 'Britain' }, prussia: { name: 'Prussia' }, russia: { name: 'Russia' }, austria: { name: 'Austria' },
+  france: { name: 'France', language: 'fr' }, britain: { name: 'Britain', language: 'en' }, prussia: { name: 'Prussia', language: 'de' },
+  russia: { name: 'Russia', language: 'ru' }, austria: { name: 'Austria', language: 'de' },
 };
 export type Nation = keyof typeof NATIONS;
 

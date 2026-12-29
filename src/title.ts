@@ -1,4 +1,4 @@
-// The battles behind the menus. Each one is a real little battle, fought in slow motion while the camera drifts through it.
+// The battles behind the menus, and pictures of their first moments in public/title. Each one is a real little battle, fought in slow motion while the camera drifts through it.
 import { SLOW_MOTION, type Field, type ScenicShot } from './field';
 import type { Formation } from './formation';
 import type { MapId } from './map';
@@ -50,22 +50,37 @@ const SCENES: Scene[] = [
     shot: { sky: 'storm', from: { x: 1, z: 7 }, to: { x: -1, z: -5 }, zoom: [15, 11], turn: [0.2, -0.9], level: [0.24, 0.12] },
   },
 ];
-const SCENE_SECONDS = 55, FADE_SECONDS = 2.2;
+const SCENE_SECONDS = 55, FADE_SECONDS = 1.8;
+const SCENE_COUNT = SCENES.length;
+/** The page itself picks the first scene, so its picture can show before the game has loaded. */
+const firstScene = Number(document.documentElement.dataset.scene);
+export const FIRST_MAP = SCENES[firstScene].map;
 const ORDERS_EVERY = 3; // seconds of battle between fresh orders, so nobody stands idle
 
 export class TitleShow {
   private battle: Battle | null = null;
-  private which = Math.floor(Math.random() * SCENES.length);
+  private which = firstScene;
+  private loading = 0; // counts attempts, so an abandoned one can tell
   private seconds = 0;
   private owed = 0; // battle time not yet played
   private introduced = false;
   private nextOrders = 0;
 
-  constructor(private readonly field: Field, private readonly canvas: HTMLElement) {}
+  constructor(private readonly field: Field, private readonly canvas: HTMLElement, private readonly picture: HTMLImageElement) {}
 
-  /** Raises the curtain on the next scene. */
-  begin() {
-    const scene = SCENES[++this.which % SCENES.length];
+  /** Shows a still picture of the scene until its battle is ready to take over from it. */
+  async begin() {
+    const attempt = ++this.loading, scene = SCENES[this.which];
+    this.battle = null;
+    this.showPicture(this.which);
+    this.canvas.style.opacity = '0';
+    this.sculptCast(scene);
+    // Between figures the page gets a moment, so the menu stays responsive.
+    while (this.field.sculptOne()) await new Promise((resume) => setTimeout(resume));
+    if (attempt !== this.loading) return;
+    this.raiseCurtain(scene);
+  }
+  private raiseCurtain(scene: Scene) {
     const battle = emptyBattle(1805 + this.which, scene.map);
     this.battle = battle;
     this.seconds = this.owed = this.nextOrders = 0;
@@ -78,9 +93,18 @@ export class TitleShow {
     // Fight for a moment behind the curtain, so there is smoke in the air when it rises.
     for (let t = 0; t < scene.warmUp; t += TICK) { this.fight(scene); this.field.catchUp(TICK); }
     this.canvas.style.opacity = '0';
+    this.sculptCast(SCENES[(this.which + 1) % SCENE_COUNT]); // a little at a time, while this one plays
+  }
+  private showPicture(which: number) {
+    const url = `/title/${which}.jpg`;
+    if (!this.picture.src.endsWith(url)) this.picture.src = url;
+  }
+  private sculptCast(scene: Scene) {
+    for (const [side, type] of scene.cast) this.field.prepare(scene.nations[side], [type]);
   }
 
   end() {
+    this.loading++;
     this.battle = null;
     this.field.setScenic(null);
     this.canvas.style.opacity = '1';
@@ -91,10 +115,11 @@ export class TitleShow {
     if (!this.battle) return;
     dt = Math.min(dt, 0.1);
     this.seconds += dt;
-    if (this.seconds > SCENE_SECONDS) return this.begin();
+    if (this.seconds > SCENE_SECONDS) { this.which = (this.which + 1) % SCENE_COUNT; return void this.begin(); }
+    if (this.seconds > SCENE_SECONDS / 2) this.showPicture((this.which + 1) % SCENE_COUNT); // hidden behind the battle until it fades
     this.canvas.style.opacity = String(Math.max(0, Math.min(1, this.seconds / FADE_SECONDS, (SCENE_SECONDS - this.seconds) / FADE_SECONDS)));
     this.field.scenicProgress = this.seconds / SCENE_SECONDS;
-    for (this.owed += dt * SLOW_MOTION; this.owed >= TICK; this.owed -= TICK) this.fight(SCENES[this.which % SCENES.length]);
+    for (this.owed += dt * SLOW_MOTION; this.owed >= TICK; this.owed -= TICK) this.fight(SCENES[this.which]);
   }
 
   private fight(scene: Scene) {

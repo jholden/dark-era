@@ -56,7 +56,7 @@ The apps are not signed with a paid developer certificate, so Mac and Windows wa
 - `src/protocol.ts`: messages between game and server, and the nations.
 - `server/`: matches, the authoritative battle loop, and what each player is allowed to see.
 - `src/main.ts`: title screen, settings, lobby, selection and orders.
-- `src/title.ts`: the five battles behind the menus.
+- `src/title.ts`: the five battles behind the menus. `public/title` holds a picture of each one's first moment, shown while it loads.
 - `src/icons.ts`: the drawings on the order buttons.
 - `src/portraits.ts`: the pictures in the army slots.
 - `src/field.ts`: camera, light and automatic quality.
@@ -76,5 +76,6 @@ Everything in `public/audio` comes from public domain (CC0) sources:
 - Musket drill: layered from "RPG Audio" by Kenney, "100 CC0 metal and wood SFX" (OpenGameArt) and the Weapons and Apparel library above.
 - Bands: played with recorded trumpets, horns, trombone and drums from VSCO 2 Community Edition by Versilian Studios.
 - Marches: "The British Grenadiers" (traditional), "La Marseillaise" (Rouget de Lisle, 1792), "Heil dir im Siegerkranz" (Prussia's royal anthem from 1795), "Gott erhalte Franz den Kaiser" (Haydn, 1797) and "Slava" (Russian traditional, printed 1790).
-- Shouted orders: "Fire!" from "Female RPG Voice Starter Pack", lowered in pitch; "March!" from "Orc Voice" (both OpenGameArt).
+- French, German and Russian orders are computer voices made with Piper: "Thorsten" (German), "Dmitri" and "Denis" (Russian) are CC0. French uses "UPMC Pierre" (CC BY-SA 4.0) and "SIWIS" (CC BY 4.0, University of Edinburgh).
+- English orders: "Fire!" from "Female RPG Voice Starter Pack", lowered in pitch; "March!" from "Orc Voice" (both OpenGameArt).
 - Title music: the Allegretto of Beethoven's Seventh Symphony, 1812. Played from the Mutopia Project's public domain score with the recorded instruments of GeneralUser GS by S. Christian Collins, whose license allows any use in music.

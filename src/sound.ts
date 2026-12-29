@@ -6,6 +6,7 @@ const HEARING = 75;
 const BAND_HEARING = 85;
 const MOST_VOICES = 34;
 const CLASHES = 16, SCRAPES = 4, DRILLS = 6, SHOUTS = 3;
+const MUFFLED = 850; // Hz
 /** Each nation's band has its own march, with brass and drums recorded separately. */
 type Stems = Record<'brass' | 'drums', { source: AudioBufferSourceNode; gain: GainNode; pan: StereoPannerNode }>;
 export interface PlayingBand { nation: Nation; x: number; z: number; brass: boolean; drums: boolean }
@@ -55,7 +56,8 @@ export class Sound {
       ...Array.from({ length: CLASHES }, (_, i) => `clash-${i + 1}`), ...Array.from({ length: SCRAPES }, (_, i) => `scrape-${i + 1}`),
       ...(['ready', 'aim'] as const).flatMap((step) => Array.from({ length: DRILLS }, (_, i) => `${step}-${i + 1}`)),
       'victory', 'cheer', 'horn', 'beat', 'order-roll',
-      ...(['march', 'fire', 'charge'] as const).flatMap((order) => Array.from({ length: SHOUTS }, (_, i) => `order-${order}-${i + 1}`)),
+      ...['charge', ...[...new Set(Object.values(NATIONS).map(({ language }) => language))].flatMap((language) => [`march-${language}`, `fire-${language}`])]
+        .flatMap((order) => Array.from({ length: SHOUTS }, (_, i) => `order-${order}-${i + 1}`)),
       ...Object.keys(NATIONS).flatMap((nation) => [`band-${nation}-brass`, `band-${nation}-drums`]),
     ];
     for (const name of names) void this.record(context, name);
@@ -242,17 +244,24 @@ export class Sound {
   /** One beat of the countdown. */
   beat() { this.announce('beat', 0.8); }
   /** The shouted order, or the drum, that passes your order to the men. */
-  order(kind: 'march' | 'fire' | 'charge' | 'roll') {
-    this.announce(kind === 'roll' ? 'order-roll' : `order-${kind}-${1 + Math.floor(Math.random() * SHOUTS)}`, { march: 0.75, fire: 0.8, charge: 0.65, roll: 0.45 }[kind]);
+  order(kind: 'march' | 'fire' | 'charge' | 'roll', nation: Nation) {
+    const take = 1 + Math.floor(Math.random() * SHOUTS);
+    if (kind === 'roll') this.announce('order-roll', 0.45);
+    else if (kind === 'charge') this.announce(`order-charge-${take}`, 0.65);
+    else if (kind === 'fire') this.announce(`order-fire-${NATIONS[nation].language}-${take}`, 0.75);
+    else this.announce(`order-march-${NATIONS[nation].language}-${take}`, 0.3, 0, MUFFLED); // passed along the ranks, under the noise of battle
   }
   /** Plays a recording that belongs to no place on the field. */
-  private announce(name: string, level: number, delay = 0) {
+  private announce(name: string, level: number, delay = 0, brightest = 20000) {
     const recording = this.recordings.get(name);
     if (!this.context || !recording) return; // still loading
     const source = this.context.createBufferSource(), gain = this.context.createGain();
     source.buffer = recording;
     gain.gain.value = level;
-    source.connect(gain).connect(this.effects);
+    const muffle = this.context.createBiquadFilter();
+    muffle.type = 'lowpass';
+    muffle.frequency.value = brightest;
+    source.connect(muffle).connect(gain).connect(this.effects);
     source.start(this.context.currentTime + delay);
   }
   /** Keeps each band's march playing from where the band is. Call every frame with those in sight. */

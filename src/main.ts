@@ -12,9 +12,13 @@ import { NATIONS, type BattleView, type ClientMessage, type Nation, type ServerM
 import {
   MOST_BATTERIES, MOST_RESERVE_BATTERIES, RESERVE_SLOTS, SLOTS, SLOT_TYPES, isMounted, isMusketeer, isValidLoadout, type Command, type Loadout, type Side, type SlotType,
 } from './sim';
-import { TitleShow } from './title';
+import { FIRST_MAP, TitleShow } from './title';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+
+// Building the battlefield keeps the page busy for a few seconds, so let the menu and its picture appear first.
+await $<HTMLImageElement>('backdrop').decode().catch(() => {});
+await new Promise((painted) => requestAnimationFrame(() => setTimeout(painted)));
 
 // --- Connection. The room name lives in the URL, so the page link is the invite.
 const url = new URL(location.href);
@@ -31,8 +35,8 @@ const scheme = location.protocol === 'https:' ? 'wss' : 'ws';
 const socket = new WebSocket(`${scheme}://${location.host}/ws?room=${encodeURIComponent(url.searchParams.get('room')!)}`);
 const send = (message: ClientMessage) => socket.send(JSON.stringify(message));
 
-const field = new Field($<HTMLCanvasElement>('field'));
-const title = new TitleShow(field, $('field'));
+const field = new Field($<HTMLCanvasElement>('field'), FIRST_MAP);
+const title = new TitleShow(field, $('field'), $<HTMLImageElement>('backdrop'));
 const selected = new Set<number>();
 let side: Side = 'west';
 let battle: BattleView | null = null; // the latest news, or null outside battle
@@ -48,7 +52,7 @@ socket.onmessage = (event) => {
     if (battle) {
       battle = null;
       selected.clear();
-      title.begin();
+      void title.begin();
       goTo('lobby');
     }
   } else if (message.type === 'start') {
@@ -348,8 +352,8 @@ function perform(action: Action) {
   else if (action === 'atWill') orderSelected({ kind: 'atWill', on: !allAtWill(chosen().filter(armed)) });
   else if (action === 'stop' || action === 'ready' || action === 'aim' || action === 'fire' || action === 'reload' || action === 'charge') orderSelected({ kind: action });
   // The men's own guns answer the rest of the drill.
-  if (action === 'fire' || action === 'charge') field.sound.order(action);
-  else if (action === 'line' || action === 'column' || action === 'square' || action === 'stop') field.sound.order('roll');
+  if (action === 'fire' || action === 'charge') field.sound.order(action, nations[side]);
+  else if (action === 'line' || action === 'column' || action === 'square' || action === 'stop') field.sound.order('roll', nations[side]);
 }
 
 /** Lists who is selected and lights up the next step of the drill. */
@@ -407,12 +411,12 @@ canvas.addEventListener('pointerdown', (event) => {
     const target = field.figureAt(event.clientX, event.clientY);
     if (target && target.recruit.side !== side) {
       orderSelected({ kind: 'attack', regiment: target.recruit.regiment });
-      field.sound.order(chosen().some((f) => isMounted(f.recruit.type) || f.recruit.type === 'mercenaries') ? 'charge' : 'march');
+      field.sound.order(chosen().some((f) => isMounted(f.recruit.type) || f.recruit.type === 'mercenaries') ? 'charge' : 'march', nations[side]);
     } else {
       const destination = field.groundAt(event.clientX, event.clientY);
       if (!destination) return;
       orderSelected({ kind: 'move', ...destination });
-      field.sound.order('march');
+      field.sound.order('march', nations[side]);
     }
   }
 });
@@ -484,7 +488,7 @@ function frame(now: number) {
   requestAnimationFrame(frame);
 }
 applySettings();
-title.begin();
+void title.begin();
 goTo(invited ? 'lobby' : 'menu'); // an invite goes straight to the lobby
 field.sound.start(); // plays at once in the app; a browser waits for the first click
 requestAnimationFrame(frame);

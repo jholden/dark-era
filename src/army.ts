@@ -8,7 +8,7 @@ import { groundHeight, selectionRing } from './landscape';
 import { MAP } from './map';
 import { POSES, type Nation, type Pose, type Recruit, type Sighting } from './protocol';
 import { withDetail } from './shapes';
-import { MUSICIANS, isMounted, type Side } from './sim';
+import { MUSICIANS, SLOT_TYPES, isMounted, type Side, type UnitType } from './sim';
 
 const CAPACITY = 210; // men who share one look
 const FEW = 110;
@@ -122,6 +122,11 @@ function runHome(f: Figure, dt: number) {
   if (Math.abs(f.x) > MAP.halfWidth) f.visible = false;
 }
 type Kind = FigureKind | 'gun';
+/** The figures that make up each kind of regiment. */
+const CASTS: Record<UnitType, Kind[]> = {
+  infantry: ['infantry', 'infantryFlag'], mercenaries: ['mercenary', 'infantryFlag'], sabers: ['sabers', 'cavalryFlag'], lancers: ['lancers', 'cavalryFlag'],
+  artillery: ['gun', 'crew', 'infantryFlag'], band: [...MUSICIANS, 'infantryFlag'], general: ['leader', 'guard', 'cavalryFlag'],
+};
 interface Model { mesh: THREE.InstancedMesh; near: THREE.BufferGeometry; far: THREE.BufferGeometry }
 interface Squad extends Model { person: THREE.InstancedBufferAttribute; horse: Model | null; used: number }
 
@@ -150,17 +155,20 @@ export class Army {
     this.group.add(this.rings, this.contact);
   }
 
-  /** Puts a nation's army first in line to be sculpted. */
-  prepare(nation: Nation) {
-    this.unmade.length = 0;
-    for (const kind of ['leader', 'guard', 'infantry', 'infantryFlag', 'mercenary', 'sabers', 'lancers', 'cavalryFlag', 'crew', ...MUSICIANS, 'gun'] as const) {
-      for (let look = 0; look < (kind === 'gun' ? 1 : LOOKS[kind]); look++) this.unmade.push([nation, kind, look]);
-    }
+  /** Puts a nation's figures first in line to be sculpted: all of them, or just what these regiments need. */
+  prepare(nation: Nation, types: UnitType[] = [...SLOT_TYPES, 'general']) {
+    const kinds = new Set(types.flatMap((type) => CASTS[type]));
+    const wanted = [...kinds].flatMap((kind) => Array.from({ length: kind === 'gun' ? 1 : LOOKS[kind] }, (_, look): [Nation, Kind, number] => [nation, kind, look]));
+    this.unmade.unshift(...wanted.filter((model) => !this.squads.has(model.join(' '))));
   }
-  /** Sculpting takes a moment, so the menu makes one figure at a time while the player looks around. */
-  prepareOne() {
-    const next = this.unmade.shift();
-    if (next && !this.squads.has(next.join(' '))) this.muster(...next);
+  /** Sculpting takes a moment, so it happens one figure at a time. Returns whether there was one to make. */
+  sculptOne(): boolean {
+    for (let next = this.unmade.shift(); next; next = this.unmade.shift()) {
+      if (this.squads.has(next.join(' '))) continue;
+      this.muster(...next);
+      return true;
+    }
+    return false;
   }
 
   private muster(nation: Nation, kind: Kind, look: number): Squad {

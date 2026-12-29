@@ -8,7 +8,7 @@ import { buildLandscape, groundHeight, setGround, type Landscape } from './lands
 import { buildMist } from './mist';
 import { MAP, groundOf, type MapId, type Point } from './map';
 import type { BattleView, Nation } from './protocol';
-import { isMounted, isMusketeer, type Side } from './sim';
+import { isMounted, isMusketeer, type Side, type UnitType } from './sim';
 import { Smoke } from './smoke';
 import { Sound } from './sound';
 
@@ -63,7 +63,7 @@ export class Field {
   private zoomGoal = 30;
   private lookout: Side | 'everywhere' | null = null; // whose view the fog should show, if it needs redoing
 
-  constructor(canvas: HTMLCanvasElement) {
+  constructor(canvas: HTMLCanvasElement, map: MapId) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
     this.renderer.shadowMap.enabled = true;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -76,7 +76,7 @@ export class Field {
     this.sun.shadow.normalBias = 0.05;
     this.sun.shadow.radius = 3;
     this.scene.add(this.sky, this.sun, this.sun.target, this.army.group, this.smoke.group, buildMist(this.fog));
-    this.setMap('forest');
+    this.setMap(map);
     addEventListener('resize', () => this.resize());
     this.resize();
     this.clear();
@@ -146,7 +146,8 @@ export class Field {
     this.showSky();
   }
   /** Sculpts a nation's army little by little, before it is needed. */
-  prepare(nation: Nation) { this.army.prepare(nation); }
+  prepare(nation: Nation, types?: UnitType[]) { this.army.prepare(nation, types); }
+  sculptOne(): boolean { return this.army.sculptOne(); }
   /** Moves the men and smoke on without drawing them. */
   catchUp(dt: number) {
     this.army.animate(dt, NOBODY, true, null);
@@ -284,7 +285,7 @@ export class Field {
     this.lookout = null;
     this.fog.animate(pace);
     if (time > this.nextSculpt) {
-      this.army.prepareOne();
+      this.army.sculptOne();
       this.nextSculpt = time + 0.25;
     }
     this.army.animate(pace, this.scenic ? NOBODY : selected, this.zoom < CLOSE_UP, this.scenic ? null : this.side);

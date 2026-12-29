@@ -7,6 +7,11 @@
   <link rel="stylesheet" href="/src/style.css">
 </head>
 <body>
+  <img id="backdrop" alt="">
+  <script>
+    // Picks which of the five title battles comes first and shows its picture at once, before the game itself has loaded.
+    document.getElementById('backdrop').src = `/title/${document.documentElement.dataset.scene = Math.floor(Math.random() * 5)}.jpg`;
+  </script>
   <canvas id="field"></canvas>
   <div id="drag-box" hidden></div>
 
