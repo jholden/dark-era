@@ -52,7 +52,7 @@ export interface Soldier extends Point {
   heard: { at: number; changes: Partial<Soldier> } | null; // an order that he is about to act on
 }
 
-export interface Regiment { id: number; side: Side; type: UnitType; size: number; morale: number; routing: boolean; calmFor: number; lostFlag: boolean }
+export interface Regiment { id: number; side: Side; type: UnitType; size: number; morale: number; routing: boolean; calmFor: number; lostFlag: boolean; steady: boolean }
 
 /** Orders that carry no details. */
 export const PLAIN_ORDERS = ['stop', 'ready', 'aim', 'fire', 'reload', 'charge', 'reinforce'] as const;
@@ -155,6 +155,8 @@ const SWAY = 0.1; // how much a marching line bends
 const STUMBLE = { chance: 0.004, badGround: 4, steep: 0.9, down: 0.7, catchUp: 2, hurry: 1.3 }; // chance each second on foot
 const TIRED = { after: 15, rested: 30, speed: 0.18, aim: 0.18 }; // seconds, then the share lost when worn out
 const FLAG_RAISED = { notice: 1.5, reach: 25, morale: 15 }; // the legion's heart lifts when its flag flies again
+/** Almost every legion fights to the last man. A rare one runs, once its heart is gone and only this share of it is left. */
+const MAY_BREAK = { chance: 0.05, left: 0.25 };
 const RALLY_MORALE = 45;
 const RALLY_DISTANCE = 30;
 const CHARGE_SPEED = { foot: 1.6, horse: 1.35 };
@@ -255,7 +257,7 @@ export function addRegiment(
 ): Soldier[] {
   const id = battle.regiments.size + 1;
   const size = STATS[type].men + 1;
-  battle.regiments.set(id, { id, side, type, size, morale: 100, routing: false, calmFor: 99, lostFlag: false });
+  battle.regiments.set(id, { id, side, type, size, morale: 100, routing: false, calmFor: 99, lostFlag: false, steady: battle.random() > MAY_BREAK.chance });
   const roles: Role[] = [
     ...Array.from({ length: type === 'artillery' ? GUNS_PER_BATTERY : 0 }, (): Role => 'gun'),
     ...(type === 'general' ? ['leader' as const] : []),
@@ -1164,10 +1166,11 @@ function updateMorale(battle: Battle, dt: number, bands: (Point & { side: Side }
     regiment.calmFor += dt;
     if (regiment.calmFor > 6) regiment.morale = Math.min(100, regiment.morale + 3 * dt * (listening.has(regiment.id) ? BAND_RECOVERY : 1));
     if (listening.has(regiment.id)) regiment.morale = Math.min(100, regiment.morale + BAND_CHEER * dt);
-    if (!regiment.routing && regiment.morale <= 0) {
-      regiment.routing = true;
-      regiment.morale = 0;
+    regiment.morale = Math.max(0, regiment.morale);
+    if (!regiment.routing && regiment.morale === 0 && !regiment.steady) {
       const men = battle.soldiers.filter((s) => s.regiment === regiment.id);
+      if (men.length > regiment.size * MAY_BREAK.left) continue;
+      regiment.routing = true;
       release(men);
       for (const s of men) { s.serves = null; s.atWill = false; }
     } else if (regiment.routing && regiment.morale >= RALLY_MORALE) {
