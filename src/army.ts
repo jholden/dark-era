@@ -31,8 +31,12 @@ const KICK_SECONDS = 0.45;
 /** Loading a musket: bite the cartridge, pour, then ram it home. Times are in seconds from the start. */
 const BITE = poseSlot('bite'), POUR = poseSlot('reload'), RAM_UP = poseSlot('ramUp'), RAM_DOWN = poseSlot('ramDown');
 const KNEEL = poseSlot('kneel'), KNEEL_AIM = poseSlot('kneelAim');
+/** Poses with the musket held out in both hands. On the way there from the shoulder, or back, he takes it across his chest first, so his hands can move along it. */
+const LEVELED = [AIM, KICK, KNEEL, KNEEL_AIM, poseSlot('strike'), poseSlot('charge')];
+const HALFWAY = 0.2;
 /** Crewmen at work borrow poses of the musket drill, which they never do themselves. See RAMMER in figures.ts. */
 const CREW_WORK: Partial<Record<Pose, number>> = { haul: READY, lift: AIM, wheel: BITE, trail: KICK };
+const HANDS_ON_GUN: Pose[] = ['wheel', 'trail'];
 const POUR_AT = 0.75, RAM_AT = 1.4, RAM_STROKE = 0.62;
 const HAIR_COLORS = [0x1c1512, 0x3a2416, 0x5a3a20, 0x8a5a2c, 0xa8803f, 0x8c3f1c, 0x77706a].map((c) => new THREE.Color(c));
 const SKIN_TONES = [1.06, 1, 0.97, 0.9, 0.82, 1.03, 0.62];
@@ -139,6 +143,13 @@ function tumble(f: Figure, fall: Fall, dt: number) {
 function tiltOf(id: number, pose: number): number {
   const sideways = Math.sin(id * 12.9898) * 0.75, forward = Math.sin(id * 78.233) * 0.6;
   return Math.max(0, pose === READY ? sideways : pose === AIM ? -sideways : pose === POUR ? forward : pose === KICK ? -forward : 0);
+}
+/** The pose to go to next: the one wanted, or 'ready' while his hands still have to change places. */
+function byWayOfReady(f: Figure, wanted: number): number {
+  if (f.deadFor !== null) return wanted;
+  let shouldered = 1, leveled = 0;
+  f.weights.forEach((w, i) => { if (i !== LEFT && i !== RIGHT) shouldered -= w; if (LEVELED.includes(i)) leveled += w; });
+  return (LEVELED.includes(wanted) && shouldered > HALFWAY) || (wanted < 0 && leveled > HALFWAY) ? READY : wanted;
 }
 const AT_REST: Pose[] = ['march', 'ready', 'empty'];
 const TRAIL_UP = 0.2; // how far a gun tips when its crew lifts the trail
@@ -349,6 +360,7 @@ export class Army {
   animate(dt: number, selected: Set<number>, closeUp: boolean, side: Side | null) {
     for (const model of this.models()) model.mesh.geometry = closeUp ? model.near : model.far;
     let rings = 0, shaded = 0;
+    this.guns = [...this.figures.values()].filter((f) => f.recruit.role === 'gun' && f.recoil > 0.01);
     for (const f of this.figures.values()) {
       if (f.settled) continue;
       this.move(f, dt);
@@ -420,12 +432,13 @@ export class Army {
     const swing = Math.sin(f.stride) * moving;
     // He holds his aim for a moment after firing, while the kick passes, before he starts to reload.
     f.loading = f.pose === 'reload' && f.kick === 0 ? f.loading + dt : 0;
-    const pose = CREW_WORK[f.pose] ?? (f.kneeling && (f.kick > 0 || f.pose === 'aim') ? KNEEL_AIM : f.kneeling && AT_REST.includes(f.pose) ? KNEEL : f.covering && AT_REST.includes(f.pose) ? AIM
+    const wanted = CREW_WORK[f.pose] ?? (f.kneeling && (f.kick > 0 || f.pose === 'aim') ? KNEEL_AIM : f.kneeling && AT_REST.includes(f.pose) ? KNEEL : f.covering && AT_REST.includes(f.pose) ? AIM
       : f.kick > 0 ? AIM : f.pose === 'empty' ? READY : f.pose === 'reload' ? loadingStep(f) : poseSlot(f.pose as FigurePose));
+    const musketeer = isMusketeer(f.recruit.type) && !f.flag, pose = musketeer && f.kick === 0 ? byWayOfReady(f, wanted) : wanted;
     const ramming = pose === RAM_UP ? 0.5 + 0.5 * Math.cos(((f.loading - RAM_AT) / RAM_STROKE) * Math.PI * 2) : 0; // 1 with the rod drawn up
     const kicked = f.deadFor === null && f.kick > 0 ? Math.sin(Math.min(1, (KICK_SECONDS - f.kick) / 0.1) * Math.PI / 2) * (f.kick / KICK_SECONDS) : 0;
-    const crouch = f.ducking > 0 && isMusketeer(f.recruit.type) && !f.flag && !f.kneeling && f.speed < 0.4 ? FLINCH.crouch : 0;
-    const blend = 1 - Math.exp(-dt * 9);
+    const crouch = f.ducking > 0 && musketeer && (pose === READY || pose === AIM) && f.speed < 0.4 ? FLINCH.crouch : 0;
+    const blend = 1 - Math.exp(-dt * (musketeer ? 14 : 9));
     for (let i = 0; i < BLENDED; i++) {
       if (f.fall) {
         // Limbs flail on the way down, then come to rest in his own mixture of poses.
@@ -448,6 +461,16 @@ export class Army {
     }
   }
 
+  private gunBeside(f: Figure): Figure | null {
+    let best: Figure | null = null, nearest = 3;
+    for (const gun of this.guns) {
+      const d = Math.hypot(gun.x - f.x, gun.z - f.z);
+      if (d < nearest) { best = gun; nearest = d; }
+    }
+    return best;
+  }
+  private guns: Figure[] = [];
+
   private place(f: Figure) {
     const { mesh, horse } = f.squad;
     const size = f.recruit.height;
@@ -461,9 +484,10 @@ export class Army {
     }
     turn.setFromAxisAngle(UP, f.heading);
     position.set(f.x, f.y, f.z);
-    if (f.recoil > 0.01) {
-      position.x -= Math.sin(f.heading) * f.recoil;
-      position.z -= Math.cos(f.heading) * f.recoil;
+    const gun = f.recoil > 0.01 ? f : HANDS_ON_GUN.includes(f.pose) && f.deadFor === null ? this.gunBeside(f) : null;
+    if (gun && gun.recoil > 0.01) { // the men at its wheels and trail go back with it
+      position.x -= Math.sin(gun.heading) * gun.recoil;
+      position.z -= Math.cos(gun.heading) * gun.recoil;
     }
     let fallen = 0;
     if (f.deadFor === null) {
