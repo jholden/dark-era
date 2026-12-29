@@ -8,6 +8,7 @@ const MOST_VOICES = 56;
 const GUNSHOTS = {
   musket: { takes: 8, level: 0.6, seconds: 1.5, delay: 0.09 }, rifle: { takes: 4, level: 0.6, seconds: 1.5, delay: 0.09 }, cannon: { takes: 4, level: 1.4, seconds: 3.6, delay: 0 },
 };
+const RAIN_LEVEL = 0.3; // soft enough to stay behind the battle
 const CLASHES = 16, SCRAPES = 4, DRILLS = 6, SHOUTS = 3, CRIES = 12;
 /** Each nation's band has its own march, with brass and drums recorded separately. */
 type Stems = Record<'brass' | 'drums', { source: AudioBufferSourceNode; gain: GainNode; pan: StereoPannerNode }>;
@@ -56,13 +57,12 @@ export class Sound {
     this.effects.gain.value = this.levels.effects;
     this.effects.connect(this.master);
     this.breeze(context);
-    this.rain = this.hiss(context, 'highpass', 1900, 0.4);
     this.gale = this.hiss(context, 'bandpass', 480, 1.1);
     const names = [
       ...Array.from({ length: CLASHES }, (_, i) => `clash-${i + 1}`), ...Array.from({ length: SCRAPES }, (_, i) => `scrape-${i + 1}`),
       ...(['ready', 'aim'] as const).flatMap((step) => Array.from({ length: DRILLS }, (_, i) => `${step}-${i + 1}`)),
       ...Object.entries(GUNSHOTS).flatMap(([kind, { takes }]) => Array.from({ length: takes }, (_, i) => `${kind}-${i + 1}`)),
-      ...Array.from({ length: CRIES }, (_, i) => `cry-${i + 1}`), 'victory', 'cheer', 'horn', 'beat', 'order-roll',
+      ...Array.from({ length: CRIES }, (_, i) => `cry-${i + 1}`), 'rain', 'thunder', 'victory', 'cheer', 'horn', 'beat', 'order-roll',
       ...['charge', ...[...new Set(Object.values(NATIONS).map(({ language }) => language))].flatMap((language) => [`march-${language}`, `fire-${language}`])]
         .flatMap((order) => Array.from({ length: SHOUTS }, (_, i) => `order-${order}-${i + 1}`)),
       ...Object.keys(NATIONS).flatMap((nation) => [`band-${nation}-brass`, `band-${nation}-drums`]),
@@ -98,14 +98,23 @@ export class Sound {
     this.recordings.set(name, await context.decodeAudioData(await response.arrayBuffer()));
   }
 
-  /** Rain drumming on the ground, or a howling wind, from 0 to 1. */
+  /** Rain on the ground, or a howling wind, from 0 to 1. */
   setWeather(storm: number, snowy: boolean) {
     if (!this.context) return;
     const now = this.context.currentTime;
-    this.rain.gain.setTargetAtTime(snowy ? 0 : storm * 0.05, now, 0.5);
-    this.gale.gain.setTargetAtTime(snowy ? storm * 0.11 : storm * 0.03, now, 0.5);
+    const recording = this.recordings.get('rain');
+    if (!this.rain && recording && storm > 0 && !snowy) {
+      const source = this.context.createBufferSource();
+      this.rain = this.context.createGain();
+      this.rain.gain.value = 0;
+      Object.assign(source, { buffer: recording, loop: true });
+      source.connect(this.rain).connect(this.effects);
+      source.start();
+    }
+    this.rain?.gain.setTargetAtTime(snowy ? 0 : storm * RAIN_LEVEL, now, 0.8);
+    this.gale.gain.setTargetAtTime(snowy ? storm * 0.11 : 0, now, 0.5);
   }
-  private rain!: GainNode;
+  private rain: GainNode | null = null;
   private gale!: GainNode;
   /** A sound that never stops, made from filtered noise. */
   private hiss(context: AudioContext, type: BiquadFilterType, frequency: number, q: number): GainNode {
@@ -120,17 +129,15 @@ export class Sound {
     source.start();
     return level;
   }
-  /** A long, low rumble: a cannon's roar slowed far down. */
+  /** Thunder rolling in from far away, a little different each time. */
   thunder(delay: number) {
-    const recording = this.recordings.get(`cannon-${1 + Math.floor(Math.random() * GUNSHOTS.cannon.takes)}`);
+    const recording = this.recordings.get('thunder');
     if (!this.context || !recording || this.quiet) return;
-    const source = this.context.createBufferSource(), dull = this.context.createBiquadFilter(), gain = this.context.createGain();
+    const source = this.context.createBufferSource(), gain = this.context.createGain();
     source.buffer = recording;
-    source.playbackRate.value = 0.3 + Math.random() * 0.1;
-    dull.type = 'lowpass';
-    dull.frequency.value = 420;
-    gain.gain.value = 0.9;
-    source.connect(dull).connect(gain).connect(this.effects);
+    source.playbackRate.value = 0.75 + Math.random() * 0.25;
+    gain.gain.value = 0.5;
+    source.connect(gain).connect(this.effects);
     source.start(this.context.currentTime + delay);
   }
 
