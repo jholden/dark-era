@@ -96,3 +96,12 @@ it('plays a match against the computer', async () => {
   const enemy = first.battle.units.find((u) => u.side === 'attacker')!;
   await a.until('state', (m) => m.battle.units.find((u) => u.id === enemy.id)!.x > enemy.x + 1);
 });
+
+it('reports a taken port to the caller instead of crashing', async () => {
+  const second = createGameServer('.');
+  const code = await new Promise((done) => {
+    second.on('error', (error: NodeJS.ErrnoException) => done(error.code));
+    second.listen((server.address() as AddressInfo).port);
+  });
+  if (code !== 'EADDRINUSE') throw new Error(`unexpected ${code}`);
+});

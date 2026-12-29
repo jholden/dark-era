@@ -8,6 +8,8 @@ export function createGameServer(clientDir: string) {
   const http = createServer(sirv(clientDir, { dev: true }));
   const sockets = new WebSocketServer({ server: http, path: '/ws', maxPayload: 8 * 1024 });
   const rooms = new Map<string, Room>();
+  // ws re-emits the HTTP server's errors here and would crash. Whoever calls listen() handles them.
+  sockets.on('error', () => {});
 
   sockets.on('connection', (socket, request) => {
     socket.on('error', () => socket.terminate()); // 'close' follows and cleans up

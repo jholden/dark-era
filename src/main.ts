@@ -13,10 +13,14 @@ if (!url.searchParams.has('room')) {
   url.searchParams.set('room', Math.random().toString(36).slice(2, 10).padEnd(4, '0'));
   history.replaceState(null, '', url);
 }
-$<HTMLInputElement>('link').value = url.href;
+const invite = new URL(url);
+invite.searchParams.delete('unreachable');
+$<HTMLInputElement>('link').value = invite.href;
 const scheme = location.protocol === 'https:' ? 'wss' : 'ws';
 const socket = new WebSocket(`${scheme}://${location.host}/ws?room=${encodeURIComponent(url.searchParams.get('room')!)}`);
 const send = (message: ClientMessage) => socket.send(JSON.stringify(message));
+
+const cameFromFailedJoin = url.searchParams.has('unreachable');
 
 const field = new Field($<HTMLCanvasElement>('field'));
 const selected = new Set<number>();
@@ -48,9 +52,9 @@ socket.onmessage = (event) => {
   }
 };
 socket.onclose = () => {
-  if (!fatalError) $('status').textContent = 'Connection lost. Reload the page to rejoin.';
+  if (!fatalError) $('status').textContent = 'Connection lost. Press Ctrl+N (Cmd+N on a Mac) for a new game.';
   for (const id of ['ready', 'swap', 'computer']) $<HTMLButtonElement>(id).disabled = true;
-  if (battle && !battle.winner) showResult('Connection lost', 'Reload the page to start again.');
+  if (battle && !battle.winner) showResult('Connection lost', 'Press Ctrl+N (Cmd+N on a Mac) for a new game.');
   $('rematch').hidden = true;
 };
 
@@ -100,6 +104,12 @@ function refreshLoadout() {
 }
 refreshLoadout();
 
+$('join').onsubmit = (event) => {
+  event.preventDefault();
+  const invite = new URL($<HTMLInputElement>('join-link').value);
+  if (invite.protocol === 'http:' && invite.searchParams.has('room')) location.href = invite.href;
+  else $('status').textContent = 'That is not a Dark Era invite.';
+};
 $('computer').onclick = () => send({ type: 'addComputer' });
 $('swap').onclick = () => send({ type: 'swapSides' });
 $('ready').onclick = () => {
@@ -121,8 +131,9 @@ function showLobby(lobby: Extract<ServerMessage, { type: 'lobby' }>) {
   $<HTMLFieldSetElement>('nations').disabled = $<HTMLFieldSetElement>('loadout').disabled = ready;
   $<HTMLButtonElement>('swap').disabled = ready || lobby.opponentNation !== null;
   refreshLoadout();
-  $('computer').hidden = $('invite').hidden = lobby.opponent !== 'none';
-  $('status').textContent = lobby.opponent === 'none' ? 'Waiting for an opponent to join.'
+  $('computer').hidden = $('friend').hidden = lobby.opponent !== 'none';
+  $('status').textContent = lobby.opponent === 'none'
+    ? cameFromFailedJoin ? "Couldn't reach that game. Check the invite, and that your friend's game is open." : 'Waiting for an opponent to join.'
     : lobby.opponent === 'computer' ? 'You are fighting the computer. Press Ready to start.'
     : lobby.opponentNation ? `Your opponent is ready as ${NATIONS[lobby.opponentNation].name}.`
     : ready ? 'Waiting for your opponent to get ready.' : 'Your opponent is here.';

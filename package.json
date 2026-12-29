@@ -1,24 +1,66 @@
 {
   "name": "dark-era",
+  "version": "0.1.0",
+  "description": "A Napoleonic real-time tactics game",
+  "author": "jholden",
   "private": true,
   "type": "module",
+  "main": "dist-electron/main.cjs",
   "scripts": {
-    "start": "vite build && tsx server/index.ts",
+    "build": "vite build && esbuild electron/main.ts --bundle --platform=node --format=cjs --external:electron --outfile=dist-electron/main.cjs",
+    "start": "npm run build && electron .",
+    "serve": "vite build && tsx server/index.ts",
+    "package": "npm run build && electron-builder --publish never",
     "test": "vitest run",
     "typecheck": "tsc --noEmit"
   },
-  "dependencies": {
-    "sirv": "^3.0.2",
-    "three": "^0.188.0",
-    "tsx": "^4.23.16",
-    "vite": "^8.4.6",
-    "ws": "^8.23.4"
+  "build": {
+    "appId": "com.jholden.darkera",
+    "productName": "Dark Era",
+    "files": [
+      "dist",
+      "dist-electron"
+    ],
+    "directories": {
+      "output": "release"
+    },
+    "mac": {
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "universal"
+          ]
+        }
+      ],
+      "category": "public.app-category.strategy-games",
+      "identity": "-",
+      "hardenedRuntime": false
+    },
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    }
   },
   "devDependencies": {
     "@types/node": "^26.6.12",
     "@types/three": "^0.188.0",
     "@types/ws": "^8.18.2",
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0",
+    "esbuild": "^0.28.2",
+    "sirv": "^3.0.2",
+    "three": "^0.188.0",
+    "tsx": "^4.23.16",
     "typescript": "^7.1.2",
-    "vitest": "^5.1.2"
+    "vite": "^8.4.6",
+    "vitest": "^5.1.2",
+    "ws": "^8.23.4"
   }
 }

@@ -27,7 +27,14 @@
     <button id="ready">Ready</button>
     <p id="status" role="status">Connecting…</p>
     <button id="computer">Play against the computer</button>
-    <label id="invite">Or send this link to a friend <input id="link" readonly></label>
+    <details id="friend">
+      <summary>Play with a friend on your network</summary>
+      <label>Send them this invite <input id="link" readonly></label>
+      <form id="join">
+        <label>Or paste their invite here <input id="join-link" type="url" required placeholder="http://192.168.1.5:3000/?room=..."></label>
+        <button>Join</button>
+      </form>
+    </details>
   </main>
 
   <section id="result" hidden>
