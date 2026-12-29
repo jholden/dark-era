@@ -64,6 +64,7 @@ export class Field {
   private clock = 0; // runs slowly behind the menus
   private light!: Light;
   private storm = { now: 0, goal: 0 };
+  private shaking = 0; // how hard the camera trembles now
   private lightning = { next: 0, since: Infinity };
   private turned = 0; // how far the player has turned the camera
   private finale: { seconds: number; nextShot: number; winner: Side } | null = null;
@@ -207,6 +208,16 @@ export class Field {
     this.smoke.shot(new THREE.Vector3(f.x + Math.sin(f.heading) * 1.3, f.y + (cannon ? 1.08 : 3), f.z + Math.cos(f.heading) * 1.3), f.heading, cannon);
     if (cannon) { this.army.fired(f.recruit.id); this.sound.gunshot('cannon', f.x, f.z); } else this.sound.gunshot('musket', f.x, f.z);
   }
+  private shake(strength: number) { if (!STILL && !this.scenic) this.shaking = Math.max(this.shaking, strength); }
+  /** Trembles after thunder, and leans in the wind while a storm blows. It moves with the zoom, so it looks the same from any height. */
+  private tremble(dt: number) {
+    this.shaking *= Math.exp(-dt * 3.2);
+    if (STILL || this.scenic) return;
+    const t = this.clock, gust = this.storm.now * 0.0016, jolt = this.shaking * 0.004;
+    const aside = Math.sin(t * 0.9) * gust * 2 + Math.sin(t * 2.3 + 1) * gust + Math.sin(t * 41) * jolt, up = Math.sin(t * 1.3 + 2) * gust + Math.sin(t * 47 + 1) * jolt;
+    this.camera.rotateY(aside);
+    this.camera.rotateX(up);
+  }
   /** Clouds roll in, everything gets wet, and lightning strikes somewhere out of sight. */
   private weather(dt: number) {
     const { storm, lightning, light } = this, { snowy } = this.ground.spec;
@@ -218,7 +229,7 @@ export class Field {
     if (this.scenic) return;
     lightning.since += dt;
     if (!snowy && storm.now > 0.6 && this.clock > lightning.next) {
-      if (lightning.next > 0) { lightning.since = 0; this.sound.thunder(THUNDER_AFTER); }
+      if (lightning.next > 0) { lightning.since = 0; this.sound.thunder(THUNDER_AFTER); setTimeout(() => this.shake(0.8), THUNDER_AFTER * 1000); }
       lightning.next = this.clock + 14 + Math.random() * 26;
     }
     const flash = STILL ? 0 : Math.exp(-lightning.since * 5) * (lightning.since < 1.5 ? 1 : 0);
@@ -349,6 +360,7 @@ export class Field {
     this.camera.lookAt(this.focus.x, height, this.focus.z);
     this.fog.setHaze(this.zoom * 1.05, this.scenic ? 0 : HAZE + 0.35 * this.storm.now);
     this.weather(pace);
+    this.tremble(dt);
     this.camera.updateMatrixWorld();
     this.aimSun();
 
