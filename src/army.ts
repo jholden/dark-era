@@ -4,11 +4,11 @@ import { DEATH_POSES, FIGURE_POSES, FLAG_HEIGHT, FLAG_TILT, FLAG_TOP, LOOKS, SAD
 import { FLAGS, makeFlagMesh, wind } from './flags';
 import type { FogOfWar } from './fog';
 import { HORSE_WEIGHTS, collapse, ride, type Motion } from './horse';
-import { groundHeight, selectionRing } from './landscape';
+import { groundHeight, isOpen, selectionRing } from './landscape';
 import { MAP } from './map';
 import { POSES, type Nation, type Pose, type Recruit, type Sighting } from './protocol';
 import { withDetail } from './shapes';
-import { MUSICIANS, SLOT_TYPES, isMounted, type Side, type UnitType } from './sim';
+import { MUSICIANS, SLOT_TYPES, isMounted, isMusketeer, type Side, type UnitType } from './sim';
 
 const CAPACITY = 210; // men who share one look
 const FEW = 110;
@@ -16,6 +16,9 @@ const FAR_DETAIL = 0.42;
 const GRAVITY = 13;
 const BODY_LENGTH = 1.75;
 const SETTLE_SECONDS = 3;
+const RUNAWAY = { chance: 0.4, speed: 9, seconds: 20 };
+const FLINCH = { reach: 6, seconds: 0.7, bow: 0.28, crouch: 0.4 };
+const TRIPPED_BOW = 0.75;
 const HORSE_FALL_SECONDS = 1.1;
 const HORSE_LIES_SECONDS = 2.5; // before it starts to sink
 const HORSE_SINKS_SECONDS = 12;
@@ -55,16 +58,20 @@ export interface Figure {
   deadFor: number | null;
   fall: Fall | null;
   horseAt: { x: number; z: number } | null; // where his horse went down
+  runaway: Runaway | null; // his horse, if it galloped off without him
   settled: boolean;
   recoil: number; // a gun rolling back
   rolled: number; // how far a gun has rolled forward
   loading: number; // seconds since he began to reload
   lifted: number; // from 0 to 1, how far the crew has a gun's trail off the ground
   kick: number; // seconds left of a musket's kick
+  ducking: number; // seconds left of flinching from a cannonball
+  bow: number; // how far he is bent forward, tripping or ducking
   flag: { mesh: THREE.InstancedMesh; slot: number } | null;
 }
 /** The blow that killed a man: which way it pushed him, and how hard it threw him up. */
 export interface Blow { x: number; z: number; up: number }
+interface Runaway { x: number; z: number; heading: number; speed: number; seconds: number; gone: boolean }
 /** A body tumbling under its own weight. */
 interface Fall {
   x: number; z: number; // which way he topples
@@ -92,6 +99,16 @@ function startFall(f: { heading: number; recruit: Recruit }, blow: Blow | null, 
     roll: 0, rollSpeed: random(-3.2, 3.2) * (1 + (blow?.up ?? 0) * 0.35),
     limbs: limbs.map((w) => w / total), flail: random(0, 100), side,
   };
+}
+/** A horse that lost its rider gallops off, swerving around whatever is in its way, until it has left the field. */
+function bolt(horse: Runaway, dt: number) {
+  horse.seconds += dt;
+  horse.speed += (RUNAWAY.speed - horse.speed) * (1 - Math.exp(-dt * 1.5));
+  const ahead = (far: number) => ({ x: horse.x + Math.sin(horse.heading) * far, z: horse.z + Math.cos(horse.heading) * far });
+  if (!isOpen(ahead(2.5))) horse.heading += dt * 5;
+  const next = ahead(horse.speed * dt);
+  if (isOpen(next)) { horse.x = next.x; horse.z = next.z; }
+  if (horse.seconds > RUNAWAY.seconds || Math.abs(horse.x) > MAP.halfWidth || Math.abs(horse.z) > MAP.halfDepth) horse.gone = true;
 }
 function tumble(f: Figure, fall: Fall, dt: number) {
   f.x += fall.vx * dt;
@@ -157,7 +174,7 @@ export class Army {
   constructor(private readonly fog: FogOfWar) {
     for (const nation of Object.keys(FLAGS) as Nation[]) {
       FLAGS[nation].forEach((design, i) => {
-        const mesh = makeFlagMesh(design, 12);
+        const mesh = makeFlagMesh(design, 24);
         mesh.count = 0;
         this.flags.set(`${nation} ${i}`, { mesh, used: 0 });
         this.group.add(mesh);
@@ -230,7 +247,7 @@ export class Army {
     for (const flag of this.flags.values()) flag.used = flag.mesh.count = 0;
   }
 
-  enlist(recruit: Recruit, nations: Record<Side, Nation>) {
+  enlist(recruit: Recruit, nations: Record<Side, Nation>, taken: Figure['flag'] = null) {
     const nation = nations[recruit.side];
     const kind: Kind = recruit.role === 'gun' ? 'gun' : recruit.role === 'crew' ? 'crew'
       : recruit.role === 'drummer' || recruit.role === 'bugler' || recruit.role === 'hornist' || recruit.role === 'trumpeter' ? recruit.role
@@ -253,8 +270,9 @@ export class Army {
     const hair = HAIR_COLORS[(mix >> 5) % HAIR_COLORS.length];
     squad.person.setXYZW(slot, hair.r, hair.g, hair.b, SKIN_TONES[(mix >> 9) % SKIN_TONES.length]);
     squad.person.needsUpdate = true;
-    let flag: Figure['flag'] = null;
-    if (recruit.role === 'flag') {
+    let flag = taken;
+    if (flag) this.setFlying(flag, 1);
+    else if (recruit.role === 'flag') {
       const design = this.flags.get(`${nation} ${recruit.regiment % FLAGS[nation].length}`)!;
       flag = { mesh: design.mesh, slot: design.used++ };
       design.mesh.count = design.used;
@@ -264,8 +282,27 @@ export class Army {
       recruit, nation, squad, slot, flag, x: NaN, y: 0, z: 0, heading: 0, toX: 0, toZ: 0, toHeading: 0, pose: 'march',
       routing: false, atWill: false, kneeling: false, covering: false, visible: false, weights: new Float32Array(BLENDED),
       horse: squad.horse && { weights: new Float32Array(HORSE_WEIGHTS), motion: { cycle: (recruit.id * 0.37) % 1, rise: 0, pitch: 0 } }, flagTurn: NaN, stride: recruit.id * 1.7, speed: 0,
-      deadFor: null, fall: null, horseAt: null, settled: false, recoil: 0, rolled: 0, loading: 0, lifted: 0, kick: 0,
+      deadFor: null, fall: null, horseAt: null, settled: false, recoil: 0, rolled: 0, loading: 0, lifted: 0, kick: 0, ducking: 0, bow: 0, runaway: null,
     });
+  }
+
+  /** A soldier takes the flag from the ground where its bearer fell, and is dressed as the bearer from now on. */
+  raiseFlag(by: number, from: number, nations: Record<Side, Nation>) {
+    const man = this.figures.get(by), fallen = this.figures.get(from);
+    if (!man || man.deadFor !== null || man.recruit.role === 'flag') return;
+    man.visible = false;
+    this.place(man); // clears his old figure away
+    this.enlist({ ...man.recruit, role: 'flag' }, nations, fallen?.flag);
+    if (fallen) fallen.flag = null;
+    const { x, y, z, heading, toX, toZ, toHeading, stride, speed } = man;
+    Object.assign(this.figures.get(by)!, { x, y, z, heading, toX, toZ, toHeading, stride, speed });
+  }
+
+  /** Men on foot duck when a cannonball strikes close by. */
+  flinch(x: number, z: number) {
+    for (const f of this.figures.values()) {
+      if (f.deadFor === null && !f.horse && f.recruit.role !== 'gun' && Math.hypot(f.x - x, f.z - z) < FLINCH.reach) f.ducking = FLINCH.seconds * (0.7 + Math.random() * 0.7);
+    }
   }
 
   report(men: Sighting[]) {
@@ -282,6 +319,9 @@ export class Army {
     if (!figure || Number.isNaN(figure.x)) return undefined;
     figure.deadFor = 0;
     figure.fall = startFall(figure, blowTo(figure), figure.squad.horse !== null);
+    if (figure.horse && Math.random() < RUNAWAY.chance) {
+      figure.runaway = { x: figure.x, z: figure.z, heading: figure.heading + (Math.random() - 0.5) * 3, speed: figure.speed, seconds: 0, gone: false };
+    }
     figure.horseAt = { x: figure.x, z: figure.z };
     figure.visible = true;
     return figure;
@@ -340,7 +380,8 @@ export class Army {
     if (f.deadFor !== null) {
       f.deadFor += dt;
       const done = f.squad.horse ? HORSE_FALL_SECONDS + HORSE_LIES_SECONDS + HORSE_SINKS_SECONDS : 0;
-      if (f.deadFor > Math.max(done, SETTLE_SECONDS) + 0.4) f.settled = true;
+      if (f.runaway) bolt(f.runaway, dt);
+      if (f.deadFor > Math.max(done, SETTLE_SECONDS) + 0.4 && (!f.runaway || f.runaway.gone)) f.settled = true;
       if (f.fall && f.deadFor < SETTLE_SECONDS) for (let step = 0; step < 3; step++) tumble(f, f.fall, dt / 3);
     } else {
       if (this.victor && f.recruit.side !== this.victor && f.recruit.role !== 'gun') runHome(f, dt);
@@ -360,10 +401,13 @@ export class Army {
     if (cheers && !f.horse) f.y += Math.max(0, cheer) * 0.14;
     f.recoil *= Math.exp(-dt * 1.5); // the crew rolls it slowly back into place
     f.kick = Math.max(0, f.kick - dt);
+    f.ducking = Math.max(0, f.ducking - dt);
+    f.bow += ((f.pose === 'stumble' ? TRIPPED_BOW : f.ducking > 0 ? FLINCH.bow : 0) - f.bow) * (1 - Math.exp(-dt * 11));
     if (f.recruit.role === 'gun') f.lifted += ((f.speed > 0.4 ? 1 : 0) - f.lifted) * (1 - Math.exp(-dt * 5));
 
     if (f.horse) {
       if (f.deadFor === null) ride(f.horse.motion, f.horse.weights, f.speed, dt, wind.time.value, f.recruit.id);
+      else if (f.runaway) ride(f.horse.motion, f.horse.weights, f.runaway.speed, dt, wind.time.value, f.recruit.id);
       else if (!f.settled) collapse(f.horse.weights, f.recruit.id, 1 - Math.exp(-dt * 5));
     }
     if (f.flag && f.deadFor === null) this.turnFlag(f, dt);
@@ -375,6 +419,7 @@ export class Army {
       : f.kick > 0 ? AIM : f.pose === 'empty' ? READY : f.pose === 'reload' ? loadingStep(f) : poseSlot(f.pose as FigurePose));
     const ramming = pose === RAM_UP ? 0.5 + 0.5 * Math.cos(((f.loading - RAM_AT) / RAM_STROKE) * Math.PI * 2) : 0; // 1 with the rod drawn up
     const kicked = f.deadFor === null && f.kick > 0 ? Math.sin(Math.min(1, (KICK_SECONDS - f.kick) / 0.1) * Math.PI / 2) * (f.kick / KICK_SECONDS) : 0;
+    const crouch = f.ducking > 0 && isMusketeer(f.recruit.type) && !f.flag && !f.kneeling && f.speed < 0.4 ? FLINCH.crouch : 0;
     const blend = 1 - Math.exp(-dt * 9);
     for (let i = 0; i < BLENDED; i++) {
       if (f.fall) {
@@ -393,7 +438,7 @@ export class Army {
       else if (f.kick > 0 && f.deadFor === null && !f.kneeling) f.weights[i] = i === KICK ? kicked : i === AIM ? 1 - kicked : 0;
       else {
         const goal = pose === RAM_UP ? (i === RAM_UP ? ramming : i === RAM_DOWN ? 1 - ramming : 0) : i === pose ? 1 : f.flag ? tiltOf(f.recruit.id, i) : 0;
-        f.weights[i] += (goal - f.weights[i]) * (pose === RAM_UP ? 1 - Math.exp(-dt * 18) : blend);
+        f.weights[i] += (goal * (1 - crouch) + (i === KNEEL ? crouch : 0) - f.weights[i]) * (pose === RAM_UP ? 1 - Math.exp(-dt * 18) : blend);
       }
     }
   }
@@ -421,7 +466,7 @@ export class Army {
       position.y += f.horse ? f.horse.motion.rise : Math.abs(Math.cos(f.stride)) * moving * 0.035;
       // A man leans into a run. A horse rocks with the gallop and tilts with the slope.
       const fx = Math.sin(f.heading) * 0.7, fz = Math.cos(f.heading) * 0.7;
-      const pitch = f.horse ? f.horse.motion.pitch + Math.atan2(groundHeight(f.x - fx, f.z - fz) - groundHeight(f.x + fx, f.z + fz), 1.4) : f.recruit.role === 'gun' ? f.lifted * TRAIL_UP : f.speed * 0.012;
+      const pitch = f.horse ? f.horse.motion.pitch + Math.atan2(groundHeight(f.x - fx, f.z - fz) - groundHeight(f.x + fx, f.z + fz), 1.4) : f.recruit.role === 'gun' ? f.lifted * TRAIL_UP : f.speed * 0.012 + f.bow;
       turn.multiply(tip.setFromAxisAngle(SIDEWAYS, pitch));
       matrix.compose(position, turn, scale.setScalar(size));
       if (f.squad.wheels) this.placeWheels(f, f.squad.wheels);
@@ -430,7 +475,8 @@ export class Army {
         matrix.multiply(IN_SADDLE);
       }
     } else {
-      if (horse) this.placeFallenHorse(f, horse, size);
+      if (horse && f.runaway) this.placeRunaway(f, f.runaway, horse, size);
+      else if (horse) this.placeFallenHorse(f, horse, size);
       const fall = f.fall!;
       fallen = Math.min(1, fall.tilt / (Math.PI / 2));
       turn.setFromAxisAngle(toppling.set(fall.z, 0, -fall.x), fall.tilt).multiply(tip.setFromAxisAngle(UP, f.heading + fall.roll));
@@ -449,6 +495,12 @@ export class Army {
     WHEELS.forEach((at, i) => {
       wheels.mesh.setMatrixAt(f.slot * WHEELS.length + i, wheelMatrix.compose(wheelAt.fromArray(at), tip, ONE).premultiply(matrix));
     });
+  }
+
+  private placeRunaway(f: Figure, { x, z, heading, gone }: Runaway, horse: Model, size: number) {
+    const { rise, pitch } = f.horse!.motion;
+    turn.setFromAxisAngle(UP, heading).multiply(tip.setFromAxisAngle(SIDEWAYS, pitch));
+    horse.mesh.setMatrixAt(f.slot, horseMatrix.compose(position.set(x, groundHeight(x, z) + rise, z), turn, scale.setScalar(gone ? 0 : size)));
   }
 
   /** The horse goes down on its side, lies a moment, then sinks slowly out of sight. */

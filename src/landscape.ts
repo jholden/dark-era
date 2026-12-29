@@ -12,6 +12,8 @@ const DRY_TUFTS = 3500; // what pokes through the snow
 
 let current = groundOf('forest');
 export const groundHeight = (x: number, z: number) => current.height(x, z);
+/** Whether a horse galloping loose can pass here. */
+export const isOpen = (p: { x: number; z: number }) => current.outside(p, 0.9) === p && !current.trunkAt(p);
 export const setGround = (ground: Ground) => { current = ground; };
 
 const sway = (stiffness: string, amount: number) => `

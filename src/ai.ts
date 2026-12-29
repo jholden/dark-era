@@ -77,13 +77,13 @@ export function commandArmy(battle: Battle, side: Side, difficulty: Difficulty =
     if (group.men.some((s) => s.chase !== null)) continue;
     const cavalryNear = enemies.some((e) => isMounted(e.type) && distance(e.at, group.at) < skill.squareAt);
     const away = target ? distance(target.at, group.at) : Infinity;
+    const guns = group.men.filter(hasGun);
     if (isMusketeer(group.type) && cavalryNear !== (group.formation === 'square')) {
       give({ kind: 'form', formation: cavalryNear ? 'square' : 'line' });
     } else if (target && skill.bayonets && isMusketeer(group.type) && group.type !== 'riflemen' && away < BAYONET_DISTANCE && !cavalryNear && target.men.length < group.men.length * 0.8) {
       give({ kind: 'charge' });
-    } else if (target && away <= STATS[group.type].range * 0.75) {
+    } else if (target && away <= STATS[group.type].range * 0.75 && hasClearShot(battle, guns, target)) {
       // Halt an advance once in range, then work through the drill one step at a time.
-      const guns = group.men.filter(hasGun);
       const most = (test: (s: Soldier) => boolean) => guns.filter(test).length > guns.length / 2;
       if (group.formation === 'square' && moving) continue;
       if (most((s) => s.wanted === 'march')) give({ kind: 'ready' });
@@ -91,7 +91,8 @@ export function commandArmy(battle: Battle, side: Side, difficulty: Difficulty =
       else if (most((s) => !s.loaded && s.reloadLeft === 0)) give({ kind: 'reload' });
       else if (most((s) => s.wanted === 'ready' && s.loaded)) give({ kind: 'aim' });
     } else if (!moving) {
-      if (target) {
+      if (target && away <= STATS[group.type].range * 0.75) give({ kind: 'move', ...target.at }); // around whatever is in the way
+      else if (target) {
         give({ kind: 'attack', regiment: target.id });
         give({ kind: 'atWill', on: false }); // it works through the drill itself, as fast as its skill allows
       } else give({ kind: 'move', ...advancePoint(battle, side, group, army, infantry) });
@@ -132,6 +133,9 @@ function commandGeneral(general: Group, army: Group[], infantry: Group[], enemie
   }
   if (distance(leader, post) > 6 && (!leader.goal || distance(leader.goal, post) > 8)) give({ kind: 'move', ...post });
 }
+
+/** Whether enough of these men can shoot at the target without a building in the way. */
+const hasClearShot = (battle: Battle, guns: Soldier[], target: Group) => guns.filter((s) => !battle.ground.isBlocked(s, target.at)).length >= guns.length / 3;
 
 function pickTarget(battle: Battle, skill: Skill, group: Group, enemies: Group[], infantry: Group[]): Group | null {
   if (!isMounted(group.type)) return nearest(group.at, enemies);

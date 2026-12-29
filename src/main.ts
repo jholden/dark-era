@@ -76,6 +76,7 @@ socket.onmessage = (event) => {
     field.show(battle, side, nations);
     const flagsLost = field.flagsLost(battle.deaths, side);
     if (flagsLost && !battle.winner) announce(flagsLost > 1 ? `You have lost ${flagsLost} flag bearers` : 'You have lost a flag bearer');
+    else if (battle.flags.some(({ by }) => field.isMine(by, side)) && !battle.winner) announce('Your flag is flying again');
     const you = field.leader(side);
     if (justStarted && you) {
       field.lookAt(you, 26);

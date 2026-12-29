@@ -1,7 +1,7 @@
 import type { Difficulty } from './ai';
 import type { MapId } from './battlefields';
 import type { Point } from './map';
-import type { Command, Loadout, Role, Shot, Side, Soldier, UnitType } from './sim';
+import { isDown, type Command, type Events, type Loadout, type Role, type Shot, type Side, type Soldier, type UnitType } from './sim';
 
 export const NATIONS = {
   france: { name: 'France', language: 'fr' }, britain: { name: 'Britain', language: 'en' }, prussia: { name: 'Prussia', language: 'de' },
@@ -12,7 +12,7 @@ export type Nation = keyof typeof NATIONS;
 /** What never changes about a man. Sent once, the first time a player sees him. */
 export interface Recruit { id: number; side: Side; type: UnitType; role: Role; regiment: number; height: number }
 
-export const POSES = ['march', 'ready', 'aim', 'reload', 'empty', 'strike', 'charge', 'haul', 'lift', 'wheel', 'trail'] as const;
+export const POSES = ['march', 'ready', 'aim', 'reload', 'empty', 'strike', 'charge', 'haul', 'lift', 'wheel', 'trail', 'stumble'] as const;
 export type Pose = (typeof POSES)[number];
 /** id, x, z, heading, index into POSES, 1 if running away, 1 if firing at will, his duty in a square (see squareDuty) */
 export type Sighting = [number, number, number, number, number, number, number, number];
@@ -23,6 +23,7 @@ export interface BattleView {
   shots: Shot[];
   deaths: number[];
   clashes: Point[];
+  flags: Events['flags'];
   countdown: number;
   time: number;
   health: number; // your general's, from 0 to 1
@@ -48,6 +49,7 @@ export type ServerMessage =
 
 export function poseOf(s: Soldier): Pose {
   if (s.striking > 0) return 'strike';
+  if (isDown(s)) return 'stumble';
   if (s.charging) return 'charge';
   if (s.role === 'crew' && s.serves !== null && s.task) return s.task === 'ram' ? 'reload' : s.task;
   if (s.reloadLeft > 0 && !s.goal) return 'reload';

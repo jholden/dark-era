@@ -44,10 +44,12 @@ export interface Soldier extends Point {
   reloadLeft: number; // seconds until he has finished loading, once he has begun
   strikeLeft: number;
   striking: number; // seconds left of the strike animation
+  stumble: number; // seconds left of tripping over his feet and catching up again
+  fatigue: number; // from 0 to 1
   heard: { at: number; changes: Partial<Soldier> } | null; // an order that he is about to act on
 }
 
-export interface Regiment { id: number; side: Side; type: UnitType; size: number; morale: number; routing: boolean; calmFor: number }
+export interface Regiment { id: number; side: Side; type: UnitType; size: number; morale: number; routing: boolean; calmFor: number; lostFlag: boolean }
 
 /** Orders that carry no details. */
 export const PLAIN_ORDERS = ['stop', 'ready', 'aim', 'fire', 'reload', 'charge', 'reinforce'] as const;
@@ -59,10 +61,11 @@ export type Command =
   | { kind: (typeof PLAIN_ORDERS)[number] };
 
 export interface Shot { from: number; kind: 'musket' | 'cannon' | 'canister'; x: number; z: number; heading: number; reach: number }
-export interface Events { shots: Shot[]; deaths: number[]; clashes: Point[] }
+export interface Events { shots: Shot[]; deaths: number[]; clashes: Point[]; flags: { by: number; from: number }[] } // flags: who took one up, and which fallen man had it
 
 export interface Battle {
   soldiers: Soldier[];
+  fallenFlags: (Point & { from: number; regiment: number; at: number })[]; // lying on the ground, and when someone notices
   regiments: Map<number, Regiment>;
   /** Ids of the enemies each side can see right now. */
   seen: Record<Side, Set<number>>;
@@ -138,6 +141,13 @@ const WOODS_COVER = 0.6; // share of shots that still hit a man among the trees
 /** Speed while wading a ford or crossing a marsh. */
 const SOFT_GROUND = { ford: { foot: 0.5, horse: 0.65, gun: 0.4 }, marsh: { foot: 0.6, horse: 0.4, gun: 0.3 } };
 const WOODS_RIDING = 0.55, WOODS_HAULING = 0.6; // speed of horses and guns among the trees
+/** Small human failings. All of them are mild, and both armies have the same. */
+const MISFIRE = { dry: 0.03, snow: 0.06 }; // chance that a musket only clicks
+const LOADING_PACE = { least: 0.87, spread: 0.26, fear: 0.25 }; // quick and slow hands, and how much a shaken legion fumbles
+const SWAY = 0.1; // how much a marching line bends
+const STUMBLE = { chance: 0.004, badGround: 4, steep: 0.9, down: 0.7, catchUp: 2, hurry: 1.3 }; // chance each second on foot
+const TIRED = { after: 15, rested: 30, speed: 0.18, aim: 0.18 }; // seconds, then the share lost when worn out
+const FLAG_RAISED = { notice: 1.5, reach: 25, morale: 15 }; // the legion's heart lifts when its flag flies again
 const RALLY_MORALE = 45;
 const RALLY_DISTANCE = 30;
 const CHARGE_SPEED = { foot: 1.6, horse: 1.35 };
@@ -169,7 +179,7 @@ const DEPLOYMENT: { types: SlotType[]; abreast: number; width: number; depth: nu
 
 export function emptyBattle(seed = 1, map: MapId = 'forest', mapSeed?: number): Battle {
   return {
-    soldiers: [], regiments: new Map(), seen: { west: new Set(), east: new Set() }, ground: groundOf(map, mapSeed),
+    soldiers: [], fallenFlags: [], regiments: new Map(), seen: { west: new Set(), east: new Set() }, ground: groundOf(map, mapSeed),
     reserves: { west: [], east: [] }, countdown: 0, time: 0, leaders: {}, winner: null, reason: '', random: randomFrom(seed),
   };
 }
@@ -229,7 +239,7 @@ export function addRegiment(
 ): Soldier[] {
   const id = battle.regiments.size + 1;
   const size = STATS[type].men + 1;
-  battle.regiments.set(id, { id, side, type, size, morale: 100, routing: false, calmFor: 99 });
+  battle.regiments.set(id, { id, side, type, size, morale: 100, routing: false, calmFor: 99, lostFlag: false });
   const roles: Role[] = [
     ...Array.from({ length: type === 'artillery' ? GUNS_PER_BATTERY : 0 }, (): Role => 'gun'),
     ...(type === 'general' ? ['leader' as const] : []),
@@ -243,7 +253,7 @@ export function addRegiment(
     pace: role === 'gun' ? 1 : 0.88 + battle.random() * 0.24,
     hp: role === 'leader' ? LEADER_HP : STATS[type].hp, formation: 'line', rank: 0, goal: null, chase: null, attacking: false, charging: false, route: null, arriving: false, momentum: 0, serves: null, task: null,
     drill: 'march', wanted: 'march', stageLeft: 0, fireIn: null, atWill: false,
-    loaded: true, reloadLeft: 0, strikeLeft: 0, striking: 0, heard: null,
+    loaded: true, reloadLeft: 0, strikeLeft: 0, striking: 0, stumble: 0, fatigue: 0, heard: null,
   }));
   men.forEach((s, i) => { s.id += i; });
   const guns = men.filter((s) => s.role === 'gun');
@@ -369,7 +379,7 @@ function drill(battle: Battle, men: Soldier[], step: 'ready' | 'aim' | 'fire' | 
       if (s.loaded || s.reloadLeft > 0) continue;
       s.goal = null;
       s.wanted = 'ready';
-      s.reloadLeft = STATS[s.type].reload;
+      s.reloadLeft = loadingTime(battle, s);
     }
   } else if (step === 'aim') {
     for (const s of men) if (s.wanted === 'ready') s.wanted = 'aim';
@@ -542,7 +552,7 @@ function arrange(men: Soldier[], center: Point, heading: number, formation: Form
 // --- Advancing time
 
 export function step(battle: Battle, dt: number): Events {
-  const events: Events = { shots: [], deaths: [], clashes: [] };
+  const events: Events = { shots: [], deaths: [], clashes: [], flags: [] };
   if (battle.winner) return events;
   if (battle.countdown > 0) {
     battle.countdown = Math.max(0, battle.countdown - dt);
@@ -558,10 +568,13 @@ export function step(battle: Battle, dt: number): Events {
   attend(battle, false);
   const targets = enemiesByRegiment(battle);
   const bands = playingBands(battle);
+  const flagSeekers = sendForFlags(battle);
   for (const s of battle.soldiers) {
     if (s.arriving && Math.abs(s.x) < MAP.halfWidth - 2 && Math.abs(s.z) < MAP.halfDepth - 2) s.arriving = false;
     s.strikeLeft = Math.max(0, s.strikeLeft - dt);
     s.striking = Math.max(0, s.striking - dt);
+    s.stumble = Math.max(0, s.stumble - dt);
+    s.fatigue = Math.max(0, Math.min(1, s.fatigue + (s.charging ? dt / TIRED.after : -dt / TIRED.rested)));
     actOnOrder(battle, s);
     if (isRouting(battle, s)) {
       if (s.role !== 'gun') walk(battle, s, { x: homeEdge(s.side), z: s.z }, dt, FLEEING_SPEED);
@@ -571,13 +584,17 @@ export function step(battle: Battle, dt: number): Events {
       if (!isMounted(s.type)) continue; // foot soldiers stand and fight
     }
     if (guardGeneral(battle, s, grid, dt)) continue;
-    if (s.chase !== null) charge(battle, s, grid, targets, dt);
+    const flag = flagSeekers.get(s);
+    if (flag) fetchFlag(battle, s, flag, dt, events);
+    else if (s.chase !== null) charge(battle, s, grid, targets, dt);
     else if ((!s.goal || s.attacking) && survive(battle, s, grid, dt)) continue;
     else if (s.goal) {
       const shape = isMusketeer(s.type) ? FORMATION_SPEED[s.formation] : 1;
       const pull = s.role === 'gun' ? Math.max(0.2, crewOf(battle, s).length / 4) : 1;
       const music = !isMounted(s.type) && hearsBand(s, bands) ? BAND_MARCH : 1;
-      if (walk(battle, s, s.goal, dt, shape * pull * music)) {
+      // Neighbors drift together, so a marching line bends instead of falling apart.
+      const sway = s.role === 'gun' || s.role === 'crew' ? 1 : 1 + SWAY * Math.sin(s.x * 0.3 + s.z * 0.21 + battle.time * 0.9 + s.regiment);
+      if (walk(battle, s, s.goal, dt, shape * pull * music * sway)) {
         s.heading = s.goal.heading;
         s.goal = null;
       }
@@ -591,19 +608,47 @@ export function step(battle: Battle, dt: number): Events {
     if (s.hp > 0 || s.role === 'gun') continue;
     byId.delete(s.id);
     events.deaths.push(s.id);
-    if (s.role === 'flag') {
+    const legion = battle.regiments.get(s.regiment)!;
+    if (s.role === 'flag' && !legion.lostFlag) { // only the first time comes as a shock
+      legion.lostFlag = true;
       for (const r of battle.regiments.values()) if (r.side === s.side && r.type !== 'general') r.morale -= r.id === s.regiment ? FLAG_LOST.own : FLAG_LOST.others;
     }
-    const regiment = battle.regiments.get(s.regiment)!;
-    if (regiment.type === 'general') continue; // his guards never run
-    regiment.morale -= (145 / regiment.size) * (hearsBand(s, bands) ? BAND_STEADY : 1);
-    regiment.calmFor = 0;
+    if (s.role === 'flag') battle.fallenFlags.push({ x: s.x, z: s.z, from: s.id, regiment: s.regiment, at: battle.time + FLAG_RAISED.notice });
+    if (legion.type === 'general') continue; // his guards never run
+    legion.morale -= (145 / legion.size) * (hearsBand(s, bands) ? BAND_STEADY : 1);
+    legion.calmFor = 0;
     hearten(battle, s);
   }
   battle.soldiers = battle.soldiers.filter((s) => byId.has(s.id) && !(s.role !== 'gun' && isRouting(battle, s) && Math.abs(s.x) >= MAP.halfWidth - 0.5));
   updateSight(battle);
   updateVictory(battle);
   return events;
+}
+
+/** For each fallen flag, the man of its legion who goes to pick it up. Gunners and bandsmen have their hands full. */
+function sendForFlags(battle: Battle): Map<Soldier, Battle['fallenFlags'][number]> {
+  const seekers = new Map<Soldier, Battle['fallenFlags'][number]>();
+  battle.fallenFlags = battle.fallenFlags.filter((flag) => !battle.regiments.get(flag.regiment)!.routing);
+  for (const flag of battle.fallenFlags) {
+    if (battle.time < flag.at) continue;
+    const man = closest(flag, battle.soldiers.filter((s) => s.regiment === flag.regiment && s.role === 'soldier' && distance(s, flag) < FLAG_RAISED.reach));
+    if (man) seekers.set(man, flag);
+  }
+  return seekers;
+}
+function fetchFlag(battle: Battle, s: Soldier, flag: Battle['fallenFlags'][number], dt: number, events: Events) {
+  if (distance(s, flag) > 1.2 && !walk(battle, s, flag, dt, CHARGE_SPEED.foot)) return;
+  battle.fallenFlags = battle.fallenFlags.filter((f) => f !== flag);
+  Object.assign(s, { role: 'flag', drill: 'march', wanted: 'march', fireIn: null, atWill: false, loaded: true, reloadLeft: 0 } satisfies Partial<Soldier>);
+  const regiment = battle.regiments.get(s.regiment)!;
+  regiment.morale = Math.min(100, regiment.morale + FLAG_RAISED.morale);
+  events.flags.push({ by: s.id, from: flag.from });
+}
+
+/** How long this man takes to load this time. */
+function loadingTime(battle: Battle, s: Soldier): number {
+  const fear = 1 - battle.regiments.get(s.regiment)!.morale / 100;
+  return STATS[s.type].reload * (LOADING_PACE.least + battle.random() * LOADING_PACE.spread) * (1 + LOADING_PACE.fear * fear);
 }
 
 function workGun(battle: Battle, s: Soldier, dt: number, wound: (s: Soldier) => void, events: Events) {
@@ -622,7 +667,7 @@ function workGun(battle: Battle, s: Soldier, dt: number, wound: (s: Soldier) => 
     return;
   }
   if (!s.loaded) {
-    if (s.atWill) s.reloadLeft = STATS[s.type].reload; // otherwise he waits for the order
+    if (s.atWill) s.reloadLeft = loadingTime(battle, s); // otherwise he waits for the order
     return;
   }
   const now = DRILL_ORDER.indexOf(s.drill);
@@ -635,6 +680,12 @@ function workGun(battle: Battle, s: Soldier, dt: number, wound: (s: Soldier) => 
   if (s.drill !== 'aim' || s.fireIn === null) return;
   s.fireIn -= dt;
   if (s.fireIn > 0) return;
+  if (s.role !== 'gun' && battle.random() < (battle.ground.spec.snowy ? MISFIRE.snow : MISFIRE.dry)) {
+    // Only a click. He is still loaded, and tries again with the next volley.
+    s.fireIn = null;
+    s.drill = s.wanted = 'ready';
+    return;
+  }
 
   const target = findTarget(battle, s);
   if (target) s.heading = headingTo(s, target);
@@ -642,7 +693,7 @@ function workGun(battle: Battle, s: Soldier, dt: number, wound: (s: Soldier) => 
   else {
     const d = target ? distance(s, target) : STATS[s.type].range;
     const { hit, lost } = MARKSMANSHIP[s.type as Musketeer];
-    if (target && battle.random() < hit * (1 - lost * (d / STATS[s.type].range)) * aimAt(battle, s, target)) wound(target);
+    if (target && battle.random() < hit * (1 - lost * (d / STATS[s.type].range)) * (1 - TIRED.aim * s.fatigue) * aimAt(battle, s, target)) wound(target);
     events.shots.push({ from: s.id, kind: 'musket', x: s.x, z: s.z, heading: s.heading, reach: d });
   }
   s.fireIn = null;
@@ -866,11 +917,16 @@ function nextStop(battle: Battle, s: Soldier, end: Point, room: number): Point {
   return next;
 }
 const elbowRoom = (s: Soldier) => (s.role === 'gun' ? ELBOW_ROOM.gun : isMounted(s.type) ? ELBOW_ROOM.horse : ELBOW_ROOM.foot);
+/** Whether he has tripped and isn't back on his feet yet. */
+export const isDown = (s: Soldier) => s.stumble > STUMBLE.catchUp;
 /** Takes a man one step toward `place`, around anything in his way. Returns whether he has arrived. */
 function walk(battle: Battle, s: Soldier, place: Point, dt: number, multiplier: number): boolean {
+  if (isDown(s)) return false;
   const room = elbowRoom(s), end = battle.ground.outside(place, room), to = nextStop(battle, s, end, room);
   const remaining = distance(s, to);
-  const stride = STATS[s.role === 'crew' ? 'infantry' : s.type].speed * s.pace * multiplier * going(battle, s, to, remaining) * dt;
+  const ease = going(battle, s, to, remaining), hurry = s.stumble > 0 ? STUMBLE.hurry : 1;
+  const stride = STATS[s.role === 'crew' ? 'infantry' : s.type].speed * s.pace * multiplier * ease * hurry * (1 - TIRED.speed * s.fatigue) * dt;
+  if (!isMounted(s.type) && s.type !== 'artillery' && s.stumble === 0 && battle.random() < STUMBLE.chance * (ease < STUMBLE.steep ? STUMBLE.badGround : 1) * dt) s.stumble = STUMBLE.down + STUMBLE.catchUp;
   if (remaining <= stride) {
     s.x = to.x;
     s.z = to.z;

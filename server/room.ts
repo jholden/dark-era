@@ -8,7 +8,7 @@ import {
   type Battle, type Command, type Events, type Loadout, type Side,
 } from '../src/sim';
 
-const QUIET: Events = { shots: [], deaths: [], clashes: [] };
+const QUIET: Events = { shots: [], deaths: [], clashes: [], flags: [] };
 
 interface Player {
   socket: WebSocket | null; // null for the computer
@@ -184,6 +184,7 @@ function viewFor(battle: Battle, player: Player, events: Events): BattleView {
       .map((shot) => ({ ...shot, x: round(shot.x), z: round(shot.z), heading: round(shot.heading), reach: round(shot.reach) })),
     deaths: events.deaths.filter((id) => player.introduced.has(id)),
     clashes: events.clashes.slice(0, 6),
+    flags: events.flags.filter(({ by }) => player.introduced.has(by)),
     countdown: battle.countdown, time: battle.time, health: Math.max(0, battle.leaders[player.side]!.hp) / LEADER_HP,
     morale: armyMorale(battle, player.side), reserves: battle.reserves[player.side].length, winner: battle.winner, reason: battle.reason,
   };

@@ -229,6 +229,7 @@ export class Field {
   show(view: BattleView, side: Side, nations: Record<Side, Nation>) {
     this.side = side;
     for (const recruit of view.recruits) this.army.enlist(recruit, nations);
+    for (const { by, from } of view.flags) this.army.raiseFlag(by, from, nations);
     const before = new Map(this.mine(side).map((f) => [f.recruit.id, f.pose]));
     this.army.report(view.men);
     this.lookout = view.winner ? 'everywhere' : side;
@@ -250,6 +251,7 @@ export class Field {
         this.sound.gunshot('cannon', shot.x, shot.z);
       } else if (cannon) {
         const x = shot.x + Math.sin(shot.heading) * shot.reach, z = shot.z + Math.cos(shot.heading) * shot.reach;
+        this.army.flinch(x, z);
         this.smoke.cannonball(muzzle, new THREE.Vector3(x, groundHeight(x, z) + 0.3, z));
         this.sound.gunshot('cannon', shot.x, shot.z);
       } else this.sound.gunshot(shooter?.recruit.type === 'riflemen' ? 'rifle' : 'musket', shot.x, shot.z);
@@ -375,6 +377,8 @@ export class Field {
   flagsLost(deaths: number[], side: Side): number {
     return deaths.filter((id) => { const r = this.army.figures.get(id)?.recruit; return r?.side === side && r.role === 'flag'; }).length;
   }
+
+  isMine(id: number, side: Side): boolean { return this.army.figures.get(id)?.recruit.side === side; }
 
   figureAt(screenX: number, screenY: number): Figure | null {
     const unit = innerHeight / (2 * Math.tan(THREE.MathUtils.degToRad(FIELD_OF_VIEW) / 2) * this.zoom); // pixels per map unit
