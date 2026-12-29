@@ -1,6 +1,6 @@
 // Draws and animates every man, horse, gun and flag. The fallen stay where they drop.
 import * as THREE from 'three';
-import { FIGURE_POSES, FLAG_TOP, LOOKS, SADDLE, isRider, sculptFigure, sculptGun, sculptHorse, type FigureKind } from './figures';
+import { DEATH_POSES, FIGURE_POSES, FLAG_TOP, LOOKS, SADDLE, isRider, sculptFigure, sculptGun, sculptHorse, type FigureKind } from './figures';
 import { FLAGS, makeFlagMesh, wind } from './flags';
 import type { FogOfWar } from './fog';
 import { groundHeight, selectionRing } from './landscape';
@@ -11,13 +11,16 @@ import { isMounted, type Side } from './sim';
 const CAPACITY = 210; // men who share one look
 const FEW = 110;
 const FAR_DETAIL = 0.42;
-const FALL_SECONDS = 0.75;
+const GRAVITY = 13;
+const BODY_LENGTH = 1.75;
+const SETTLE_SECONDS = 3;
 const HORSE_FALL_SECONDS = 1.1;
 const HORSE_LIES_SECONDS = 2.5; // before it starts to sink
 const HORSE_SINKS_SECONDS = 12;
 const BLENDED = FIGURE_POSES.length - 1;
 const poseSlot = (pose: (typeof FIGURE_POSES)[number]) => FIGURE_POSES.indexOf(pose) - 1; // -1 is the base pose
-const LEFT = poseSlot('strideLeft'), RIGHT = poseSlot('strideRight'), FALLEN = poseSlot('fallen');
+const LEFT = poseSlot('strideLeft'), RIGHT = poseSlot('strideRight');
+const DEATHS = DEATH_POSES.map(poseSlot);
 const AIM = poseSlot('aim'), KICK = poseSlot('kick');
 const KICK_SECONDS = 0.45;
 const HAIR_COLORS = [0x1c1512, 0x3a2416, 0x5a3a20, 0x8a5a2c, 0xa8803f, 0x8c3f1c, 0x77706a].map((c) => new THREE.Color(c));
@@ -38,11 +41,67 @@ export interface Figure {
   stride: number;
   speed: number;
   deadFor: number | null;
-  fallBack: number; // 1 falls backward, -1 forward
+  fall: Fall | null;
+  horseAt: { x: number; z: number } | null; // where his horse went down
   settled: boolean;
   recoil: number; // a gun rolling back
   kick: number; // seconds left of a musket's kick
   flag: { mesh: THREE.InstancedMesh; slot: number } | null;
+}
+/** The blow that killed a man: which way it pushed him, and how hard it threw him up. */
+export interface Blow { x: number; z: number; up: number }
+/** A body tumbling under its own weight. */
+interface Fall {
+  x: number; z: number; // which way he topples
+  vx: number; vz: number; vy: number; lift: number; // his slide along the ground and height above it
+  tilt: number; tiltSpeed: number; // from standing (0) to flat (a quarter turn)
+  roll: number; rollSpeed: number; // turning about his own length
+  limbs: number[]; // how much of each death pose he ends in
+  flail: number; // makes his limbs move differently from the next man's
+  side: number; // which side his horse goes down on
+}
+function startFall(f: { heading: number; recruit: Recruit }, blow: Blow | null, mounted: boolean): Fall {
+  const random = (from: number, to: number) => from + Math.random() * (to - from);
+  // Mostly the way he was pushed, but knees buckle and men spin, so it can end up anywhere.
+  const angle = blow ? Math.atan2(blow.x, blow.z) + random(-1, 1) * random(0.3, 1.5) : random(0, Math.PI * 2);
+  const force = blow ? Math.hypot(blow.x, blow.z) : random(0.3, 1.1);
+  const side = Math.random() < 0.5 ? -1 : 1;
+  const thrown = mounted ? random(1.7, 2.8) * side : 0; // clear of the horse, which goes down the other way
+  const limbs = DEATH_POSES.map(() => Math.random() ** 3);
+  const total = limbs.reduce((sum, w) => sum + w, 0);
+  return {
+    x: Math.sin(angle), z: Math.cos(angle),
+    vx: Math.sin(angle) * force + Math.cos(f.heading) * thrown, vz: Math.cos(angle) * force - Math.sin(f.heading) * thrown,
+    vy: (blow?.up ?? 0) + (mounted ? 1.4 : 0), lift: mounted ? SADDLE * f.recruit.height : 0,
+    tilt: 0.04, tiltSpeed: random(0.3, 1.5) + force * 0.35,
+    roll: 0, rollSpeed: random(-3.2, 3.2) * (1 + (blow?.up ?? 0) * 0.35),
+    limbs: limbs.map((w) => w / total), flail: random(0, 100), side,
+  };
+}
+function tumble(f: Figure, fall: Fall, dt: number) {
+  f.x += fall.vx * dt;
+  f.z += fall.vz * dt;
+  fall.vy -= GRAVITY * dt;
+  fall.lift += fall.vy * dt;
+  const grounded = fall.lift <= 0;
+  if (grounded) {
+    fall.lift = 0;
+    fall.vy = fall.vy < -2.5 ? -fall.vy * 0.28 : 0; // a hard landing bounces
+    const grip = Math.exp(-dt * (2 + fall.tilt * 2.6)); // he slides less the more of him touches the ground
+    fall.vx *= grip;
+    fall.vz *= grip;
+  }
+  fall.roll += fall.rollSpeed * dt;
+  fall.rollSpeed *= Math.exp(-dt * (grounded ? 3.2 : 0.4));
+  // Toppling like a felled tree: slow at first, then faster, until he lies along the slope.
+  fall.tiltSpeed += (GRAVITY / BODY_LENGTH) * Math.sin(Math.min(fall.tilt, Math.PI / 2)) * dt;
+  fall.tilt += fall.tiltSpeed * dt;
+  const head = groundHeight(f.x + fall.x * BODY_LENGTH, f.z + fall.z * BODY_LENGTH);
+  const flat = Math.PI / 2 + Math.atan2(groundHeight(f.x, f.z) - head, BODY_LENGTH);
+  if (fall.tilt > flat) {
+    fall.tilt = flat;
+    fall.tiltSpeed = fall.tiltSpeed > 1.2 ? -fall.tiltSpeed * 0.2 : 0;
+  }
 }
 type Kind = FigureKind | 'gun';
 interface Model { mesh: THREE.InstancedMesh; near: THREE.BufferGeometry; far: THREE.BufferGeometry }
@@ -152,7 +211,7 @@ export class Army {
     this.figures.set(recruit.id, {
       recruit, nation, squad, slot, flag, x: NaN, y: 0, z: 0, heading: 0, toX: 0, toZ: 0, toHeading: 0, pose: 'march',
       routing: false, atWill: false, visible: false, weights: new Float32Array(BLENDED), stride: recruit.id * 1.7, speed: 0,
-      deadFor: null, fallBack: recruit.id % 3 ? 1 : -1, settled: false, recoil: 0, kick: 0,
+      deadFor: null, fall: null, horseAt: null, settled: false, recoil: 0, kick: 0,
     });
   }
 
@@ -165,10 +224,12 @@ export class Army {
     }
   }
 
-  kill(id: number): Figure | undefined {
+  kill(id: number, blowTo: (f: Figure) => Blow | null): Figure | undefined {
     const figure = this.figures.get(id);
     if (!figure || Number.isNaN(figure.x)) return undefined;
     figure.deadFor = 0;
+    figure.fall = startFall(figure, blowTo(figure), figure.squad.horse !== null);
+    figure.horseAt = { x: figure.x, z: figure.z };
     figure.visible = true;
     return figure;
   }
@@ -224,8 +285,9 @@ export class Army {
   private move(f: Figure, dt: number) {
     if (f.deadFor !== null) {
       f.deadFor += dt;
-      const done = f.squad.horse ? HORSE_FALL_SECONDS + HORSE_LIES_SECONDS + HORSE_SINKS_SECONDS : FALL_SECONDS;
-      if (f.deadFor > done + 0.4) f.settled = true;
+      const done = f.squad.horse ? HORSE_FALL_SECONDS + HORSE_LIES_SECONDS + HORSE_SINKS_SECONDS : 0;
+      if (f.deadFor > Math.max(done, SETTLE_SECONDS) + 0.4) f.settled = true;
+      if (f.fall && f.deadFor < SETTLE_SECONDS) for (let step = 0; step < 3; step++) tumble(f, f.fall, dt / 3);
     } else {
       const blend = 1 - Math.exp(-dt * 9);
       const dx = (f.toX - f.x) * blend, dz = (f.toZ - f.z) * blend;
@@ -243,11 +305,17 @@ export class Army {
     const moving = f.deadFor === null ? Math.min(1, f.speed / 1.5) : 0;
     const swing = Math.sin(f.stride) * moving;
     // He holds his aim for a moment after firing, while the kick passes, before he starts to reload.
-    const pose = f.deadFor !== null ? FALLEN : f.kick > 0 ? AIM : poseSlot(f.pose);
+    const pose = f.kick > 0 ? AIM : poseSlot(f.pose);
     const kicked = f.deadFor === null && f.kick > 0 ? Math.sin(Math.min(1, (KICK_SECONDS - f.kick) / 0.1) * Math.PI / 2) * (f.kick / KICK_SECONDS) : 0;
     const blend = 1 - Math.exp(-dt * 9);
     for (let i = 0; i < BLENDED; i++) {
-      if (i === LEFT) f.weights[i] = Math.max(0, swing);
+      if (f.fall) {
+        // Limbs flail on the way down, then come to rest in his own mixture of poses.
+        const which = DEATHS.indexOf(i), t = f.deadFor!;
+        const flail = which < 0 ? 0 : Math.sin(t * (9 + which * 2.3) + f.fall.flail * (which + 1)) * 0.4 * Math.exp(-t * 2.4);
+        const goal = which < 0 ? 0 : Math.max(0, f.fall.limbs[which] + flail);
+        f.weights[i] += (goal - f.weights[i]) * (1 - Math.exp(-dt * 7));
+      } else if (i === LEFT) f.weights[i] = Math.max(0, swing);
       else if (i === RIGHT) f.weights[i] = Math.max(0, -swing);
       else if (f.kick > 0 && f.deadFor === null) f.weights[i] = i === KICK ? kicked : i === AIM ? 1 - kicked : 0;
       else f.weights[i] += ((i === pose ? 1 : 0) - f.weights[i]) * blend;
@@ -284,17 +352,10 @@ export class Army {
       }
     } else {
       if (horse) this.placeFallenHorse(f, horse, size);
-      const t = Math.min(1, f.deadFor / FALL_SECONDS);
-      fallen = Math.min(1, t * t * (1 + 0.12 * Math.sin(t * Math.PI))); // speeds up like a real fall
-      turn.setFromAxisAngle(UP, f.heading).multiply(tip.setFromAxisAngle(SIDEWAYS, (-Math.PI / 2) * f.fallBack * fallen));
-      position.set(f.x, f.y + 0.15 * fallen, f.z);
-      if (horse) {
-        // He is thrown clear on the far side from where his horse goes down.
-        const clear = 1.7 * Math.min(1, t * 1.15);
-        position.x += Math.cos(f.heading) * clear;
-        position.z -= Math.sin(f.heading) * clear;
-        position.y = groundHeight(position.x, position.z) + 0.15 * fallen + SADDLE * size * (1 - t * t);
-      }
+      const fall = f.fall!;
+      fallen = Math.min(1, fall.tilt / (Math.PI / 2));
+      turn.setFromAxisAngle(toppling.set(fall.z, 0, -fall.x), fall.tilt).multiply(tip.setFromAxisAngle(UP, f.heading + fall.roll));
+      position.set(f.x, f.y + fall.lift + 0.16 * fallen, f.z);
       matrix.compose(position, turn, scale.setScalar(size));
     }
     mesh.setMatrixAt(f.slot, matrix);
@@ -313,8 +374,9 @@ export class Army {
   private placeFallenHorse(f: Figure, horse: Model, size: number) {
     const t = Math.min(1, f.deadFor! / HORSE_FALL_SECONDS);
     const sunk = THREE.MathUtils.clamp((f.deadFor! - HORSE_FALL_SECONDS - HORSE_LIES_SECONDS) / HORSE_SINKS_SECONDS, 0, 1);
-    turn.setFromAxisAngle(UP, f.heading).multiply(tip.setFromAxisAngle(FORWARD, 1.45 * t * t));
-    position.set(f.x, f.y + 0.3 * t * t - sunk * 1.6, f.z);
+    turn.setFromAxisAngle(UP, f.heading).multiply(tip.setFromAxisAngle(FORWARD, 1.45 * t * t * f.fall!.side));
+    const { x, z } = f.horseAt!;
+    position.set(x, groundHeight(x, z) + 0.3 * t * t - sunk * 1.6, z);
     horse.mesh.setMatrixAt(f.slot, horseMatrix.compose(position, turn, scale.setScalar(sunk < 1 ? size : 0)));
   }
 
@@ -344,4 +406,5 @@ const UP = new THREE.Vector3(0, 1, 0), SIDEWAYS = new THREE.Vector3(1, 0, 0), FO
 const matrix = new THREE.Matrix4(), flagMatrix = new THREE.Matrix4(), horseMatrix = new THREE.Matrix4();
 const IN_SADDLE = new THREE.Matrix4().makeTranslation(0, SADDLE, 0);
 const position = new THREE.Vector3(), scale = new THREE.Vector3();
+const toppling = new THREE.Vector3();
 const turn = new THREE.Quaternion(), tip = new THREE.Quaternion();

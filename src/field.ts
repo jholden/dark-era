@@ -1,7 +1,7 @@
 // The battlefield on screen: camera, light, and finding who is under the mouse.
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
-import { Army, type Figure } from './army';
+import { Army, type Blow, type Figure } from './army';
 import { wind } from './flags';
 import { FogOfWar } from './fog';
 import { buildLandscape, groundHeight, setGround, type Landscape } from './landscape';
@@ -167,7 +167,7 @@ export class Field {
       } else this.sound.musket(shot.x, shot.z);
     }
     for (const id of view.deaths) {
-      const fallen = this.army.kill(id);
+      const fallen = this.army.kill(id, (f) => blowFrom(view, f));
       if (fallen) this.sound.fall(fallen.x, fallen.z, isMounted(fallen.recruit.type));
     }
     for (const at of view.clashes) this.sound.clash(at.x, at.z);
@@ -271,6 +271,23 @@ export class Field {
       return p.x >= left && p.x <= right && p.y >= top && p.y <= bottom;
     });
   }
+}
+
+/** Works out what killed a man from the shots and blows of the same moment. */
+function blowFrom(view: BattleView, f: Figure): Blow | null {
+  for (const shot of view.shots) {
+    const fx = Math.sin(shot.heading), fz = Math.cos(shot.heading);
+    const ahead = (f.x - shot.x) * fx + (f.z - shot.z) * fz;
+    const aside = Math.abs((f.x - shot.x) * fz - (f.z - shot.z) * fx);
+    if (ahead < 0 || aside > 1.8) continue;
+    if (shot.kind === 'cannon' && Math.abs(ahead - shot.reach) < 11) return { x: fx * (3 + Math.random() * 4), z: fz * (3 + Math.random() * 4), up: 2.5 + Math.random() * 3.5 };
+    if (shot.kind === 'musket' && Math.abs(ahead - shot.reach) < 2.5) return { x: fx * 1.3, z: fz * 1.3, up: 0 };
+  }
+  for (const clash of view.clashes) {
+    const dx = f.x - clash.x, dz = f.z - clash.z, d = Math.hypot(dx, dz);
+    if (d > 0.1 && d < 4) return { x: (dx / d) * 1.6, z: (dz / d) * 1.6, up: 0.4 };
+  }
+  return null;
 }
 
 /** A smoky red dawn for the title screen. */

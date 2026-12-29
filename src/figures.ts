@@ -4,8 +4,11 @@ import type { Nation } from './protocol';
 import { BLADE, BRASS, BRONZE, HAIR, SKIN, STEEL, ball, bend, hoop, limb, merge, pad, posable, turned, vec, type V3 } from './shapes';
 
 /** Every figure has these poses, in this order. The first is the base; the rest are blended in. */
-export const FIGURE_POSES = ['march', 'ready', 'aim', 'reload', 'strike', 'charge', 'kick', 'strideLeft', 'strideRight', 'fallen'] as const;
+export const FIGURE_POSES = ['march', 'ready', 'aim', 'reload', 'strike', 'charge', 'kick', 'strideLeft', 'strideRight', 'sprawled', 'crumpled', 'spread', 'twisted'] as const;
 type FigurePose = (typeof FIGURE_POSES)[number];
+/** Ways a body can end up. Each of the dead gets his own mixture. */
+export const DEATH_POSES = ['sprawled', 'crumpled', 'spread', 'twisted'] as const;
+const isDead = (pose: FigurePose) => (DEATH_POSES as readonly string[]).includes(pose);
 export type FigureKind = 'infantry' | 'infantryFlag' | 'sabers' | 'lancers' | 'cavalryFlag' | 'crew' | 'leader' | 'guard';
 /** How many different looks each kind of man has. */
 export const LOOKS: Record<FigureKind, number> = { infantry: 6, infantryFlag: 1, sabers: 3, lancers: 3, cavalryFlag: 1, crew: 2, leader: 1, guard: 1 };
@@ -56,6 +59,15 @@ function outfitFor(nation: Nation, kind: FigureKind, look: number): Outfit {
 
 /** What the hands do in each pose. A long tool runs from `butt` in direction `along`; hands grip it. */
 interface Hold { butt: V3; along: V3; right: number | V3; left: number | V3; lean?: number; tilt?: V3 }
+/** Limp arms for each death pose, with the weapon lying close along the body. */
+function limp(weapon: Pick<Hold, 'butt' | 'along'>): Record<(typeof DEATH_POSES)[number], Hold> {
+  return {
+    sprawled: { ...weapon, right: [-0.5, 1.2, 0.02], left: [0.5, 1.74, 0.02] },
+    crumpled: { ...weapon, right: [-0.05, 1.16, 0.3], left: [0.12, 1.04, 0.32], lean: 0.24, tilt: [0, -0.02, 0.04] },
+    spread: { ...weapon, right: [-0.54, 1.64, -0.02], left: [0.36, 1.92, 0.05], tilt: [0.03, 0, -0.03] },
+    twisted: { ...weapon, right: [0.02, 1.02, -0.26], left: [0.54, 1.14, 0.12], lean: 0.1, tilt: [0.05, -0.02, 0.02] },
+  };
+}
 const MUSKET: Record<FigurePose, Hold> = (() => {
   const march: Hold = { butt: [0.2, 0.93, 0.13], along: [0.02, 1, -0.16], left: 0.03, right: [-0.31, 0.87, 0.04] };
   return {
@@ -67,20 +79,20 @@ const MUSKET: Record<FigurePose, Hold> = (() => {
     charge: { butt: [-0.19, 1.04, -0.3], along: [0.1, 0.13, 1], right: 0.34, left: 0.82, lean: 0.16 },
     // The shot throws the muzzle up and the butt back into his shoulder.
     kick: { butt: [-0.16, 1.44, -0.05], along: [0.03, 0.34, 1], right: 0.3, left: 0.7, lean: -0.1, tilt: [-0.03, 0, -0.06] },
-    fallen: { butt: [-0.62, 0.35, -0.09], along: [-0.12, 1, 0], right: [-0.52, 1.15, -0.03], left: [0.55, 1.72, -0.03] },
+    ...limp({ butt: [-0.24, 0.42, 0.1], along: [-0.03, 1, 0] }),
   };
 })();
 const POLE: Record<FigurePose, Hold> = (() => {
   const carry: Hold = { butt: [-0.02, 0.86, 0.27], along: [0, 1, 0], right: 0.2, left: 0.58 };
   return {
     march: carry, ready: carry, aim: carry, reload: carry, strike: carry, charge: carry, kick: carry, strideLeft: carry, strideRight: carry,
-    fallen: { butt: [-0.5, 0.3, -0.09], along: [-0.1, 1, 0], right: [-0.5, 1.15, -0.03], left: [0.55, 1.6, -0.03] },
+    ...limp({ butt: [-0.02, 0.86, 0.16], along: [0, 1, 0] }),
   };
 })();
 const SABER: Record<FigurePose, Hold> = (() => {
   const carry: Hold = { butt: [-0.3, 1.06, 0.3], along: [-0.02, 1, -0.12], right: 0.02, left: [0.08, 1.06, 0.34] };
   return {
-    march: carry, ready: carry, aim: carry, reload: carry, kick: carry, strideLeft: carry, strideRight: carry, fallen: { ...carry, right: 0.02 },
+    march: carry, ready: carry, aim: carry, reload: carry, kick: carry, strideLeft: carry, strideRight: carry, ...limp({ butt: [-0.26, 0.55, 0.08], along: [-0.03, 1, 0] }),
     charge: { butt: [-0.27, 1.5, 0.52], along: [0.02, 0.06, 1], right: 0.02, left: [0.08, 1.06, 0.38], lean: 0.18 },
     strike: { butt: [-0.34, 1.62, 0.42], along: [0.1, 0.25, 1], right: 0.02, left: [0.08, 1.06, 0.34], lean: 0.16 },
   };
@@ -89,7 +101,7 @@ const SABER: Record<FigurePose, Hold> = (() => {
 const LANCE: Record<FigurePose, Hold> = (() => {
   const carry: Hold = { butt: [-0.44, 0.22, 0.2], along: [0.02, 1, -0.05], right: 0.98, left: [0.08, 1.06, 0.34] };
   return {
-    march: carry, ready: carry, aim: carry, reload: carry, kick: carry, strideLeft: carry, strideRight: carry, fallen: carry,
+    march: carry, ready: carry, aim: carry, reload: carry, kick: carry, strideLeft: carry, strideRight: carry, ...limp({ butt: [-0.26, 0.1, 0.1], along: [-0.02, 1, 0] }),
     charge: { butt: [-0.31, 1.13, -0.95], along: [0.03, -0.05, 1], right: 0.98, left: [0.08, 1.06, 0.38], lean: 0.2 },
     strike: { butt: [-0.3, 1.2, -0.45], along: [0.05, -0.13, 1], right: 0.9, left: [0.08, 1.06, 0.38], lean: 0.24 },
   };
@@ -307,7 +319,10 @@ const FEET: Record<FigurePose, { left: V3; right: V3 }> = (() => {
     strideLeft: { left: [0.09, 0.11, 0.36], right: [-0.09, 0.2, -0.34] },
     strideRight: { left: [0.09, 0.2, -0.34], right: [-0.09, 0.11, 0.36] },
     charge: stand, kick: braced,
-    fallen: { left: [0.24, 0.12, 0.02], right: [-0.12, 0.24, 0.2] },
+    sprawled: { left: [0.24, 0.12, 0.02], right: [-0.12, 0.24, 0.2] },
+    crumpled: { left: [0.11, 0.5, 0.36], right: [-0.1, 0.4, 0.26] },
+    spread: { left: [0.36, 0.15, 0], right: [-0.33, 0.15, 0.06] },
+    twisted: { left: [-0.1, 0.17, 0.28], right: [-0.2, 0.2, -0.2] },
   };
 })();
 
@@ -365,12 +380,16 @@ function horse(u: Outfit, stance: Stance): THREE.BufferGeometry[] {
     ...leg([0.17, 1.26, -0.68], stance.hind[0], [0, 0, -1]), ...leg([-0.17, 1.26, -0.68], stance.hind[1], [0, 0, -1]),
   ];
 }
-function riderLegs(u: Outfit, fallen: boolean): THREE.BufferGeometry[] {
+function riderLegs(u: Outfit, pose: FigurePose): THREE.BufferGeometry[] {
   return [1, -1].flatMap((s) => {
-    // In the saddle, or sprawled on the ground.
-    const [hip, thigh, knee, calf, ankle]: V3[] = fallen
-      ? [[s * 0.09, 0.9, 0], [s * 0.13, 0.7, 0.04], [s * 0.18, 0.5, s > 0 ? 0.05 : 0.16], [s * 0.2, 0.3, 0.05], [s * 0.21, 0.11, 0]]
-      : [[s * 0.09, 0.9, -0.05], [s * 0.27, 0.88, 0.12], [s * 0.36, 0.7, 0.24], [s * 0.38, 0.5, 0.17], [s * 0.38, 0.3, 0.1]];
+    let joints: V3[] = [[s * 0.09, 0.9, -0.05], [s * 0.27, 0.88, 0.12], [s * 0.36, 0.7, 0.24], [s * 0.38, 0.5, 0.17], [s * 0.38, 0.3, 0.1]];
+    if (isDead(pose)) { // out of the saddle, legs as limp as anyone's
+      const hip: V3 = [s * 0.085, 0.9, 0], ankle = s > 0 ? FEET[pose].left : FEET[pose].right;
+      const knee = bend(hip, ankle, 0.42, 0.42, [0, 0, 1]);
+      const between = (a: V3, b: V3) => vec(a).lerp(vec(b), 0.5).toArray() as V3;
+      joints = [hip, between(hip, knee), knee, between(knee, ankle), ankle];
+    }
+    const [hip, thigh, knee, calf, ankle] = joints;
     return [
       limb([hip, thigh, knee], [0.1, 0.094, 0.07], u.legs, { rings: 9 }),
       limb([knee, calf, ankle], [0.074, 0.072, 0.05], u.boots, { rings: 8 }),
@@ -389,7 +408,7 @@ export function sculptFigure(nation: Nation, kind: FigureKind, look = 0): THREE.
     const tool = flag ? flagPole(hold, nation) : kind === 'lancers' ? lance(hold) : isRider(kind) ? saber(hold) : kind === 'crew' ? rammer(hold) : musket(hold);
     const streaming = pose === 'charge'; // strides are added on top of other poses, so they must not move the cape
     const man = [...upperBody(u, hold, nation, kind === 'infantry', streaming), ...tool];
-    return merge([...man, ...(isRider(kind) ? riderLegs(u, pose === 'fallen') : legs(u, FEET[pose]))]);
+    return merge([...man, ...(isRider(kind) ? riderLegs(u, pose) : legs(u, FEET[pose]))]);
   }));
 }
 
@@ -397,7 +416,7 @@ export function sculptFigure(nation: Nation, kind: FigureKind, look = 0): THREE.
 export function sculptHorse(nation: Nation, kind: FigureKind, look = 0): THREE.BufferGeometry {
   const u = outfitFor(nation, kind, look);
   return posable(FIGURE_POSES.map((pose) => {
-    const stance = pose === 'strideLeft' ? 'reach' : pose === 'strideRight' || pose === 'fallen' ? 'gather' : 'stand';
+    const stance = pose === 'strideLeft' ? 'reach' : pose === 'strideRight' || isDead(pose) ? 'gather' : 'stand';
     return merge(horse(u, STANCES[stance]));
   }));
 }
