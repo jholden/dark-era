@@ -110,7 +110,8 @@ const TRIUMPH = 55; // morale shared out when an enemy falls to a legion of one 
 const GUNS_PER_BATTERY = 2;
 const GUN_SPACING = 6;
 const FIRING_ARC = Math.PI / 3; // to each side of straight ahead
-const POINT_BLANK_HIT = { infantry: 0.32, mercenaries: 0.42 };
+const POINT_BLANK_HIT = { infantry: 0.45, mercenaries: 0.55 };
+const LOST_WITH_RANGE = 0.6; // share of that accuracy gone at the longest range
 const BAYONET = { infantry: { onFoot: 0.25, mounted: 0.2 }, mercenaries: { onFoot: 0.45, mounted: 0.36 } };
 const FORMATION_SPEED: Record<Formation, number> = { line: 1, column: 1.2, square: 0.45, skirmish: 1.1 };
 const SPREAD_OUT = 0.6; // share of shots that still hit a man in a skirmish line
@@ -557,7 +558,7 @@ function workGun(battle: Battle, s: Soldier, dt: number, wound: (s: Soldier) => 
   if (s.role === 'gun') fireCannon(battle, s, target, wound, events);
   else {
     const d = target ? distance(s, target) : STATS[s.type].range;
-    if (target && battle.random() < POINT_BLANK_HIT[s.type === 'mercenaries' ? 'mercenaries' : 'infantry'] * (1 - 0.72 * (d / STATS[s.type].range)) * aimAt(battle, s, target)) wound(target);
+    if (target && battle.random() < POINT_BLANK_HIT[s.type === 'mercenaries' ? 'mercenaries' : 'infantry'] * (1 - LOST_WITH_RANGE * (d / STATS[s.type].range)) * aimAt(battle, s, target)) wound(target);
     events.shots.push({ from: s.id, kind: 'musket', x: s.x, z: s.z, heading: s.heading, reach: d });
   }
   s.fireIn = null;
