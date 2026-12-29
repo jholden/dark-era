@@ -1,7 +1,7 @@
 // The battles behind the menus, and pictures of their first moments in public/title. Each one is a real little battle, fought in slow motion while the camera drifts through it.
 import { SLOW_MOTION, type Field, type ScenicShot } from './field';
 import type { Formation } from './formation';
-import type { MapId } from './map';
+import type { MapId } from './battlefields';
 import { poseOf, POSES, type Nation } from './protocol';
 import { TICK, addRegiment, command, emptyBattle, isRouting, squareDuty, step, type Battle, type Events, type Side, type Soldier, type UnitType } from './sim';
 

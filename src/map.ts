@@ -1,14 +1,8 @@
-// The battlefields. Shared by the server and the drawing code.
+// The ground men fight on: where it rises, what is in the way, and what can be seen. Shared by the server and the drawing code.
+import { ACROSS, FORWARD, MAPS, generate, type Farm, type MapId, type MapSpec, type Oval } from './battlefields';
 
 export interface Point { x: number; z: number }
 export interface Tree extends Point { size: number; kind: number }
-/** Hills come in pairs mirrored through the middle, so neither corner has the better ground. */
-interface Hill extends Point { radius: number; height: number }
-const mirrored = (hill: Hill): Hill[] => [hill, { ...hill, x: -hill.x, z: -hill.z }];
-interface Oval extends Point { halfWidth: number; halfDepth: number }
-
-/** A farm: a house and a barn in a yard with a low stone wall around it. `turn` is its heading. */
-interface Farm extends Point { turn: number }
 /** Something solid that nobody can walk through. */
 interface Block extends Point { halfWidth: number; halfDepth: number; turn: number }
 /** Shots can't pass through a building either. */
@@ -18,15 +12,12 @@ const FARM_REACH = 14; // from the middle of a farm to its farthest corner
 const YARD = { halfWidth: 11, halfDepth: 8, gate: 1.7 };
 const WALL_HALF_THICKNESS = 0.3;
 
-export const MAP_IDS = ['forest', 'snow', 'lake'] as const;
-export type MapId = (typeof MAP_IDS)[number];
-interface MapSpec { name: string; clearing: Oval; ice?: Oval; snowy: boolean; seed: number; treeSpacing: number; relief: number; hills: Hill[]; farm: Farm }
-/** Each map has one farm, at a spot that is equally far from both armies' corners. */
-export const MAPS: Record<MapId, MapSpec> = {
-  forest: { name: 'Forest clearing', clearing: { x: 0, z: 0, halfWidth: 70, halfDepth: 45 }, snowy: false, seed: 1805, treeSpacing: 4.6, relief: 1, hills: [{ x: 0, z: 0, radius: 20, height: 6 }, ...mirrored({ x: -36, z: 21, radius: 15, height: 4.5 })], farm: { x: 20, z: -30, turn: 0.2 } },
-  snow: { name: 'Winter forest', clearing: { x: 0, z: 0, halfWidth: 70, halfDepth: 45 }, snowy: true, seed: 1812, treeSpacing: 4.6, relief: 1, hills: mirrored({ x: -27, z: 14, radius: 20, height: 6 }), farm: { x: 0, z: 0, turn: 0.35 } },
-  lake: { name: 'Frozen lake', clearing: { x: 0, z: 0, halfWidth: 78, halfDepth: 52 }, ice: { x: 0, z: 0, halfWidth: 44, halfDepth: 36 }, snowy: true, seed: 1807, treeSpacing: 5.4, relief: 0.7, hills: mirrored({ x: -55, z: 25, radius: 15, height: 5.5 }), farm: { x: 26, z: -39, turn: -0.15 } },
-};
+/** The river's size, and how long the gaps for its crossings are. */
+export const RIVER = { half: 3.6, bridge: 5.6, ford: 11, water: -0.42 };
+const RIVER_END = 92, DEEP = 2.1, SHALLOW = 0.78, BRIDGE_DECK = 0.35;
+/** A stretch of the river's middle line. */
+export interface Reach { from: Point; to: Point; kind: 'deep' | 'bridge' | 'ford' }
+const smooth = (t: number) => { const k = Math.max(0, Math.min(1, t)); return k * k * (3 - 2 * k); };
 
 export const MAP = { halfWidth: 90, halfDepth: 60 };
 const TRUNK_RADIUS = 0.45;
@@ -68,11 +59,18 @@ function depthOutside(oval: Oval, p: Point, wobble: number): number {
   return Math.hypot(dx, dz) + wobble * (Math.sin(angle * 5 + 1) + 0.7 * Math.sin(angle * 9));
 }
 
+const midpoint = (a: Point, b: Point): Point => ({ x: (a.x + b.x) / 2, z: (a.z + b.z) / 2 });
+function distanceToLine(p: Point, from: Point, to: Point): number {
+  const dx = to.x - from.x, dz = to.z - from.z, t = Math.max(0, Math.min(1, ((p.x - from.x) * dx + (p.z - from.z) * dz) / (dx * dx + dz * dz || 1)));
+  return Math.hypot(p.x - from.x - t * dx, p.z - from.z - t * dz);
+}
+const blockAlong = (from: Point, to: Point, halfDepth: number): Block => ({ ...midpoint(from, to), halfWidth: distance(from, to) / 2, halfDepth, turn: Math.atan2(from.z - to.z, to.x - from.x) });
+
 const CELL = 4;
 const cellKey = (x: number, z: number) => Math.floor(x / CELL) * 1000 + Math.floor(z / CELL);
 
 export class Ground {
-  readonly spec: MapSpec;
+  readonly reaches: Reach[] = [];
   readonly trees: Tree[] = [];
   readonly buildings: Building[] = [];
   readonly walls: Wall[] = [];
@@ -80,16 +78,16 @@ export class Ground {
   private readonly corners = new Map<number, { corners: Point[]; ways: number[][] }>();
   private readonly trunks = new Map<number, Tree[]>();
 
-  constructor(readonly id: MapId) {
-    this.spec = MAPS[id];
-    this.layOut(this.spec.farm);
+  constructor(readonly spec: MapSpec) {
+    for (const farm of spec.farms) this.layOut(farm);
+    if (spec.river) this.runRiver();
     const random = randomFrom(this.spec.seed);
     for (let tries = 0; tries < 9000; tries++) {
       const p = { x: (random() * 2 - 1) * (MAP.halfWidth + 6), z: (random() * 2 - 1) * (MAP.halfDepth + 6) };
       const size = 0.8 + random() * 0.55;
       const pick = random();
       const kind = this.spec.snowy ? (pick < 0.75 ? 2 : 1) : Math.floor(pick * 3); // firs suit the winter maps
-      if (this.woodsDepth(p) < 1.03 || this.nearFarm(p) || this.trees.some((t) => distance(t, p) < this.spec.treeSpacing)) continue;
+      if (this.woodsDepth(p) < 1.03 || this.nearFarm(p) || this.toRiver(p) < RIVER.half + 3 || this.trees.some((t) => distance(t, p) < this.spec.treeSpacing)) continue;
       this.trees.push({ ...p, size, kind });
     }
     for (const tree of this.trees) {
@@ -107,11 +105,38 @@ export class Ground {
       const along = (end: number, half: number) => (Math.abs(end) === 1 ? end * half : end);
       this.walls.push({ from: at(along(a, w), s * d), to: at(along(b, w), s * d) }, { from: at(s * w, along(a, d)), to: at(s * w, along(b, d)) });
     }
-    this.blocks.push(...this.buildings, ...this.walls.map(({ from, to }): Block => ({
-      x: (from.x + to.x) / 2, z: (from.z + to.z) / 2, halfWidth: distance(from, to) / 2, halfDepth: WALL_HALF_THICKNESS, turn: Math.atan2(from.z - to.z, to.x - from.x),
-    })));
+    this.blocks.push(...this.buildings.slice(-2), ...this.walls.slice(-8).map(({ from, to }) => blockAlong(from, to, WALL_HALF_THICKNESS)));
   }
-  private nearFarm(p: Point) { return distance(this.spec.farm, p) < FARM_REACH; }
+  private nearFarm(p: Point) { return this.spec.farms.some((farm) => distance(farm, p) < FARM_REACH); }
+
+  /** Cuts the river into deep stretches with gaps where it can be crossed. */
+  private runRiver() {
+    const { bend, crossings } = this.spec.river!;
+    const at = (s: number): Point => { const off = bend * Math.sin(s * 0.07); return { x: ACROSS.x * s + FORWARD.x * off, z: ACROSS.z * s + FORWARD.z * off }; };
+    const deep = (start: number, end: number) => {
+      const pieces = Math.max(1, Math.round((end - start) / 13));
+      for (let i = 0; i < pieces; i++) this.reaches.push({ from: at(start + ((end - start) * i) / pieces), to: at(start + ((end - start) * (i + 1)) / pieces), kind: 'deep' });
+    };
+    let s = -RIVER_END;
+    for (const crossing of [...crossings].sort((a, b) => a.at - b.at)) {
+      const half = RIVER[crossing.kind] / 2;
+      deep(s, crossing.at - half);
+      this.reaches.push({ from: at(crossing.at - half), to: at(crossing.at + half), kind: crossing.kind });
+      s = crossing.at + half;
+    }
+    deep(s, RIVER_END);
+    this.blocks.push(...this.reaches.filter((reach) => reach.kind === 'deep').map(({ from, to }) => blockAlong(from, to, RIVER.half)));
+  }
+  /** How far `p` is from the middle of the river. */
+  toRiver(p: Point): number { return this.reaches.reduce((best, reach) => Math.min(best, distanceToLine(p, reach.from, reach.to)), Infinity); }
+  private crossingAt(p: Point, kind: 'bridge' | 'ford', reach: number) { return this.reaches.some((r) => r.kind === kind && distanceToLine(p, r.from, r.to) < reach); }
+  /** Ground that slows men down. */
+  footing(p: Point): 'ford' | 'marsh' | null {
+    if (this.reaches.length && this.crossingAt(p, 'ford', RIVER.half)) return 'ford';
+    return this.marshDepth(p) < 1 ? 'marsh' : null;
+  }
+  /** Below 1 in a marsh. */
+  marshDepth(p: Point) { return this.spec.marshes.reduce((best, marsh) => Math.min(best, depthOutside(marsh, p, 0.06)), Infinity); }
 
   /** `p` as seen from a block: across it and along it. */
   private within(b: Block, p: Point): [number, number] {
@@ -120,6 +145,7 @@ export class Ground {
   }
   /** Whether the straight way from `a` to `c` touches the block, made larger by `room` on every side. */
   private crosses(b: Block, a: Point, c: Point, room: number): boolean {
+    if (distanceToLine(b, a, c) > Math.hypot(b.halfWidth, b.halfDepth) + room * 1.5) return false;
     const from = this.within(b, a), to = this.within(b, c);
     let enter = 0, leave = 1;
     for (const [i, half] of [[0, b.halfWidth + room], [1, b.halfDepth + room]] as const) {
@@ -132,11 +158,8 @@ export class Ground {
     return enter < leave;
   }
   /** Whether a building stops a shot. */
-  isBlocked(from: Point, to: Point) { return this.nearFarmLine(from, to) && this.buildings.some((b) => this.crosses(b, from, to, 0)); }
-  private nearFarmLine(from: Point, to: Point) {
-    return distance(this.spec.farm, from) < distance(from, to) + FARM_REACH;
-  }
-  /** The nearest spot to `p` outside every building and wall. */
+  isBlocked(from: Point, to: Point) { return this.buildings.some((b) => this.crosses(b, from, to, 0)); }
+  /** The nearest spot to `p` outside every building and wall, and out of deep water. */
   outside(p: Point, room: number): Point {
     for (const b of this.blocks) {
       const [across, along] = this.within(b, p), w = b.halfWidth + room, d = b.halfDepth + room;
@@ -157,17 +180,19 @@ export class Ground {
     const corners = this.blocks.flatMap((b) => {
       const w = b.halfWidth + room + 0.1, d = b.halfDepth + room + 0.1;
       return [[-w, -d], [w, -d], [w, d], [-w, d]].map(([across, along]) => this.outOf(b, across, along));
-    }).filter((c) => this.outside(c, room) === c);
+    }).filter((c) => this.outside(c, room) === c && Math.abs(c.x) < MAP.halfWidth && Math.abs(c.z) < MAP.halfDepth);
     const ways = corners.map((a) => corners.map((c) => (this.isClear(a, c, room) ? distance(a, c) : Infinity)));
     corners.forEach((_, via) => ways.forEach((row) => row.forEach((_, to) => { row[to] = Math.min(row[to], row[via] + ways[via][to]); })));
     const made = { corners, ways };
     this.corners.set(room, made);
     return made;
   }
+  /** Works out the ways around everything ahead of time, so the first order of a battle doesn't have to wait for it. */
+  chart(rooms: number[]) { for (const room of rooms) this.cornersFor(room); }
   private isClear(a: Point, c: Point, room: number) { return !this.blocks.some((b) => this.crosses(b, a, c, room - 0.05)); }
   /** Where to head first on the way from `from` to `to`: `to` itself, or a corner to turn at if something is in the way. */
   wayAround(from: Point, to: Point, room: number): Point {
-    if (!this.nearFarmLine(from, to) || this.isClear(from, to, room)) return to;
+    if (this.isClear(from, to, room)) return to;
     const { corners, ways } = this.cornersFor(room);
     const last = corners.map((c) => (this.isClear(c, to, room) ? distance(c, to) : Infinity));
     let best = to, shortest = Infinity;
@@ -181,11 +206,7 @@ export class Ground {
   }
   /** Stone walls within `reach` of `p`. */
   wallsNear(p: Point, reach: number): Wall[] {
-    return this.nearFarm(p) ? this.walls.filter(({ from, to }) => {
-      const dx = to.x - from.x, dz = to.z - from.z;
-      const t = Math.max(0, Math.min(1, ((p.x - from.x) * dx + (p.z - from.z) * dz) / (dx * dx + dz * dz)));
-      return Math.hypot(p.x - from.x - t * dx, p.z - from.z - t * dz) < reach;
-    }) : [];
+    return this.nearFarm(p) ? this.walls.filter(({ from, to }) => distanceToLine(p, from, to) < reach) : [];
   }
   /** Whether a man at `p` has a stone wall between him and someone shooting from `from`. */
   isBehindWall(p: Point, from: Point): boolean {
@@ -193,7 +214,16 @@ export class Ground {
     return this.wallsNear(p, WALL_SHELTER).some((w) => side(w.from, w.to, p) !== side(w.from, w.to, from) && side(p, from, w.from) !== side(p, from, w.to));
   }
 
-  woodsDepth(p: Point) { return depthOutside(this.spec.clearing, p, 0.05); }
+  /** Whether even a cannon can get from one army's side to the other's. */
+  isPassable(): boolean {
+    const start = { x: -MAP.halfWidth * 0.75, z: -MAP.halfDepth * 0.75 }, end = { x: -start.x, z: -start.z };
+    return this.isClear(start, end, 1.3) || this.wayAround(start, end, 1.3) !== end;
+  }
+
+  /** Below 1 in the clearing, above 1 in the forest around it. */
+  forestDepth(p: Point) { return depthOutside(this.spec.clearing, p, 0.05); }
+  /** Above 1 anywhere among trees, also in a copse in the open. */
+  woodsDepth(p: Point) { return this.spec.copses.reduce((depth, copse) => Math.max(depth, 2 - depthOutside(copse, p, 0.06)), this.forestDepth(p)); }
   inWoods(p: Point) { return this.woodsDepth(p) > 1; }
   /** Below 1 on the ice. Infinite on maps without a lake. */
   iceDepth(p: Point) { return this.spec.ice ? depthOutside(this.spec.ice, p, 0.035) : Infinity; }
@@ -211,7 +241,8 @@ export class Ground {
   rise(p: Point): number {
     let rise = 0;
     for (const hill of this.spec.hills) {
-      const t = distance(hill, p) / hill.radius;
+      const dx = p.x - hill.x, dz = p.z - hill.z, cos = Math.cos(hill.turn ?? 0), sin = Math.sin(hill.turn ?? 0);
+      const t = Math.hypot((dx * cos - dz * sin) / (hill.stretch ?? 1), dx * sin + dz * cos) / hill.radius;
       if (t < 1) rise += hill.height * (1 - t * t * (3 - 2 * t));
     }
     return rise;
@@ -222,19 +253,37 @@ export class Ground {
     return this.trunks.get(cellKey(p.x, p.z))?.find((t) => distance(t, p) < TRUNK_RADIUS + 0.35);
   }
 
-  /** Height of the ground as drawn: the hills, plus gentle bumps that don't change how men fight. */
+  /** Height a man stands at: the ground, or the deck of a bridge. */
   height(x: number, z: number): number {
+    const p = { x, z };
+    if (this.reaches.length && this.crossingAt(p, 'bridge', RIVER.half + 1.6)) return BRIDGE_DECK * (1 - smooth((this.toRiver(p) - RIVER.half) / 1.6));
+    return this.bed(x, z);
+  }
+  /** Height of the ground itself: the hills and the river's bed, plus gentle bumps that don't change how men fight. */
+  bed(x: number, z: number): number {
     const rolling = Math.sin(x * 0.07 + 1) * Math.cos(z * 0.09) * 1.15 + Math.sin(x * 0.045 - z * 0.06 + 2) * 1.05 + Math.sin(x * 0.17 + z * 0.13) * 0.22;
-    const rise = this.rise({ x, z });
-    if (!this.spec.ice) return rise + rolling * this.spec.relief;
-    const shore = Math.max(0, Math.min(1, (this.iceDepth({ x, z }) - 0.98) / 0.35));
-    return rise + shore * shore * (3 - 2 * shore) * (1.3 + rolling * this.spec.relief);
+    const p = { x, z }, rise = this.rise(p);
+    if (this.spec.ice) return rise + smooth((this.iceDepth(p) - 0.98) / 0.35) * (1.3 + rolling * this.spec.relief);
+    if (!this.reaches.length) return rise + rolling * this.spec.relief;
+    // The land flattens out toward the river, which has cut a bed into it.
+    const away = this.toRiver(p);
+    const ford = this.reaches.reduce((most, r) => (r.kind === 'ford' ? Math.max(most, 1 - smooth((distance(p, midpoint(r.from, r.to)) - RIVER.ford / 2) / 3.5)) : most), 0);
+    return (rise + rolling * this.spec.relief) * smooth((away - RIVER.half - 1) / 13) - (1 - smooth(away / (RIVER.half + 2.4))) * (DEEP + (SHALLOW - DEEP) * ford);
   }
 }
 
 const grounds = new Map<MapId, Ground>();
-export function groundOf(id: MapId): Ground {
+let latestRandom: { seed: number; ground: Ground } | null = null;
+/** The seed only matters for the random map. */
+export function groundOf(id: MapId, seed = 1): Ground {
+  if (id === 'random') {
+    if (latestRandom?.seed === seed) return latestRandom.ground;
+    let ground = new Ground(generate(seed));
+    for (let next = seed + 1; !ground.isPassable(); next++) ground = new Ground(generate(next));
+    latestRandom = { seed, ground };
+    return ground;
+  }
   let ground = grounds.get(id);
-  if (!ground) grounds.set(id, (ground = new Ground(id)));
+  if (!ground) grounds.set(id, (ground = new Ground(MAPS[id])));
   return ground;
 }

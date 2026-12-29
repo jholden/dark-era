@@ -47,6 +47,7 @@ svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width:
 #reserve-slots { grid-template-columns: 1fr; }
 .slots button { height: 112px; padding: 0 0 5px; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; font-size: 15px; line-height: 1.1; color: var(--paper); background: #262c2e center 0 / auto 94px no-repeat; box-shadow: inset 0 0 0 1px #7a5a2677, inset 0 -34px 26px -8px #0009; opacity: 1; }
 .slots button.empty { justify-content: center; color: var(--muted); background: #0004; box-shadow: inset 0 0 0 1px #7a5a2655; }
+#map-about { font-size: 16px; color: var(--muted); }
 #slot-hint { min-height: 25px; color: var(--muted); }
 #palette { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
 .kind { display: grid; grid-template-columns: 1fr auto; align-items: center; padding: 8px 12px; text-align: left; color: var(--paper); background: var(--raised); box-shadow: inset 0 0 0 1px #0009; }

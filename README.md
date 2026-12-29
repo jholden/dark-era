@@ -36,7 +36,9 @@ To play a friend on the same network, one player sends the invite shown in the l
 - **Hills:** men on high ground see farther, shoot and strike better, and are harder to hit from below. Marching uphill is slow.
 - **Woods:** men among the trees are harder to hit and harder to spot, but horses and guns move slowly.
 
-- **Farms:** each map has one. Nobody can walk through its house, barn or stone walls, so the way in is by the four gates. Buildings stop bullets, and men close behind a wall are much harder to hit.
+- **Rivers:** too deep to cross except by a bridge or by wading a ford, which is slow.
+- **Marshes:** slow for everyone, above all horses and guns.
+- **Farms:** nobody can walk through a house, a barn or a stone wall, so the way in is by the four gates. Buildings stop bullets, and men close behind a wall are much harder to hit.
 - **Canister:** cannon fire a spread of small shot at anyone who comes close.
 
 ## Morale
@@ -58,7 +60,8 @@ The apps are not signed with a paid developer certificate, so Mac and Windows wa
     npm run serve     # game server only, without the desktop window
 
 - `src/sim.ts`: battle rules and unit stats. Start here to change balance.
-- `src/map.ts`, `src/formation.ts`: the three battlefields, how far men see, and where they stand in formation.
+- `src/battlefields.ts`: what each battlefield is made of, and the maker of random ones.
+- `src/map.ts`, `src/formation.ts`: the ground, how far men see, and where they stand in formation.
 - `src/ai.ts`: the computer commander.
 - `src/protocol.ts`: messages between game and server, and the nations.
 - `server/`: matches, the authoritative battle loop, and what each player is allowed to see.

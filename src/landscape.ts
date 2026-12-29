@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { wind } from './flags';
 import type { FogOfWar } from './fog';
-import { MAP, distance, groundOf, randomFrom, type Building, type Ground } from './map';
+import { MAP, RIVER, distance, groundOf, randomFrom, type Building, type Ground } from './map';
 import { hoop, limb, merge, paint, turned, type V3 } from './shapes';
 
 const GRASS_TUFTS = 15000;
@@ -28,7 +28,7 @@ export function buildLandscape(fog: FogOfWar, ground: Ground): Landscape {
   const surface = buildSurface(fog, ground);
   const grass = buildGrass(fog, ground);
   const snowfall = ground.spec.snowy ? buildSnowfall() : null;
-  group.add(surface, grass, ...buildTrees(fog, ground), buildRocks(fog, ground), buildFarms(fog, ground), ...(snowfall ? [snowfall] : []));
+  group.add(surface, grass, ...buildTrees(fog, ground), buildRocks(fog, ground), ...buildFarms(fog, ground), ...buildRiver(fog, ground), ...(snowfall ? [snowfall] : []));
   return { group, surface, grass, snowfall };
 }
 
@@ -45,15 +45,16 @@ function buildSurface(fog: FogOfWar, ground: Ground): THREE.Mesh {
   const position = geometry.attributes.position;
   const colors: number[] = [], ice: number[] = [];
   const [open, patchy, woods] = snowy ? [0xc6d1de, 0xa9b8ca, 0x8f9db0] : [0x66753a, 0x8b8648, 0x4a3f2a];
-  const meadow = new THREE.Color(open), dry = new THREE.Color(patchy), soil = new THREE.Color(woods), mixed = new THREE.Color();
+  const meadow = new THREE.Color(open), dry = new THREE.Color(patchy), soil = new THREE.Color(woods), mud = new THREE.Color(0x3b3524), mixed = new THREE.Color();
   for (let i = 0; i < position.count; i++) {
     const x = position.getX(i), z = position.getZ(i), p = { x, z };
-    const height = ground.height(x, z);
+    const height = ground.bed(x, z);
     position.setY(i, height);
     const patch = 0.5 + 0.5 * Math.sin(x * 0.11 + Math.sin(z * 0.17) * 1.7) * Math.cos(z * 0.13 + x * 0.04);
     mixed.copy(meadow).lerp(dry, patch * 0.65).lerp(soil, THREE.MathUtils.smoothstep(ground.woodsDepth(p), 0.95, 1.1) * 0.85);
+    mixed.lerp(mud, Math.max(1 - THREE.MathUtils.smoothstep(ground.toRiver(p), RIVER.half + 0.6, RIVER.half + 3.2), 0.75 * (1 - THREE.MathUtils.smoothstep(ground.marshDepth(p), 0.75, 1.15))));
     // Soft shade in hollows and under the trees.
-    const around = (ground.height(x + 4, z) + ground.height(x - 4, z) + ground.height(x, z + 4) + ground.height(x, z - 4)) / 4;
+    const around = (ground.bed(x + 4, z) + ground.bed(x - 4, z) + ground.bed(x, z + 4) + ground.bed(x, z - 4)) / 4;
     let light = THREE.MathUtils.clamp(1 - (around - height) * 1.5, 0.62, 1.16);
     for (const tree of ground.trees) {
       const d = Math.hypot(tree.x - x, tree.z - z) / (3.4 * tree.size);
@@ -148,11 +149,12 @@ function buildGrass(fog: FogOfWar, ground: Ground): THREE.InstancedMesh {
   for (let i = 0; i < mesh.count;) {
     const x = (random() * 2 - 1) * MAP.halfWidth, z = (random() * 2 - 1) * MAP.halfDepth;
     const depth = ground.woodsDepth({ x, z });
-    if (ground.iceDepth({ x, z }) < 1.02 || ground.outside({ x, z }, 0.2).x !== x) continue;
+    if (ground.iceDepth({ x, z }) < 1.02 || ground.outside({ x, z }, 0.2).x !== x || ground.toRiver({ x, z }) < RIVER.half + 0.8) continue;
+    const reeds = ground.marshDepth({ x, z }) < 1;
     // Thick in patches, thinner under the trees.
-    if (random() > (depth > 1 ? 0.35 : 0.4 + 0.6 * Math.sin(x * 0.19 + 2) * Math.cos(z * 0.23))) continue;
-    const s = 0.75 + random() * 0.8;
-    matrix.compose(new THREE.Vector3(x, groundHeight(x, z), z), turn.setFromAxisAngle(up, random() * 6.28), new THREE.Vector3(s, s, s));
+    if (!reeds && random() > (depth > 1 ? 0.35 : 0.4 + 0.6 * Math.sin(x * 0.19 + 2) * Math.cos(z * 0.23))) continue;
+    const s = (0.75 + random() * 0.8) * (reeds ? 1.7 : 1);
+    matrix.compose(new THREE.Vector3(x, groundHeight(x, z), z), turn.setFromAxisAngle(up, random() * 6.28), new THREE.Vector3(reeds ? s * 0.6 : s, s, reeds ? s * 0.6 : s));
     mesh.setMatrixAt(i, matrix);
     if (ground.spec.snowy) mesh.setColorAt(i, color.setHSL(0.11 + random() * 0.03, 0.3, 0.2 + random() * 0.12));
     else mesh.setColorAt(i, color.setHSL(0.2 + random() * 0.055, 0.42 + random() * 0.14, 0.075 + random() * 0.055));
@@ -248,7 +250,7 @@ function buildRocks(fog: FogOfWar, ground: Ground): THREE.InstancedMesh {
   const matrix = new THREE.Matrix4(), turn = new THREE.Quaternion();
   for (let i = 0; i < mesh.count; i++) {
     const x = (random() * 2 - 1) * MAP.halfWidth, z = (random() * 2 - 1) * MAP.halfDepth, s = 0.3 + random() * 0.9;
-    if (ground.outside({ x, z }, 1).x !== x) continue;
+    if (ground.outside({ x, z }, 1).x !== x || ground.toRiver({ x, z }) < RIVER.half + 1) continue;
     matrix.compose(new THREE.Vector3(x, groundHeight(x, z), z), turn.setFromEuler(new THREE.Euler(random(), random() * 6, random())), new THREE.Vector3(s, s, s));
     mesh.setMatrixAt(i, matrix);
   }
@@ -294,7 +296,8 @@ function barn({ halfWidth: w, halfDepth: d }: Building): THREE.BufferGeometry[] 
 }
 
 /** Houses, barns and the dry stone walls around their yards. */
-function buildFarms(fog: FogOfWar, ground: Ground): THREE.Mesh {
+function buildFarms(fog: FogOfWar, ground: Ground): THREE.Mesh[] {
+  if (!ground.buildings.length) return [];
   const parts: THREE.BufferGeometry[] = [];
   for (const building of ground.buildings) {
     const { x, z, turn, kind } = building;
@@ -316,7 +319,48 @@ function buildFarms(fog: FogOfWar, ground: Ground): THREE.Mesh {
     relief: ground.spec.snowy ? SNOW_CAPS : undefined,
   }));
   mesh.castShadow = mesh.receiveShadow = true;
-  return mesh;
+  return [mesh];
+}
+
+/** Dark, rippled water, and stone bridges over it. */
+function buildRiver(fog: FogOfWar, ground: Ground): THREE.Mesh[] {
+  const { reaches } = ground;
+  if (!reaches.length) return [];
+  const middle = [...reaches.map((r) => r.from), reaches[reaches.length - 1].to], wide = RIVER.half + 2.2;
+  const corners: number[] = [], faces: number[] = [];
+  middle.forEach((p, i) => {
+    const before = middle[Math.max(0, i - 1)], after = middle[Math.min(middle.length - 1, i + 1)], length = distance(before, after);
+    const across = { x: -(after.z - before.z) / length, z: (after.x - before.x) / length };
+    for (const side of [-1, 1]) corners.push(p.x + across.x * side * wide, RIVER.water, p.z + across.z * side * wide);
+    if (i) faces.push(i * 2 - 2, i * 2 - 1, i * 2, i * 2 - 1, i * 2 + 1, i * 2);
+  });
+  const surface = new THREE.BufferGeometry();
+  surface.setAttribute('position', new THREE.Float32BufferAttribute(corners, 3));
+  surface.setAttribute('normal', new THREE.Float32BufferAttribute(corners.map((_, i) => (i % 3 === 1 ? 1 : 0)), 3));
+  surface.setIndex(faces);
+  const water = new THREE.Mesh(surface, fog.apply(new THREE.MeshStandardMaterial({ color: 0x2c474b, roughness: 0.16, side: THREE.DoubleSide }), {
+    color: 'diffuseColor.rgb *= 0.6 + 0.7 * noise(vField.xz * 0.5) + 0.25 * noise(vField.xz * 2.3);', relief: bumps('noise(p * 1.3) * 0.6 + noise(p * 3.1) * 0.4', 0.35),
+  }));
+  water.receiveShadow = true;
+
+  const stones: THREE.BufferGeometry[] = [];
+  const span = RIVER.half * 2 + 3.4, random = randomFrom(17);
+  for (const { from, to } of reaches.filter((r) => r.kind === 'bridge')) {
+    const x = (from.x + to.x) / 2, z = (from.z + to.z) / 2, turn = Math.atan2(from.z - to.z, to.x - from.x), width = RIVER.bridge;
+    const parts = [
+      box([0, 0.1, 0], [width + 0.2, 0.44, span], 0x857c6b), box([0, -0.35, 0], [width - 0.2, 0.6, span * 0.92], 0x5f584c),
+      ...[-1, 0, 1].map((k) => box([0, -1.3, k * span * 0.27], [width + 0.5, 2.4, 0.9], 0x766e5f)),
+      ...[-1, 1].flatMap((side) => Array.from({ length: 12 }, (_, i) => {
+        const shade = new THREE.Color(STONE).multiplyScalar(0.75 + random() * 0.45).getHex();
+        return box([side * (width / 2 + 0.12), 0.66, (i / 11 - 0.5) * (span - 0.9)], [0.42, 0.85 + random() * 0.08, span / 12], shade);
+      })),
+    ];
+    for (const part of parts) stones.push(part.rotateY(turn).translate(x, 0, z));
+  }
+  if (!stones.length) return [water];
+  const bridges = new THREE.Mesh(merge(stones), fog.apply(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92 }), { color: 'diffuseColor.rgb *= 0.65 + 0.6 * noise(vField.xz * 3.0 + vField.y * 4.0);' }));
+  bridges.castShadow = bridges.receiveShadow = true;
+  return [water, bridges];
 }
 
 /** A thin ring to lay under a selected man. */

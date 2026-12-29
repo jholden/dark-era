@@ -1,7 +1,8 @@
 // Battle rules for individual soldiers. No networking or drawing here.
 // Randomness comes from the battle's own seed, so a battle can be replayed exactly.
 import { formationSlots, type Formation, type Slot } from './formation';
-import { MAP, clampToMap, distance, groundOf, lookouts, randomFrom, type Ground, type MapId, type Point } from './map';
+import type { MapId } from './battlefields';
+import { MAP, clampToMap, distance, groundOf, lookouts, randomFrom, type Ground, type Point } from './map';
 
 export type Side = 'west' | 'east';
 export const SLOT_TYPES = ['infantry', 'riflemen', 'mercenaries', 'sabers', 'lancers', 'artillery', 'band'] as const;
@@ -29,6 +30,7 @@ export interface Soldier extends Point {
   chase: number | null; // regiment being charged
   attacking: boolean; // on foot, advancing to attack: he takes on enemies he meets on the way
   charging: boolean; // running at the enemy with bayonet, lance or sword
+  route: { to: Point; next: Point; until: number } | null; // the way he is taking around something, so he needn't look again at every step
   arriving: boolean; // still marching in out of the mist, from beyond the edge of the map
   momentum: number; // seconds spent charging, which makes the first blow count
   task: 'haul' | 'lift' | 'wheel' | 'trail' | 'ram' | null; // what a crewman's hands are doing at his gun
@@ -132,6 +134,8 @@ const ELBOW_ROOM = { foot: 0.5, horse: 1, gun: 1.3 }; // how far men keep from a
 /** Close up, cannon fire a tin of musket balls that spreads out like a fan. */
 const CANISTER = { reach: 24, spread: 0.24, hit: 0.6, lostWithRange: 0.55 };
 const WOODS_COVER = 0.6; // share of shots that still hit a man among the trees
+/** Speed while wading a ford or crossing a marsh. */
+const SOFT_GROUND = { ford: { foot: 0.5, horse: 0.65, gun: 0.4 }, marsh: { foot: 0.6, horse: 0.4, gun: 0.3 } };
 const WOODS_RIDING = 0.55, WOODS_HAULING = 0.6; // speed of horses and guns among the trees
 const RALLY_MORALE = 45;
 const RALLY_DISTANCE = 30;
@@ -162,16 +166,17 @@ const DEPLOYMENT: { types: SlotType[]; abreast: number; width: number; depth: nu
   { types: ['artillery', 'band'], abreast: 3, width: 13, depth: 5 },
 ];
 
-export function emptyBattle(seed = 1, map: MapId = 'forest'): Battle {
+export function emptyBattle(seed = 1, map: MapId = 'forest', mapSeed?: number): Battle {
   return {
-    soldiers: [], regiments: new Map(), seen: { west: new Set(), east: new Set() }, ground: groundOf(map),
+    soldiers: [], regiments: new Map(), seen: { west: new Set(), east: new Set() }, ground: groundOf(map, mapSeed),
     reserves: { west: [], east: [] }, countdown: 0, time: 0, leaders: {}, winner: null, reason: '', random: randomFrom(seed),
   };
 }
 
-export function createBattle(loadouts: Record<Side, Loadout>, seed = 1, map: MapId = 'forest', reserves?: Record<Side, Loadout>): Battle {
-  const battle = emptyBattle(seed, map);
+export function createBattle(loadouts: Record<Side, Loadout>, seed = 1, map: MapId = 'forest', reserves?: Record<Side, Loadout>, mapSeed?: number): Battle {
+  const battle = emptyBattle(seed, map, mapSeed);
   battle.countdown = COUNTDOWN_SECONDS;
+  battle.ground.chart(Object.values(ELBOW_ROOM));
   for (const side of ['west', 'east'] as const) {
     const { back, toCorner, heading } = deploy(battle, side, loadouts[side].filter((slot) => slot !== null));
     const behind = Math.min(back + 3, CORNER_DISTANCE - 9);
@@ -189,7 +194,7 @@ function deploy(battle: Battle, side: Side, slots: SlotType[]) {
   const heading = headingTo(CORNER[side], { x: 0, z: 0 });
   let back = 0;
   const men: Soldier[] = [];
-  while (battle.ground.woodsDepth({ x: toCorner.x * back, z: toCorner.z * back }) < 1.08) back++;
+  while (battle.ground.forestDepth({ x: toCorner.x * back, z: toCorner.z * back }) < 1.08) back++;
   // Columns side by side: infantry in front, then horsemen, then guns and the band.
   for (const { types, abreast, width, depth } of DEPLOYMENT) {
     const legions = slots.filter((slot) => types.includes(slot));
@@ -235,7 +240,7 @@ export function addRegiment(
     side, type, role, regiment: id, x, z, heading,
     height: role === 'gun' ? 1 : 0.91 + battle.random() * 0.18,
     pace: role === 'gun' ? 1 : 0.88 + battle.random() * 0.24,
-    hp: role === 'leader' ? LEADER_HP : STATS[type].hp, formation: 'line', rank: 0, goal: null, chase: null, attacking: false, charging: false, arriving: false, momentum: 0, serves: null, task: null,
+    hp: role === 'leader' ? LEADER_HP : STATS[type].hp, formation: 'line', rank: 0, goal: null, chase: null, attacking: false, charging: false, route: null, arriving: false, momentum: 0, serves: null, task: null,
     drill: 'march', wanted: 'march', stageLeft: 0, fireIn: null, atWill: false,
     loaded: true, reloadLeft: 0, strikeLeft: 0, striking: 0,
   }));
@@ -810,13 +815,23 @@ function going(battle: Battle, s: Soldier, to: Point, remaining: number): number
   const climb = ground.rise({ x: s.x + (to.x - s.x) * reach, z: s.z + (to.z - s.z) * reach }) - ground.rise(s);
   const slope = Math.max(CLIMB.least, Math.min(CLIMB.most, 1 - climb * CLIMB.cost));
   const slowed = isMounted(s.type) ? WOODS_RIDING : s.role === 'gun' ? WOODS_HAULING : 1;
-  return slope * (slowed < 1 && ground.inWoods(s) ? slowed : 1);
+  const footing = ground.footing(s);
+  const soft = footing ? SOFT_GROUND[footing][isMounted(s.type) ? 'horse' : s.role === 'gun' ? 'gun' : 'foot'] : 1;
+  return slope * soft * (slowed < 1 && ground.inWoods(s) ? slowed : 1);
 }
 
+/** Where a man heads first on his way to `end`. Finding a way takes thought, so he keeps to it for a moment. */
+function nextStop(battle: Battle, s: Soldier, end: Point, room: number): Point {
+  const { route } = s;
+  if (route && battle.time < route.until && distance(route.to, end) < 1.5 && distance(route.next, s) > 0.4) return route.next;
+  const next = battle.ground.wayAround(s, end, room);
+  s.route = next === end ? null : { to: end, next, until: battle.time + 0.8 + (s.id % 5) * 0.1 };
+  return next;
+}
 const elbowRoom = (s: Soldier) => (s.role === 'gun' ? ELBOW_ROOM.gun : isMounted(s.type) ? ELBOW_ROOM.horse : ELBOW_ROOM.foot);
 /** Takes a man one step toward `place`, around anything in his way. Returns whether he has arrived. */
 function walk(battle: Battle, s: Soldier, place: Point, dt: number, multiplier: number): boolean {
-  const room = elbowRoom(s), end = battle.ground.outside(place, room), to = battle.ground.wayAround(s, end, room);
+  const room = elbowRoom(s), end = battle.ground.outside(place, room), to = nextStop(battle, s, end, room);
   const remaining = distance(s, to);
   const stride = STATS[s.role === 'crew' ? 'infantry' : s.type].speed * s.pace * multiplier * going(battle, s, to, remaining) * dt;
   if (remaining <= stride) {

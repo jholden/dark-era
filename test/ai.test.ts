@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import { AI_LOADOUTS, commandArmy } from '../src/ai';
-import { MAP_IDS } from '../src/map';
+import { MAP_IDS } from '../src/battlefields';
 import { TICK, createBattle, isValidLoadout, step, type Side } from '../src/sim';
 
 it('only fields legal armies', () => {

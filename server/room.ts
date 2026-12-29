@@ -1,7 +1,7 @@
 import type { WebSocket } from 'ws';
 import { DIFFICULTIES, commandArmy, pickArmy, pickReserves, thinksNow, type Difficulty } from '../src/ai';
 import { FORMATIONS } from '../src/formation';
-import { MAP_IDS, type MapId } from '../src/map';
+import { MAP_IDS, type MapId } from '../src/battlefields';
 import { NATIONS, POSES, poseOf, type BattleView, type ClientMessage, type Nation, type ServerMessage } from '../src/protocol';
 import {
   LEADER_HP, PLAIN_ORDERS, TICK, areValidReserves, armyMorale, command, createBattle, finish, isRouting, isValidLoadout, otherSide, squareDuty, step,
@@ -109,11 +109,11 @@ export class Room {
     const west = this.players.find((p) => p.side === 'west')?.choice;
     const east = this.players.find((p) => p.side === 'east')?.choice;
     if (!west || !east) return;
-    const seed = Math.floor(Math.random() * 2 ** 31);
-    this.battle = createBattle({ west: west.loadout, east: east.loadout }, seed, this.map, { west: west.reserves, east: east.reserves });
+    const seed = Math.floor(Math.random() * 2 ** 31), mapSeed = Math.floor(Math.random() * 2 ** 31);
+    this.battle = createBattle({ west: west.loadout, east: east.loadout }, seed, this.map, { west: west.reserves, east: east.reserves }, mapSeed);
     for (const p of this.players) p.introduced.clear();
     const nations = { west: west.nation, east: east.nation };
-    for (const p of this.players) send(p, { type: 'start', side: p.side, nations, map: this.map });
+    for (const p of this.players) send(p, { type: 'start', side: p.side, nations, map: this.map, mapSeed });
     this.timer = setInterval(() => this.tick(), TICK * 1000);
   }
 

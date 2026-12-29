@@ -6,7 +6,8 @@ import { blow, newWind } from './flags';
 import { FogOfWar } from './fog';
 import { buildLandscape, groundHeight, setGround, type Landscape } from './landscape';
 import { buildMist } from './mist';
-import { MAP, groundOf, type MapId, type Point } from './map';
+import type { MapId } from './battlefields';
+import { MAP, groundOf, type Ground, type Point } from './map';
 import type { BattleView, Nation } from './protocol';
 import { isMounted, isMusketeer, type Side, type UnitType } from './sim';
 import { Smoke } from './smoke';
@@ -43,8 +44,10 @@ export class Field {
   private readonly smoke = new Smoke();
   private readonly sun = new THREE.DirectionalLight(0xffe3b8, 3.1);
   private readonly sky = new THREE.HemisphereLight();
-  private readonly landscapes = new Map<MapId, Landscape>();
+  private readonly landscapes = new Map<Ground, Landscape>();
+  ground!: Ground;
   private landscape!: Landscape;
+  private randomMap: Ground | null = null;
   private side: Side = 'west';
   private scenic: ScenicShot | null = null;
   /** How far through the camera move the title screen is, from 0 to 1. */
@@ -84,14 +87,16 @@ export class Field {
     this.clear();
   }
 
-  setMap(id: MapId) {
-    const ground = groundOf(id);
+  setMap(id: MapId, seed?: number) {
+    const ground = groundOf(id, seed);
+    this.ground = ground;
     setGround(ground);
     this.fog.setGround(ground);
-    let landscape = this.landscapes.get(id);
+    let landscape = this.landscapes.get(ground);
     if (!landscape) {
       landscape = buildLandscape(this.fog, ground);
-      this.landscapes.set(id, landscape);
+      this.landscapes.set(ground, landscape);
+      if (id === 'random') this.forgetRandomMap(ground);
       this.scene.add(landscape.group);
     }
     this.landscape = landscape;
@@ -103,6 +108,17 @@ export class Field {
     this.mist = new THREE.Color(snowy ? 0xb4c0cd : 0x929c8f);
     this.showSky();
     this.applyQuality();
+  }
+
+  /** Random maps are never seen twice, so the last one makes room for the new. */
+  private forgetRandomMap(keep: Ground) {
+    if (this.randomMap) {
+      const old = this.landscapes.get(this.randomMap)!;
+      old.group.removeFromParent();
+      old.group.traverse((part) => { if (part instanceof THREE.Mesh) { part.geometry.dispose(); (part.material as THREE.Material).dispose(); } });
+      this.landscapes.delete(this.randomMap);
+    }
+    this.randomMap = keep;
   }
 
   setGraphics(graphics: Graphics) {

@@ -1,5 +1,6 @@
 import type { Difficulty } from './ai';
-import type { MapId, Point } from './map';
+import type { MapId } from './battlefields';
+import type { Point } from './map';
 import type { Command, Loadout, Role, Shot, Side, Soldier, UnitType } from './sim';
 
 export const NATIONS = {
@@ -41,7 +42,7 @@ export type ClientMessage =
 
 export type ServerMessage =
   | { type: 'lobby'; side: Side; ready: boolean; opponent: 'none' | 'human' | 'computer'; opponentNation: Nation | null; difficulty: Difficulty | null; map: MapId; host: boolean }
-  | { type: 'start'; side: Side; nations: Record<Side, Nation>; map: MapId }
+  | { type: 'start'; side: Side; nations: Record<Side, Nation>; map: MapId; mapSeed: number }
   | { type: 'state'; view: BattleView }
   | { type: 'error'; message: string; fatal: boolean };
 

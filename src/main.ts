@@ -7,7 +7,8 @@ import { FORMATIONS, type Formation } from './formation';
 import { Field, edgePan, type Graphics } from './field';
 import { flagPicture } from './flags';
 import { ICONS } from './icons';
-import { MAPS, MAP_IDS, WALL_SHELTER, groundOf, type MapId } from './map';
+import { MAPS, MAP_IDS, RANDOM_MAP, type MapId } from './battlefields';
+import { WALL_SHELTER } from './map';
 import { portraits } from './portraits';
 import { NATIONS, type BattleView, type ClientMessage, type Nation, type ServerMessage } from './protocol';
 import {
@@ -63,7 +64,7 @@ socket.onmessage = (event) => {
     selected.clear();
     title.end();
     field.clear();
-    field.setMap(message.map);
+    field.setMap(message.map, message.mapSeed);
     field.prepare(nations[side === 'west' ? 'east' : 'west']); // yours is ready by now
     $<HTMLImageElement>('flag').src = flagPicture(nations[side]);
     justStarted = true;
@@ -161,7 +162,8 @@ const choice = (parent: string, label: string, pick: () => void) => {
 const nationButtons = Object.entries(NATIONS).map(([id, { name }]) =>
   [id, choice('nations', name, () => { nation = id as Nation; field.prepare(nation); showSlots(); })] as const);
 for (const [id, button] of nationButtons) button.prepend(Object.assign(new Image(), { src: flagPicture(id as Nation), alt: '' }));
-const mapButtons = MAP_IDS.map((id) => [id, choice('maps', MAPS[id].name, () => send({ type: 'chooseMap', map: id }))] as const);
+const mapInfo = (id: MapId) => (id === 'random' ? RANDOM_MAP : MAPS[id]);
+const mapButtons = MAP_IDS.map((id) => [id, choice('maps', mapInfo(id).name, () => send({ type: 'chooseMap', map: id }))] as const);
 
 const DIFFICULTY_NAMES: Record<Difficulty, string> = { easy: 'Easy', medium: 'Medium', hard: 'Hard', idle: 'Does nothing' };
 const difficultyButtons = DIFFICULTIES.map((id) => [id, choice('computer', DIFFICULTY_NAMES[id], () => send({ type: 'addComputer', difficulty: id }))] as const);
@@ -213,6 +215,7 @@ $('rematch').onclick = () => send({ type: 'rematch' });
 function showLobby(lobby: Extract<ServerMessage, { type: 'lobby' }>) {
   ready = lobby.ready;
   map = lobby.map;
+  $('map-about').textContent = mapInfo(map).about;
   for (const [id, button] of mapButtons) {
     button.setAttribute('aria-pressed', String(id === map));
     button.disabled = !lobby.host || ready || lobby.opponentNation !== null;
@@ -376,8 +379,8 @@ function perform(action: Action) {
 const HIGH_GROUND = 2; // how far above the plain counts as worth mentioning
 /** Tells the player when most of the men he has selected stand on useful ground. */
 function groundUnder(men: Figure[]): string {
-  const ground = groundOf(map), most = (test: (f: Figure) => boolean) => men.filter(test).length > men.length / 2;
-  return most((f) => ground.rise(f) > HIGH_GROUND) ? '. On high ground' : most((f) => ground.inWoods(f)) ? '. Under cover of the woods' : most((f) => ground.wallsNear(f, WALL_SHELTER).length > 0) ? '. At a stone wall' : '';
+  const { ground } = field, most = (test: (f: Figure) => boolean) => men.filter(test).length > men.length / 2;
+  return most((f) => ground.rise(f) > HIGH_GROUND) ? '. On high ground' : most((f) => ground.footing(f) === 'ford') ? '. Wading the ford' : most((f) => ground.footing(f) === 'marsh') ? '. Slowed by the marsh' : most((f) => ground.inWoods(f)) ? '. Under cover of the woods' : most((f) => ground.wallsNear(f, WALL_SHELTER).length > 0) ? '. At a stone wall' : '';
 }
 function showSelection() {
   const men = chosen();

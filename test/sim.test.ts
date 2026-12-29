@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { formationSlots } from '../src/formation';
-import { MAP_IDS, distance, groundOf } from '../src/map';
+import { MAP_IDS } from '../src/battlefields';
+import { distance, groundOf } from '../src/map';
 import {
   COUNTDOWN_SECONDS, RELOAD_SECONDS, TICK, addRegiment, command, createBattle, emptyBattle, isRouting,
   isValidLoadout, middle, step, type Battle, type Command, type Events, type Side, type Soldier, type UnitType,

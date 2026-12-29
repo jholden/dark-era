@@ -1,0 +1,101 @@
+// What each battlefield is made of. Everything is laid out the same seen from either army's corner, so the ground is always fair.
+import { distance, randomFrom, type Point } from './map';
+
+/** A hill, or a ridge if it is stretched. `turn` is the direction of its long side. */
+export interface Hill extends Point { radius: number; height: number; stretch?: number; turn?: number }
+export interface Oval extends Point { halfWidth: number; halfDepth: number }
+/** A house and a barn in a yard with a low stone wall around it. `turn` is its heading. */
+export interface Farm extends Point { turn: number }
+/** A river through the middle. It can only be crossed at a bridge or by wading a ford, placed this far along it from the middle. */
+export interface River { bend: number; crossings: { at: number; kind: 'bridge' | 'ford' }[] }
+export interface MapSpec {
+  name: string; about: string; clearing: Oval; snowy: boolean; seed: number; treeSpacing: number; relief: number;
+  ice?: Oval; river?: River; hills: Hill[]; farms: Farm[]; copses: Oval[]; marshes: Oval[];
+}
+
+/** The line that is equally far from both armies' corners, and the way from one army to the other. */
+export const ACROSS = { x: 0.5547, z: -0.8321 }, FORWARD = { x: 0.8321, z: 0.5547 };
+const spot = (across: number, forward: number): Point => ({ x: ACROSS.x * across + FORWARD.x * forward, z: ACROSS.z * across + FORWARD.z * forward });
+const ALONG_THE_MIDDLE = Math.atan2(-ACROSS.z, ACROSS.x);
+/** A thing and its twin on the opposite side of the map. */
+const twins = <T extends Point>(thing: T): T[] => [thing, { ...thing, x: -thing.x, z: -thing.z, ...('turn' in thing ? { turn: (thing.turn as number) + Math.PI } : {}) }];
+const oval = (halfWidth: number, halfDepth: number, at: Point = { x: 0, z: 0 }): Oval => ({ ...at, halfWidth, halfDepth });
+
+export const MAP_IDS = ['forest', 'snow', 'lake', 'river', 'ridge', 'village', 'random'] as const;
+export type MapId = (typeof MAP_IDS)[number];
+const plain = { snowy: false, treeSpacing: 4.6, relief: 1, hills: [], farms: [], copses: [], marshes: [] };
+export const MAPS: Record<Exclude<MapId, 'random'>, MapSpec> = {
+  forest: {
+    ...plain, name: 'Forest clearing', about: 'One big hill in the middle', clearing: oval(70, 45), seed: 1805,
+    hills: [{ x: 0, z: 0, radius: 20, height: 6 }, ...twins({ x: -36, z: 21, radius: 15, height: 4.5 })], farms: [{ x: 20, z: -30, turn: 0.2 }],
+  },
+  snow: {
+    ...plain, name: 'Winter forest', about: 'A farm between two hills', clearing: oval(70, 45), snowy: true, seed: 1812,
+    hills: twins({ x: -27, z: 14, radius: 20, height: 6 }), farms: [{ x: 0, z: 0, turn: 0.35 }],
+  },
+  lake: {
+    ...plain, name: 'Frozen lake', about: 'Wide open ice, with nowhere to hide', clearing: oval(78, 52), ice: oval(44, 36), snowy: true, seed: 1807, treeSpacing: 5.4, relief: 0.7,
+    hills: twins({ x: -55, z: 25, radius: 15, height: 5.5 }), farms: [{ x: 26, z: -39, turn: -0.15 }],
+  },
+  river: {
+    ...plain, name: 'River crossing', about: 'Hold the bridge, or wade the fords', clearing: oval(78, 52), seed: 1809,
+    river: { bend: 5, crossings: [{ at: -31, kind: 'ford' }, { at: 0, kind: 'bridge' }, { at: 31, kind: 'ford' }] },
+    hills: twins({ ...spot(-16, 30), radius: 15, height: 5.5 }), farms: twins({ ...spot(20, 22), turn: ALONG_THE_MIDDLE }), copses: twins(oval(8, 7, spot(-37, 18))),
+  },
+  ridge: {
+    ...plain, name: 'Twin ridges', about: 'Two long ridges with a valley between', clearing: oval(78, 52), seed: 1810,
+    hills: twins({ ...spot(0, 27), radius: 13, height: 6.5, stretch: 2.3, turn: ALONG_THE_MIDDLE }), farms: [{ x: 0, z: 0, turn: ALONG_THE_MIDDLE }],
+    copses: twins(oval(9, 7, spot(41, 2))), marshes: twins(oval(8, 6, spot(24, 0))),
+  },
+  village: {
+    ...plain, name: 'The village', about: 'Street fighting among walls and houses', clearing: oval(74, 48), seed: 1815,
+    farms: [{ x: 0, z: 0, turn: ALONG_THE_MIDDLE }, ...twins({ ...spot(28, 3), turn: ALONG_THE_MIDDLE + 0.25 }), ...twins({ ...spot(12, 21), turn: ALONG_THE_MIDDLE - 0.2 })],
+    hills: twins({ ...spot(-24, 34), radius: 13, height: 5 }), copses: twins(oval(8, 6, spot(-19, 19))),
+  },
+};
+export const RANDOM_MAP = { name: 'Random', about: 'A new battlefield every time' };
+
+/** Makes up a battlefield. The same seed always gives the same one. */
+export function generate(seed: number): MapSpec {
+  const random = randomFrom(seed), between = (low: number, high: number) => low + random() * (high - low), chance = (p: number) => random() < p;
+  const snowy = chance(0.35), clearing = oval(between(72, 80), between(47, 53));
+  const spec: MapSpec = { ...plain, ...RANDOM_MAP, clearing, snowy, seed, treeSpacing: between(4.4, 5.6), relief: between(0.6, 1.1), hills: [], farms: [], copses: [], marshes: [] };
+  if (!snowy && chance(0.5)) {
+    const side = between(24, 36), middle = chance(0.5) ? 'bridge' : 'ford';
+    spec.river = { bend: between(-7, 7), crossings: [{ at: -side, kind: middle === 'bridge' ? 'ford' : 'bridge' }, { at: 0, kind: middle }, { at: side, kind: middle === 'bridge' ? 'ford' : 'bridge' }] };
+  }
+  const taken: (Point & { reach: number })[] = [];
+  const isFree = (p: Point, reach: number) => Math.hypot(p.x / clearing.halfWidth, p.z / clearing.halfDepth) < 0.86
+    && taken.every((t) => distance(t, p) > t.reach + reach) && distance(p, { x: -p.x, z: -p.z }) > reach * 2
+    && (!spec.river || Math.abs(p.x * FORWARD.x + p.z * FORWARD.z) > reach + 10);
+  /** Finds room for a pair of something, or gives up if the map is full. */
+  const place = (reach: number, build: (at: Point) => void) => {
+    for (let tries = 0; tries < 40; tries++) {
+      const at = { x: between(-1, 1) * clearing.halfWidth, z: between(-1, 1) * clearing.halfDepth };
+      if (!isFree(at, reach)) continue;
+      taken.push({ ...at, reach }, { x: -at.x, z: -at.z, reach });
+      return build(at);
+    }
+  };
+  // Something worth fighting over in the middle, unless the river is that already.
+  if (!spec.river) {
+    const prize = random();
+    if (prize < 0.4) { spec.hills.push({ x: 0, z: 0, radius: between(16, 21), height: between(5, 7) }); taken.push({ x: 0, z: 0, reach: 18 }); }
+    else if (prize < 0.75) { spec.farms.push({ x: 0, z: 0, turn: between(0, Math.PI) }); taken.push({ x: 0, z: 0, reach: 14 }); }
+    else { spec.copses.push(oval(between(9, 14), between(8, 12))); taken.push({ x: 0, z: 0, reach: 14 }); }
+  }
+  for (let i = 0; i < (chance(0.5) ? 2 : 1); i++) {
+    const radius = between(12, 16), stretch = chance(0.5) ? between(1.4, 2) : 1, turn = between(0, Math.PI);
+    place(radius * (0.45 + stretch * 0.5), (at) => spec.hills.push(...twins({ ...at, radius, stretch, turn, height: between(4.5, 6.5) })));
+  }
+  if (chance(0.7)) place(14, (at) => spec.farms.push(...twins({ ...at, turn: between(0, Math.PI) })));
+  for (let i = 0; i < (chance(0.5) ? 2 : 1); i++) {
+    const size = oval(between(6, 11), between(6, 9));
+    place(Math.max(size.halfWidth, size.halfDepth) + 1, (at) => spec.copses.push(...twins({ ...size, ...at })));
+  }
+  if (!snowy && chance(0.5)) {
+    const size = oval(between(7, 10), between(6, 9));
+    place(Math.max(size.halfWidth, size.halfDepth), (at) => spec.marshes.push(...twins({ ...size, ...at })));
+  }
+  return spec;
+}
