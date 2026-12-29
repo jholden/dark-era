@@ -3,7 +3,7 @@ import { SLOW_MOTION, type Field, type ScenicShot } from './field';
 import type { Formation } from './formation';
 import type { MapId } from './map';
 import { poseOf, POSES, type Nation } from './protocol';
-import { TICK, addRegiment, command, emptyBattle, holdsSquare, isRouting, step, type Battle, type Events, type Side, type Soldier, type UnitType } from './sim';
+import { TICK, addRegiment, command, emptyBattle, isKneeling, isRouting, step, type Battle, type Events, type Side, type Soldier, type UnitType } from './sim';
 
 type Plan = 'hold' | 'fire' | 'charge';
 interface Scene { map: MapId; nations: Record<Side, Nation>; warmUp: number; cast: [Side, UnitType, number, number, Formation, Plan][]; shot: ScenicShot }
@@ -143,7 +143,7 @@ export class TitleShow {
   private show(battle: Battle, scene: Scene, events: Events) {
     this.field.show({
       recruits: this.introduced ? [] : battle.soldiers.map(({ id, side, type, role, regiment, height }) => ({ id, side, type, role, regiment, height })),
-      men: battle.soldiers.map((s) => [s.id, s.x, s.z, s.heading, POSES.indexOf(poseOf(s)), isRouting(battle, s) ? 1 : 0, 0, holdsSquare(s) ? 1 : 0]),
+      men: battle.soldiers.map((s) => [s.id, s.x, s.z, s.heading, POSES.indexOf(poseOf(s)), isRouting(battle, s) ? 1 : 0, 0, isKneeling(s) ? 1 : 0]),
       ...events, countdown: 0, time: battle.time, health: 1, morale: 1, reserves: 0, winner: 'west', reason: '',
     }, 'west', scene.nations);
     this.introduced = true;

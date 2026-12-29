@@ -9,20 +9,23 @@ interface Oval extends Point { halfWidth: number; halfDepth: number }
 
 /** A farm: a house and a barn in a yard with a low stone wall around it. `turn` is its heading. */
 interface Farm extends Point { turn: number }
-const opposite = (farm: Farm): Farm[] => [farm, { x: -farm.x, z: -farm.z, turn: farm.turn + Math.PI }];
-/** Something solid that nobody can walk or shoot through. */
-export interface Building extends Point { halfWidth: number; halfDepth: number; turn: number; kind: 'house' | 'barn' }
+/** Something solid that nobody can walk through. */
+interface Block extends Point { halfWidth: number; halfDepth: number; turn: number }
+/** Shots can't pass through a building either. */
+export interface Building extends Block { kind: 'house' | 'barn' }
 export interface Wall { from: Point; to: Point }
 const FARM_REACH = 14; // from the middle of a farm to its farthest corner
 const YARD = { halfWidth: 11, halfDepth: 8, gate: 1.7 };
+const WALL_HALF_THICKNESS = 0.3;
 
 export const MAP_IDS = ['forest', 'snow', 'lake'] as const;
 export type MapId = (typeof MAP_IDS)[number];
-interface MapSpec { name: string; clearing: Oval; ice?: Oval; snowy: boolean; seed: number; treeSpacing: number; relief: number; hills: Hill[]; farms: Farm[] }
+interface MapSpec { name: string; clearing: Oval; ice?: Oval; snowy: boolean; seed: number; treeSpacing: number; relief: number; hills: Hill[]; farm: Farm }
+/** Each map has one farm, at a spot that is equally far from both armies' corners. */
 export const MAPS: Record<MapId, MapSpec> = {
-  forest: { name: 'Forest clearing', clearing: { x: 0, z: 0, halfWidth: 70, halfDepth: 45 }, snowy: false, seed: 1805, treeSpacing: 4.6, relief: 1, hills: [{ x: 0, z: 0, radius: 20, height: 6 }, ...mirrored({ x: -36, z: 21, radius: 15, height: 4.5 })], farms: opposite({ x: 46, z: 8, turn: 1.2 }) },
-  snow: { name: 'Winter forest', clearing: { x: 0, z: 0, halfWidth: 70, halfDepth: 45 }, snowy: true, seed: 1812, treeSpacing: 4.6, relief: 1, hills: mirrored({ x: -27, z: 14, radius: 20, height: 6 }), farms: [{ x: 0, z: 0, turn: 0.35 }] },
-  lake: { name: 'Frozen lake', clearing: { x: 0, z: 0, halfWidth: 78, halfDepth: 52 }, ice: { x: 0, z: 0, halfWidth: 44, halfDepth: 36 }, snowy: true, seed: 1807, treeSpacing: 5.4, relief: 0.7, hills: mirrored({ x: -55, z: 25, radius: 15, height: 5.5 }), farms: opposite({ x: 55, z: 13, turn: 1.45 }) },
+  forest: { name: 'Forest clearing', clearing: { x: 0, z: 0, halfWidth: 70, halfDepth: 45 }, snowy: false, seed: 1805, treeSpacing: 4.6, relief: 1, hills: [{ x: 0, z: 0, radius: 20, height: 6 }, ...mirrored({ x: -36, z: 21, radius: 15, height: 4.5 })], farm: { x: 20, z: -30, turn: 0.2 } },
+  snow: { name: 'Winter forest', clearing: { x: 0, z: 0, halfWidth: 70, halfDepth: 45 }, snowy: true, seed: 1812, treeSpacing: 4.6, relief: 1, hills: mirrored({ x: -27, z: 14, radius: 20, height: 6 }), farm: { x: 0, z: 0, turn: 0.35 } },
+  lake: { name: 'Frozen lake', clearing: { x: 0, z: 0, halfWidth: 78, halfDepth: 52 }, ice: { x: 0, z: 0, halfWidth: 44, halfDepth: 36 }, snowy: true, seed: 1807, treeSpacing: 5.4, relief: 0.7, hills: mirrored({ x: -55, z: 25, radius: 15, height: 5.5 }), farm: { x: 26, z: -39, turn: -0.15 } },
 };
 
 export const MAP = { halfWidth: 90, halfDepth: 60 };
@@ -73,12 +76,13 @@ export class Ground {
   readonly trees: Tree[] = [];
   readonly buildings: Building[] = [];
   readonly walls: Wall[] = [];
+  private readonly blocks: Block[] = []; // everything men have to walk around
   private readonly corners = new Map<number, { corners: Point[]; ways: number[][] }>();
   private readonly trunks = new Map<number, Tree[]>();
 
   constructor(readonly id: MapId) {
     this.spec = MAPS[id];
-    for (const farm of this.spec.farms) this.layOut(farm);
+    this.layOut(this.spec.farm);
     const random = randomFrom(this.spec.seed);
     for (let tries = 0; tries < 9000; tries++) {
       const p = { x: (random() * 2 - 1) * (MAP.halfWidth + 6), z: (random() * 2 - 1) * (MAP.halfDepth + 6) };
@@ -103,16 +107,19 @@ export class Ground {
       const along = (end: number, half: number) => (Math.abs(end) === 1 ? end * half : end);
       this.walls.push({ from: at(along(a, w), s * d), to: at(along(b, w), s * d) }, { from: at(s * w, along(a, d)), to: at(s * w, along(b, d)) });
     }
+    this.blocks.push(...this.buildings, ...this.walls.map(({ from, to }): Block => ({
+      x: (from.x + to.x) / 2, z: (from.z + to.z) / 2, halfWidth: distance(from, to) / 2, halfDepth: WALL_HALF_THICKNESS, turn: Math.atan2(from.z - to.z, to.x - from.x),
+    })));
   }
-  private nearFarm(p: Point) { return this.spec.farms.some((farm) => distance(farm, p) < FARM_REACH); }
+  private nearFarm(p: Point) { return distance(this.spec.farm, p) < FARM_REACH; }
 
-  /** `p` as seen from a building: across it and along it. */
-  private within(b: Building, p: Point): [number, number] {
+  /** `p` as seen from a block: across it and along it. */
+  private within(b: Block, p: Point): [number, number] {
     const dx = p.x - b.x, dz = p.z - b.z, cos = Math.cos(b.turn), sin = Math.sin(b.turn);
     return [dx * cos - dz * sin, dx * sin + dz * cos];
   }
-  /** Whether the straight way from `a` to `c` touches the building, made larger by `room` on every side. */
-  private crosses(b: Building, a: Point, c: Point, room: number): boolean {
+  /** Whether the straight way from `a` to `c` touches the block, made larger by `room` on every side. */
+  private crosses(b: Block, a: Point, c: Point, room: number): boolean {
     const from = this.within(b, a), to = this.within(b, c);
     let enter = 0, leave = 1;
     for (const [i, half] of [[0, b.halfWidth + room], [1, b.halfDepth + room]] as const) {
@@ -127,12 +134,11 @@ export class Ground {
   /** Whether a building stops a shot. */
   isBlocked(from: Point, to: Point) { return this.nearFarmLine(from, to) && this.buildings.some((b) => this.crosses(b, from, to, 0)); }
   private nearFarmLine(from: Point, to: Point) {
-    const reach = distance(from, to);
-    return this.spec.farms.some((farm) => distance(farm, from) < reach + FARM_REACH);
+    return distance(this.spec.farm, from) < distance(from, to) + FARM_REACH;
   }
-  /** The nearest spot to `p` outside every building. */
+  /** The nearest spot to `p` outside every building and wall. */
   outside(p: Point, room: number): Point {
-    for (const b of this.buildings) {
+    for (const b of this.blocks) {
       const [across, along] = this.within(b, p), w = b.halfWidth + room, d = b.halfDepth + room;
       if (Math.abs(across) >= w || Math.abs(along) >= d) continue;
       const sideways = w - Math.abs(across) < d - Math.abs(along);
@@ -140,15 +146,15 @@ export class Ground {
     }
     return p;
   }
-  private outOf(b: Building, across: number, along: number): Point {
+  private outOf(b: Block, across: number, along: number): Point {
     const cos = Math.cos(b.turn), sin = Math.sin(b.turn);
     return { x: b.x + across * cos + along * sin, z: b.z - across * sin + along * cos };
   }
-  /** Corners a man can turn at, keeping `room` from every building, with the shortest way from each to every other. */
+  /** Corners a man can turn at, keeping `room` from every building and wall, with the shortest way from each to every other. */
   private cornersFor(room: number): { corners: Point[]; ways: number[][] } {
     const known = this.corners.get(room);
     if (known) return known;
-    const corners = this.buildings.flatMap((b) => {
+    const corners = this.blocks.flatMap((b) => {
       const w = b.halfWidth + room + 0.1, d = b.halfDepth + room + 0.1;
       return [[-w, -d], [w, -d], [w, d], [-w, d]].map(([across, along]) => this.outOf(b, across, along));
     }).filter((c) => this.outside(c, room) === c);
@@ -158,8 +164,8 @@ export class Ground {
     this.corners.set(room, made);
     return made;
   }
-  private isClear(a: Point, c: Point, room: number) { return !this.buildings.some((b) => this.crosses(b, a, c, room - 0.05)); }
-  /** Where to head first on the way from `from` to `to`: `to` itself, or a corner to turn at if a building is in the way. */
+  private isClear(a: Point, c: Point, room: number) { return !this.blocks.some((b) => this.crosses(b, a, c, room - 0.05)); }
+  /** Where to head first on the way from `from` to `to`: `to` itself, or a corner to turn at if something is in the way. */
   wayAround(from: Point, to: Point, room: number): Point {
     if (!this.nearFarmLine(from, to) || this.isClear(from, to, room)) return to;
     const { corners, ways } = this.cornersFor(room);

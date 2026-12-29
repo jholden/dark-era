@@ -4,7 +4,7 @@ import { FORMATIONS } from '../src/formation';
 import { MAP_IDS, type MapId } from '../src/map';
 import { NATIONS, POSES, poseOf, type BattleView, type ClientMessage, type Nation, type ServerMessage } from '../src/protocol';
 import {
-  LEADER_HP, PLAIN_ORDERS, TICK, areValidReserves, armyMorale, command, createBattle, finish, holdsSquare, isRouting, isValidLoadout, otherSide, step,
+  LEADER_HP, PLAIN_ORDERS, TICK, areValidReserves, armyMorale, command, createBattle, finish, isKneeling, isRouting, isValidLoadout, otherSide, step,
   type Battle, type Command, type Events, type Loadout, type Side,
 } from '../src/sim';
 
@@ -178,7 +178,7 @@ function viewFor(battle: Battle, player: Player, events: Events): BattleView {
   return {
     recruits: recruits.map(({ id, side, type, role, regiment, height }) => ({ id, side, type, role, regiment, height: round(height) })),
     men: visible.map((s) => [
-      s.id, round(s.x), round(s.z), round(s.heading), POSES.indexOf(poseOf(s)), isRouting(battle, s) ? 1 : 0, s.atWill ? 1 : 0, holdsSquare(s) ? 1 : 0,
+      s.id, round(s.x), round(s.z), round(s.heading), POSES.indexOf(poseOf(s)), isRouting(battle, s) ? 1 : 0, s.atWill ? 1 : 0, isKneeling(s) ? 1 : 0,
     ]),
     shots: events.shots.filter((shot) => ids.has(shot.from))
       .map((shot) => ({ ...shot, x: round(shot.x), z: round(shot.z), heading: round(shot.heading), reach: round(shot.reach) })),

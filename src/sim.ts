@@ -124,8 +124,7 @@ const HIGH_SHOT = { perRise: 0.08, least: 0.65, most: 1.45 };
 const HIGH_BLOW = { perRise: 0.06, least: 0.75, most: 1.35 };
 const CLIMB = { cost: 1, least: 0.5, most: 1.12 }; // marching speed on a slope
 const WALL_COVER = 0.4; // share of shots that still hit a man behind a stone wall
-const CLIMBING = { foot: 0.5, others: 0.3 }; // speed while getting over one
-const ELBOW_ROOM = { foot: 0.5, horse: 1, gun: 1.3 }; // how far men keep from a building
+const ELBOW_ROOM = { foot: 0.5, horse: 1, gun: 1.3 }; // how far men keep from a building or wall
 /** Close up, cannon fire a tin of musket balls that spreads out like a fan. */
 const CANISTER = { reach: 24, spread: 0.24, hit: 0.6, lostWithRange: 0.55 };
 const WOODS_COVER = 0.6; // share of shots that still hit a man among the trees
@@ -653,8 +652,9 @@ function melee(battle: Battle, s: Soldier, grid: Grid, wound: (s: Soldier) => vo
   return true;
 }
 
-/** Whether he is kneeling in a square with his bayonet out. */
-export const holdsSquare = (m: Soldier) => isMusketeer(m.type) && m.formation === 'square' && !m.goal && !m.charging;
+const holdsSquare = (m: Soldier) => isMusketeer(m.type) && m.formation === 'square' && !m.goal && !m.charging;
+/** The front rank of a square kneels with bayonets out, and the rank behind stands to fire over it. */
+export const isKneeling = (s: Soldier) => holdsSquare(s) && s.role === 'soldier' && s.rank === 0;
 function meleeChance(battle: Battle, s: Soldier, enemy: Soldier): number {
   if (s.role === 'crew' || s.role === 'flag' || s.type === 'band') return 0.1;
   if (s.role === 'leader' || s.role === 'guard') return holdsSquare(enemy) ? 0.15 : 0.6;
@@ -778,12 +778,11 @@ function going(battle: Battle, s: Soldier, to: Point, remaining: number): number
   const climb = ground.rise({ x: s.x + (to.x - s.x) * reach, z: s.z + (to.z - s.z) * reach }) - ground.rise(s);
   const slope = Math.max(CLIMB.least, Math.min(CLIMB.most, 1 - climb * CLIMB.cost));
   const slowed = isMounted(s.type) ? WOODS_RIDING : s.role === 'gun' ? WOODS_HAULING : 1;
-  const climbing = ground.wallsNear(s, 0.45).length ? (isMounted(s.type) || s.role === 'gun' ? CLIMBING.others : CLIMBING.foot) : 1;
-  return slope * climbing * (slowed < 1 && ground.inWoods(s) ? slowed : 1);
+  return slope * (slowed < 1 && ground.inWoods(s) ? slowed : 1);
 }
 
 const elbowRoom = (s: Soldier) => (s.role === 'gun' ? ELBOW_ROOM.gun : isMounted(s.type) ? ELBOW_ROOM.horse : ELBOW_ROOM.foot);
-/** Takes a man one step toward `place`, around any building in his way. Returns whether he has arrived. */
+/** Takes a man one step toward `place`, around anything in his way. Returns whether he has arrived. */
 function walk(battle: Battle, s: Soldier, place: Point, dt: number, multiplier: number): boolean {
   const room = elbowRoom(s), end = battle.ground.outside(place, room), to = battle.ground.wayAround(s, end, room);
   const remaining = distance(s, to);

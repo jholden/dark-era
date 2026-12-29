@@ -36,7 +36,7 @@ To play a friend on the same network, one player sends the invite shown in the l
 - **Hills:** men on high ground see farther, shoot and strike better, and are harder to hit from below. Marching uphill is slow.
 - **Woods:** men among the trees are harder to hit and harder to spot, but horses and guns move slowly.
 
-- **Farms:** nobody can walk or shoot through a house or a barn. Men close behind a stone wall are much harder to hit, but climbing over one is slow.
+- **Farms:** each map has one. Nobody can walk through its house, barn or stone walls, so the way in is by the four gates. Buildings stop bullets, and men close behind a wall are much harder to hit.
 - **Canister:** cannon fire a spread of small shot at anyone who comes close.
 
 ## Morale
@@ -84,5 +84,5 @@ Everything in `public/audio` comes from public domain (CC0) sources:
 - Bands: played with recorded trumpets, horns, trombone and drums from VSCO 2 Community Edition by Versilian Studios.
 - Marches: "The British Grenadiers" (traditional), "La Marseillaise" (Rouget de Lisle, 1792), "Heil dir im Siegerkranz" (Prussia's royal anthem from 1795), "Gott erhalte Franz den Kaiser" (Haydn, 1797) and "Slava" (Russian traditional, printed 1790).
 - French, German and Russian orders are computer voices made with Piper: "Thorsten" (German), "Dmitri" and "Denis" (Russian) are CC0. French uses "UPMC Pierre" (CC BY-SA 4.0) and "SIWIS" (CC BY 4.0, University of Edinburgh).
-- English orders: "Fire!" from "Female RPG Voice Starter Pack", lowered in pitch; "March!" from "Orc Voice" (both OpenGameArt).
+- English orders: "Fire!" uses the Piper voices "Joe" (CC0), "Bryce" and "John" (public domain); "March!" is from "Orc Voice" (OpenGameArt).
 - Title music: the Allegretto of Beethoven's Seventh Symphony, 1812. Played from the Mutopia Project's public domain score with the recorded instruments of GeneralUser GS by S. Christian Collins, whose license allows any use in music.

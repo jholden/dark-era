@@ -29,20 +29,18 @@ function skirmishSlots(count: number, spacing: number): Slot[] {
   return Array.from({ length: count }, (_, i) => ({ ahead: i % 2 ? -spacing * 0.6 : spacing * 0.6, side: ((i - (count - 1) / 2) * spacing) / 2, turn: 0, rank: i % 2 }));
 }
 
-/** A hollow square with every man facing outward. */
+/** A tight square, two men deep if there are enough of them, with every man facing outward. */
 function squareSlots(count: number, spacing: number): Slot[] {
+  const each = Math.ceil(count / 4), front = each >= 6 ? Math.ceil(each * 0.6) : each;
+  const half = ((front - 1) / 2 + 0.7) * spacing; // just enough that men at the corners don't touch
   const slots: Slot[] = [];
   for (let face = 0; face < 4; face++) {
-    const men = Math.floor(count / 4) + (face < count % 4 ? 1 : 0);
-    const half = ((count / 4) * spacing) / 2 + spacing * 0.35;
+    const men = Math.floor(count / 4) + (face < count % 4 ? 1 : 0), inFront = Math.min(men, front);
     const turn = (face * Math.PI) / 2;
     for (let i = 0; i < men; i++) {
-      const along = (i - (men - 1) / 2) * spacing;
-      slots.push({
-        ahead: Math.cos(turn) * half - Math.sin(turn) * along,
-        side: Math.sin(turn) * half + Math.cos(turn) * along,
-        turn, rank: 0,
-      });
+      const rank = i < inFront ? 0 : 1, inRank = rank ? men - inFront : inFront;
+      const along = ((rank ? i - inFront : i) - (inRank - 1) / 2) * spacing, out = half - rank * spacing;
+      slots.push({ ahead: Math.cos(turn) * out - Math.sin(turn) * along, side: Math.sin(turn) * out + Math.cos(turn) * along, turn, rank });
     }
   }
   return slots;

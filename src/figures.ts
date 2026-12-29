@@ -93,14 +93,8 @@ const MERCENARIES: Record<Nation, Partial<Outfit>[]> = {
   austria: [GRENZER, { ...GRENZER, hat: 'covered' }, { ...GRENZER, trim: 0xe0b040 }, { ...GRENZER, trim: 0x3f7a3a, hat: 'covered' }],
 };
 const MERCENARY_HAIR = [5, 1, 0, 4];
-/** The bravest man in the legion carries its flag, dressed like nobody else in it. */
-const FLAG_BEARER: Record<Nation, Partial<Outfit>> = {
-  france: { coat: 0x141f45, front: GOLD_LACE, legs: 0xf0ebdd, hat: 'guardHelmet', armor: BRASS, cape: 0x8e1f28 },
-  britain: { coat: 0x6e1420, front: GOLD_LACE, legs: 0xf0ebdd, hat: 'bearskin', plume: 0xf3efe4, armor: STEEL, cape: 0x1d2b57 },
-  prussia: { coat: 0x131318, front: 0xd5d9de, legs: 0xe9e4d6, hat: 'colpack', armor: 0x26262a, cape: 0xb0262b },
-  russia: { coat: 0x142f22, front: GOLD_LACE, legs: 0xe9e4d6, hat: 'mitre', plume: 0xb0262b, armor: 0x26262a, cape: 0xd08a2e },
-  austria: { coat: 0xe9e4d6, front: GOLD_LACE, legs: 0xa3262b, hat: 'bearskin', plume: 0xe0b040, armor: 0x26262a, cape: 0x3a2a12 },
-};
+/** Flag bearers wear their army's ordinary uniform in a color of their own. */
+const FLAG_BEARER: Record<Nation, number> = { france: 0x6f9fd0, britain: 0xdcb64e, prussia: 0x9aa4ae, russia: 0x7fae62, austria: 0xa9805a };
 /** Bandsmen wear the army's color, loaded with gold lace, under tall white-plumed bearskins. */
 const BANDSMAN: Partial<Outfit> = { trim: GOLD_LACE, front: GOLD_LACE, fringed: true, hat: 'bearskin', plume: 0xf3efe4 };
 const GUNNERS: Record<Nation, Partial<Outfit>> = {
@@ -111,7 +105,10 @@ function outfitFor(nation: Nation, kind: FigureKind, look: number): Outfit {
   const base = { ...ARMY[nation], hair: look };
   if (kind === 'infantry') return { ...base, ...INFANTRY[nation][look % 3] };
   if (kind === 'mercenary') return { ...base, ...MERCENARIES[nation][look], hair: MERCENARY_HAIR[look], sidearm: true };
-  if (kind === 'infantryFlag' || kind === 'cavalryFlag') return { ...base, ...FLAG_BEARER[nation], trim: GOLD_LACE, fringed: true, sidearm: kind === 'infantryFlag', hair: 5 };
+  if (kind === 'infantryFlag' || kind === 'cavalryFlag') {
+    const uniform = kind === 'infantryFlag' ? INFANTRY[nation][0] : SABERS[nation][0];
+    return { ...base, ...uniform, coat: FLAG_BEARER[nation], hair: 5 };
+  }
   if (kind === 'sabers') return { ...base, ...SABERS[nation][look] };
   if (kind === 'lancers') return { ...base, ...LANCERS[nation][look], hair: look + 3 };
   if (kind === 'leader') return { ...base, ...GENERAL[nation], hair: 0 };
