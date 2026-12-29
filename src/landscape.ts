@@ -65,7 +65,7 @@ const coverColor = (snowy: boolean) => `
 /** Rain gathers in low spots and wheel ruts, and mirrors the sky. */
 const PUDDLES = `
   if (wet > 0.0) {
-    float puddle = smoothstep(0.6, 0.72, noise(vField.xz * 0.4 + 3.0) * 0.7 + noise(vField.xz * 1.7) * 0.3 + 0.1 * vCover.x) * smoothstep(0.93, 0.985, normalize(cross(dFdx(vField), dFdy(vField))).y) * wet;
+    float puddle = smoothstep(0.6, 0.72, noise(vField.xz * 0.4 + 3.0) * 0.7 + noise(vField.xz * 1.7) * 0.3 + 0.1 * vCover.x) * smoothstep(0.93, 0.985, abs(normalize(cross(dFdx(vField), dFdy(vField))).y)) * wet;
     roughnessFactor = mix(mix(roughnessFactor, 0.6, wet), 0.08, puddle);
     diffuseColor.rgb *= 1.0 - 0.45 * puddle;
     normal = normalize(mix(normal, normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz), puddle));

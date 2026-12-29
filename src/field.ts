@@ -128,6 +128,8 @@ export class Field {
       const old = this.landscapes.get(this.randomMap)!;
       old.group.removeFromParent();
       old.group.traverse((part) => { if (part instanceof THREE.Mesh) { part.geometry.dispose(); (part.material as THREE.Material).dispose(); } });
+      old.falling.geometry.dispose();
+      old.falling.material.dispose();
       this.landscapes.delete(this.randomMap);
     }
     this.randomMap = keep;
