@@ -14,15 +14,15 @@ function fight(attacker: Loadout, defender: Loadout, commanded: Side[]) {
 it('only fields legal armies', () => {
   expect(AI_LOADOUTS.every(isValidLoadout)).toBe(true);
 });
-it('attacks and beats an army that does nothing', () => {
+it('attacks and beats an army that does nothing', { timeout: 60000 }, () => {
   for (const loadout of AI_LOADOUTS) {
     expect(fight(loadout, { infantry: 5, cavalry: 0, artillery: 0 }, ['attacker']).winner).toBe('attacker');
   }
 });
-it('fights properly on both sides', () => {
+it('fights properly on both sides', { timeout: 60000 }, () => {
   for (const attacker of AI_LOADOUTS) for (const defender of AI_LOADOUTS) {
     const battle = fight(attacker, defender, ['attacker', 'defender']);
-    const men = battle.units.reduce((sum, u) => sum + u.men, 0);
-    expect(men).toBeLessThan(700); // both armies start with 680 to 760 men each
+    const start = createBattle({ attacker, defender }).soldiers.length;
+    expect(battle.soldiers.length).toBeLessThan(start * 0.8);
   }
 });

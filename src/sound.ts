@@ -1,0 +1,179 @@
+// Every sound is synthesized here, so the game needs no audio files.
+const HEARING = 75;
+const MOST_VOICES = 28;
+
+export class Sound {
+  private context: AudioContext | null = null;
+  private master!: GainNode;
+  private noise!: AudioBuffer;
+  private voices = 0;
+  private nextStep = 0;
+  private nextBird = 0;
+  muted = false;
+  /** Where the camera looks and how far away it is. Sounds fade with distance from here. */
+  ear = { x: 0, z: 0, zoom: 50 };
+
+  /** Browsers only allow sound after a click, so call this from one. */
+  start() {
+    if (this.context) return void this.context.resume();
+    const context = new AudioContext();
+    this.context = context;
+    this.master = context.createGain();
+    this.master.gain.value = this.muted ? 0 : 0.7;
+    const limiter = context.createDynamicsCompressor();
+    limiter.threshold.value = -14;
+    limiter.ratio.value = 9;
+    this.master.connect(limiter).connect(context.destination);
+    this.noise = context.createBuffer(1, context.sampleRate * 2, context.sampleRate);
+    const samples = this.noise.getChannelData(0);
+    for (let i = 0; i < samples.length; i++) samples[i] = Math.random() * 2 - 1;
+    this.breeze(context);
+  }
+
+  toggle(): boolean {
+    this.muted = !this.muted;
+    if (this.context) this.master.gain.setTargetAtTime(this.muted ? 0 : 0.7, this.context.currentTime, 0.05);
+    return this.muted;
+  }
+
+  /** Soft wind through the leaves, always running. */
+  private breeze(context: AudioContext) {
+    const source = context.createBufferSource();
+    source.buffer = this.noise;
+    source.loop = true;
+    const filter = context.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.value = 420;
+    const level = context.createGain();
+    level.gain.value = 0.035;
+    const swell = context.createOscillator(), depth = context.createGain();
+    swell.frequency.value = 0.13;
+    depth.gain.value = 0.018;
+    swell.connect(depth).connect(level.gain);
+    source.connect(filter).connect(level).connect(this.master);
+    source.start();
+    swell.start();
+  }
+
+  /** An output placed on the battlefield, or null if it's too far away to hear or too much is playing. */
+  private at(x: number, z: number, loudness: number, seconds: number, delay = 0): { out: AudioNode; when: number; far: number } | null {
+    const context = this.context;
+    if (!context || this.muted || context.state !== 'running' || this.voices >= MOST_VOICES) return null;
+    const far = Math.hypot(x - this.ear.x, z - this.ear.z) / HEARING;
+    if (far > 1) return null;
+    const gain = context.createGain();
+    gain.gain.value = loudness * (1 - far) ** 1.4 * (35 / (20 + this.ear.zoom * 0.6));
+    const pan = context.createStereoPanner();
+    pan.pan.value = Math.max(-0.8, Math.min(0.8, (x - this.ear.x) / 45));
+    gain.connect(pan).connect(this.master);
+    this.voices++;
+    setTimeout(() => { this.voices--; pan.disconnect(); }, (seconds + delay) * 1000 + 100);
+    return { out: gain, when: context.currentTime + delay, far };
+  }
+
+  private burst(out: AudioNode, when: number, seconds: number, type: BiquadFilterType, from: number, to: number, level: number, q = 0.8) {
+    const context = this.context!;
+    const source = context.createBufferSource();
+    source.buffer = this.noise;
+    const filter = context.createBiquadFilter();
+    filter.type = type;
+    filter.Q.value = q;
+    filter.frequency.setValueAtTime(from, when);
+    filter.frequency.exponentialRampToValueAtTime(to, when + seconds);
+    const gain = context.createGain();
+    gain.gain.setValueAtTime(0.0001, when);
+    gain.gain.exponentialRampToValueAtTime(level, when + 0.003);
+    gain.gain.exponentialRampToValueAtTime(0.0001, when + seconds);
+    source.connect(filter).connect(gain).connect(out);
+    source.start(when, Math.random());
+    source.stop(when + seconds);
+  }
+  private tone(out: AudioNode, when: number, seconds: number, type: OscillatorType, from: number, to: number, level: number) {
+    const context = this.context!;
+    const source = context.createOscillator();
+    source.type = type;
+    source.frequency.setValueAtTime(from, when);
+    source.frequency.exponentialRampToValueAtTime(to, when + seconds);
+    const gain = context.createGain();
+    gain.gain.setValueAtTime(0.0001, when);
+    gain.gain.exponentialRampToValueAtTime(level, when + 0.006);
+    gain.gain.exponentialRampToValueAtTime(0.0001, when + seconds);
+    source.connect(gain).connect(out);
+    source.start(when);
+    source.stop(when + seconds);
+  }
+
+  musket(x: number, z: number) {
+    const v = this.at(x, z, 0.55, 0.7, Math.random() * 0.09);
+    if (!v) return;
+    this.burst(v.out, v.when, 0.05, 'highpass', 2600, 1500, 0.9 * (1 - v.far));
+    this.burst(v.out, v.when, 0.22, 'bandpass', 1500 + Math.random() * 500, 320, 1);
+    this.burst(v.out, v.when + 0.03, 0.6, 'lowpass', 700, 120, 0.35);
+    this.tone(v.out, v.when, 0.13, 'sine', 170, 55, 0.7);
+  }
+  cannon(x: number, z: number) {
+    const v = this.at(x, z, 1.5, 2.4);
+    if (!v) return;
+    this.burst(v.out, v.when, 0.14, 'lowpass', 3800, 500, 1);
+    this.tone(v.out, v.when, 0.9, 'sine', 105, 28, 1.3);
+    this.burst(v.out, v.when + 0.04, 2.2, 'lowpass', 460, 60, 0.75);
+  }
+  clash(x: number, z: number) {
+    const v = this.at(x, z, 0.32, 0.4, Math.random() * 0.1);
+    if (!v) return;
+    for (const pitch of [2300, 3480, 5150]) this.tone(v.out, v.when, 0.16 + Math.random() * 0.18, 'triangle', pitch * (0.92 + Math.random() * 0.16), pitch * 0.9, 0.3);
+    this.burst(v.out, v.when, 0.06, 'highpass', 4200, 3000, 0.6);
+  }
+  fall(x: number, z: number, horse: boolean) {
+    const v = this.at(x, z, 0.5, 1.2);
+    if (!v) return;
+    // A short cry, then the body hitting the ground.
+    const pitch = horse ? 620 : 150 + Math.random() * 90;
+    const throat = this.context!.createBiquadFilter();
+    throat.type = 'bandpass';
+    throat.frequency.value = horse ? 1300 : 720;
+    throat.Q.value = 1.6;
+    throat.connect(v.out);
+    this.tone(throat, v.when, horse ? 0.5 : 0.28, 'sawtooth', pitch * 1.25, pitch * 0.7, 0.5);
+    this.burst(v.out, v.when + 0.55, 0.2, 'lowpass', 320, 70, 0.9);
+  }
+  /** Muskets coming up to the ready, or down to aim: wood, leather and the click of the lock. */
+  drill(x: number, z: number) {
+    for (let i = 0; i < 4; i++) {
+      const v = this.at(x, z, 0.3, 0.15, Math.random() * 0.22);
+      if (!v) return;
+      this.burst(v.out, v.when, 0.045, 'bandpass', 2400 + Math.random() * 1500, 1300, 0.9, 4);
+      this.tone(v.out, v.when, 0.05, 'triangle', 420, 190, 0.35);
+    }
+  }
+  ramrod(x: number, z: number) {
+    const v = this.at(x, z, 0.16, 0.3, Math.random() * 0.3);
+    if (!v) return;
+    for (const t of [0, 0.12]) this.burst(v.out, v.when + t, 0.09, 'bandpass', 3000, 5200, 0.7, 7);
+  }
+  /** Drum taps that answer your orders. */
+  drum(beats: number[]) {
+    const v = this.at(this.ear.x, this.ear.z, 0.4, 1.2);
+    if (!v) return;
+    for (const beat of beats) {
+      this.burst(v.out, v.when + beat, 0.11, 'highpass', 1700, 1100, 0.45);
+      this.tone(v.out, v.when + beat, 0.12, 'sine', 215, 130, 0.8);
+    }
+  }
+  /** Marching feet and hooves. Call every frame with a few men who are moving nearby. */
+  footsteps(now: number, walkers: { x: number; z: number; mounted: boolean }[]) {
+    if (now >= this.nextStep && walkers.length) {
+      this.nextStep = now + (walkers.some((w) => w.mounted) ? 0.13 : 0.24);
+      for (const w of walkers.slice(0, 3)) {
+        const v = this.at(w.x, w.z, w.mounted ? 0.3 : 0.13, 0.12, Math.random() * 0.05);
+        if (!v) return;
+        this.burst(v.out, v.when, w.mounted ? 0.09 : 0.07, 'lowpass', w.mounted ? 520 : 850, 130, 1);
+      }
+    }
+    if (now >= this.nextBird) {
+      this.nextBird = now + 3 + Math.random() * 7;
+      const v = this.at(this.ear.x + (Math.random() - 0.5) * 60, this.ear.z - 20, 0.07, 1);
+      if (v) for (let i = 0; i < 2 + Math.random() * 4; i++) this.tone(v.out, v.when + i * 0.14, 0.09, 'sine', 2900 + Math.random() * 1300, 3700 + Math.random() * 900, 0.6);
+    }
+  }
+}

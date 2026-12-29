@@ -1,17 +1,20 @@
 import type { WebSocket } from 'ws';
 import { AI_LOADOUTS, commandArmy } from '../src/ai';
-import { NATIONS, type ClientMessage, type Nation, type ServerMessage } from '../src/protocol';
+import { FORMATIONS } from '../src/formation';
+import { NATIONS, POSES, poseOf, type BattleView, type ClientMessage, type Nation, type ServerMessage } from '../src/protocol';
 import {
-  TICK, createBattle, finish, giveOrder, isValidLoadout, otherSide, step,
-  type Battle, type Loadout, type Order, type Side,
+  TICK, command, createBattle, finish, isRouting, isValidLoadout, otherSide, step,
+  type Battle, type Command, type Events, type Loadout, type Side,
 } from '../src/sim';
 
 const TICKS_PER_AI_DECISION = 10;
+const QUIET: Events = { shots: [], deaths: [], clashes: [] };
 
 interface Player {
   socket: WebSocket | null; // null for the computer
   side: Side;
   choice: { nation: Nation; loadout: Loadout } | null; // null until ready
+  introduced: Set<number>; // men this player has been told about
 }
 
 export class Room {
@@ -25,7 +28,7 @@ export class Room {
   join(socket: WebSocket): boolean {
     if (this.players.length >= 2 || this.battle) return false;
     const side = this.players[0] ? otherSide(this.players[0].side) : 'attacker';
-    const player: Player = { socket, side, choice: null };
+    const player: Player = { socket, side, choice: null, introduced: new Set() };
     this.players.push(player);
     socket.on('message', (raw) => {
       const message = parse(raw.toString());
@@ -41,17 +44,16 @@ export class Room {
     this.players = this.players.filter((p) => p !== leaver);
     if (this.battle && !this.battle.winner) {
       finish(this.battle, otherSide(leaver.side), 'The enemy commander left the field.');
-      this.endBattle([]);
+      this.endBattle(QUIET);
     } else if (!this.battle) {
       this.sendLobby();
     }
   }
 
   private handle(player: Player, message: ClientMessage) {
-    if (message.type === 'order') {
-      if (!this.battle || !Array.isArray(message.orders)) return;
-      for (const item of message.orders.slice(0, 20)) {
-        if (item && isValidOrder(item.order)) giveOrder(this.battle, player.side, item.unitId, item.order);
+    if (message.type === 'command') {
+      if (this.battle && Array.isArray(message.ids) && isValidCommand(message.command)) {
+        command(this.battle, player.side, message.ids, message.command);
       }
       return;
     }
@@ -66,7 +68,7 @@ export class Room {
 
     if (message.type === 'addComputer') {
       if (this.opponentOf(player)) return;
-      this.players.push({ socket: null, side: otherSide(player.side), choice: null });
+      this.players.push({ socket: null, side: otherSide(player.side), choice: null, introduced: new Set() });
       this.sendLobby();
     } else if (message.type === 'swapSides') {
       if (this.players.some((p) => p.choice)) return; // loadouts were picked for a side
@@ -96,7 +98,9 @@ export class Room {
     const attacker = this.players.find((p) => p.side === 'attacker')?.choice;
     const defender = this.players.find((p) => p.side === 'defender')?.choice;
     if (!attacker || !defender) return;
-    this.battle = createBattle({ attacker: attacker.loadout, defender: defender.loadout });
+    const seed = Math.floor(Math.random() * 2 ** 31);
+    this.battle = createBattle({ attacker: attacker.loadout, defender: defender.loadout }, seed);
+    for (const p of this.players) p.introduced.clear();
     const nations = { attacker: attacker.nation, defender: defender.nation };
     for (const p of this.players) send(p, { type: 'start', side: p.side, nations });
     this.timer = setInterval(() => this.tick(), TICK * 1000);
@@ -106,18 +110,18 @@ export class Room {
     if (this.ticks++ % TICKS_PER_AI_DECISION === 0) {
       for (const p of this.players) if (!p.socket) commandArmy(this.battle!, p.side);
     }
-    const shots = step(this.battle!, TICK);
-    if (this.battle!.winner) this.endBattle(shots);
-    else this.sendState(shots);
+    const events = step(this.battle!, TICK);
+    if (this.battle!.winner) this.endBattle(events);
+    else this.sendState(events);
   }
 
-  private endBattle(shots: ReturnType<typeof step>) {
+  private endBattle(events: Events) {
     clearInterval(this.timer);
-    this.sendState(shots);
+    this.sendState(events);
   }
 
-  private sendState(shots: ReturnType<typeof step>) {
-    for (const p of this.players) send(p, { type: 'state', battle: this.battle!, shots });
+  private sendState(events: Events) {
+    for (const p of this.players) if (p.socket) send(p, { type: 'state', view: viewFor(this.battle!, p, events) });
   }
 
   private sendLobby() {
@@ -147,10 +151,32 @@ function parse(raw: string): ClientMessage | null {
   }
 }
 
-function isValidOrder(order: unknown): order is Order {
-  if (typeof order !== 'object' || order === null) return false;
-  const o = order as Order;
-  if (o.kind === 'move') return Number.isFinite(o.x) && Number.isFinite(o.z);
-  if (o.kind === 'attack') return Number.isInteger(o.targetId);
-  return o.kind === 'idle';
+/** Only what this player's men can see. Hidden enemies never leave the server. */
+function viewFor(battle: Battle, player: Player, events: Events): BattleView {
+  const visible = battle.soldiers.filter((s) => s.side === player.side || battle.seen[player.side].has(s.id));
+  const recruits = visible.filter((s) => !player.introduced.has(s.id));
+  for (const s of recruits) player.introduced.add(s.id);
+  const ids = new Set(visible.map((s) => s.id));
+  const round = (n: number) => Math.round(n * 100) / 100;
+  return {
+    recruits: recruits.map(({ id, side, type, role, regiment, height }) => ({ id, side, type, role, regiment, height: round(height) })),
+    men: visible.map((s) => [
+      s.id, round(s.x), round(s.z), round(s.heading), POSES.indexOf(poseOf(s)), isRouting(battle, s) ? 1 : 0, s.atWill ? 1 : 0,
+    ]),
+    shots: events.shots.filter((shot) => ids.has(shot.from))
+      .map((shot) => ({ ...shot, x: round(shot.x), z: round(shot.z), heading: round(shot.heading), reach: round(shot.reach) })),
+    deaths: events.deaths.filter((id) => player.introduced.has(id)),
+    clashes: events.clashes.slice(0, 6),
+    timeLeft: battle.timeLeft, capture: battle.capture, winner: battle.winner, reason: battle.reason,
+  };
+}
+
+function isValidCommand(value: unknown): value is Command {
+  if (typeof value !== 'object' || value === null) return false;
+  const c = value as Command;
+  if (c.kind === 'move') return Number.isFinite(c.x) && Number.isFinite(c.z);
+  if (c.kind === 'attack') return Number.isInteger(c.regiment);
+  if (c.kind === 'form') return FORMATIONS.includes(c.formation);
+  if (c.kind === 'atWill') return typeof c.on === 'boolean';
+  return ['stop', 'ready', 'aim', 'fire'].includes(c.kind);
 }

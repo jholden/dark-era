@@ -11,6 +11,21 @@ Needs Node 22 or newer.
 
 To play a friend on the same network, one player sends the invite shown in the lobby and the other pastes it into theirs. The host's firewall must allow Dark Era. Ctrl+N (Cmd+N on a Mac) starts over.
 
+## Controls
+
+| Action | Control |
+|---|---|
+| Select a soldier, or several | Click, or drag a box |
+| Select his whole legion | Double-click |
+| Add to the selection | Shift |
+| Save or recall a group | Ctrl+1 to 9, then 1 to 9 |
+| Move or attack | Right-click |
+| Ready, aim, fire | R, A, F |
+| Fire at will on or off | V |
+| Line, column, square | L, C, Q |
+| Stop | S |
+| Sound on or off | M |
+
 ## Build the installers
 
 On GitHub, open Actions, choose "Build desktop apps" and press "Run workflow". The Mac and Windows installers appear on the finished run. `npm run package` builds one for the computer you are on, into `release/`.
@@ -24,9 +39,13 @@ The apps are not signed with a paid developer certificate, so Mac and Windows wa
     npm run serve     # game server only, without the desktop window
 
 - `src/sim.ts`: battle rules and unit stats. Start here to change balance.
+- `src/map.ts`, `src/formation.ts`: the forest clearing, how far men see, and where they stand in formation.
 - `src/ai.ts`: the computer commander.
 - `src/protocol.ts`: messages between game and server, and the nations.
-- `server/`: matches, and the authoritative battle loop.
-- `src/main.ts`: lobby and controls.
-- `src/field.ts`, `src/regiment.ts`: 3D drawing.
+- `server/`: matches, the authoritative battle loop, and what each player is allowed to see.
+- `src/main.ts`: lobby, selection and orders.
+- `src/field.ts`: camera, light and automatic quality.
+- `src/figures.ts`, `src/shapes.ts`, `src/army.ts`: sculpting and animating the men, horses and guns.
+- `src/flags.ts`, `src/landscape.ts`, `src/fog.ts`, `src/smoke.ts`: flags and wind, forest, fog of war, powder smoke.
+- `src/sound.ts`: every sound, synthesized in code.
 - `electron/main.ts`: the desktop window, which runs the server inside the app.

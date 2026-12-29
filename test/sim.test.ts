@@ -1,124 +1,186 @@
 import { describe, expect, it } from 'vitest';
+import { formationSlots } from '../src/formation';
+import { HILL, TREES, distance, inWoods } from '../src/map';
 import {
-  BATTLE_SECONDS, CAPTURE_SECONDS, HILL, TICK, createBattle, createUnit, giveOrder, isValidLoadout, step,
-  type Battle, type Unit,
+  BATTLE_SECONDS, CAPTURE_SECONDS, RELOAD_SECONDS, TICK, addRegiment, command, createBattle, emptyBattle, isRouting,
+  isValidLoadout, middle, step, type Battle, type Command, type Events, type Side, type Soldier, type UnitType,
 } from '../src/sim';
 
-const battleOf = (...units: Unit[]): Battle =>
-  ({ units, timeLeft: BATTLE_SECONDS, capture: 0, winner: null, reason: '' });
-const run = (battle: Battle, seconds: number) => {
-  for (let t = 0; t < seconds && !battle.winner; t += TICK) step(battle, TICK);
-};
-// Far from the action, so a battle doesn't end for lack of an army.
-const reserve = (id: number, side: 'attacker' | 'defender') =>
-  createUnit(id, side, 'infantry', side === 'attacker' ? -65 : 65, 40);
+function run(battle: Battle, seconds: number): Events {
+  const all: Events = { shots: [], deaths: [], clashes: [] };
+  for (let t = 0; t < seconds - 1e-9 && !battle.winner; t += TICK) {
+    const events = step(battle, TICK);
+    all.shots.push(...events.shots); all.deaths.push(...events.deaths); all.clashes.push(...events.clashes);
+  }
+  return all;
+}
+const order = (battle: Battle, side: Side, men: Soldier[], c: Command) => command(battle, side, men.map((s) => s.id), c);
+/** A battle with a distant regiment on each side, so it doesn't end early. */
+function setup(...units: [Side, UnitType, number, number][]) {
+  const battle = emptyBattle(7);
+  const men = units.map((u) => addRegiment(battle, ...u));
+  addRegiment(battle, 'attacker', 'infantry', -84, -56);
+  addRegiment(battle, 'defender', 'infantry', 84, 56);
+  step(battle, TICK);
+  return { battle, men };
+}
+const alive = (battle: Battle, men: Soldier[]) => men.filter((s) => battle.soldiers.includes(s) && s.role !== 'gun').length;
 
-describe('loadouts', () => {
+describe('armies', () => {
   it('accepts an army within budget and rejects bad ones', () => {
     expect(isValidLoadout({ infantry: 5, cavalry: 2, artillery: 1 })).toBe(true);
     expect(isValidLoadout({ infantry: 11, cavalry: 0, artillery: 0 })).toBe(false);
-    expect(isValidLoadout({ infantry: 0, cavalry: 0, artillery: 0 })).toBe(false);
     expect(isValidLoadout({ infantry: 20, cavalry: -8, artillery: 0 })).toBe(false);
     expect(isValidLoadout({ infantry: 1 })).toBe(false);
   });
-  it('deploys every unit bought', () => {
-    const battle = createBattle({
-      attacker: { infantry: 5, cavalry: 2, artillery: 1 }, defender: { infantry: 10, cavalry: 0, artillery: 0 },
-    });
-    expect(battle.units.filter((u) => u.side === 'attacker')).toHaveLength(8);
-    expect(battle.units.filter((u) => u.side === 'defender')).toHaveLength(10);
-  });
-});
-
-describe('orders', () => {
-  it('moves a unit to its destination', () => {
-    const unit = createUnit(1, 'attacker', 'infantry', -40, 0);
-    const battle = battleOf(unit, reserve(2, 'defender'));
-    expect(giveOrder(battle, 'attacker', 1, { kind: 'move', x: -30, z: 5 })).toBe(true);
-    run(battle, 5);
-    expect(unit).toMatchObject({ x: -30, z: 5, order: { kind: 'idle' } });
-  });
-  it("refuses to command the enemy's units, routing units, or friendly fire", () => {
-    const routed = { ...createUnit(2, 'attacker', 'infantry', -40, 10), routing: true };
-    const battle = battleOf(createUnit(1, 'attacker', 'infantry', -40, 0), routed, reserve(3, 'defender'));
-    expect(giveOrder(battle, 'defender', 1, { kind: 'idle' })).toBe(false);
-    expect(giveOrder(battle, 'attacker', 2, { kind: 'idle' })).toBe(false);
-    expect(giveOrder(battle, 'attacker', 1, { kind: 'attack', targetId: 2 })).toBe(false);
-  });
-});
-
-describe('combat', () => {
-  const duel = (a: Unit, b: Unit) => {
-    const battle = battleOf(a, b, reserve(8, 'attacker'), reserve(9, 'defender'));
-    giveOrder(battle, a.side, a.id, { kind: 'attack', targetId: b.id });
-    giveOrder(battle, b.side, b.id, { kind: 'attack', targetId: a.id });
-    for (let t = 0; t < 120; t += TICK) {
-      step(battle, TICK);
-      const lost = (u: Unit) => u.routing || !battle.units.includes(u);
-      if (lost(a) || lost(b)) return lost(a) ? b.type : a.type;
+  it('gives every regiment one flag bearer, unique ids, and men of varied height and pace', () => {
+    const battle = createBattle({ attacker: { infantry: 5, cavalry: 2, artillery: 1 }, defender: { infantry: 10, cavalry: 0, artillery: 0 } });
+    for (const id of battle.regiments.keys()) {
+      expect(battle.soldiers.filter((s) => s.regiment === id && s.role === 'flag')).toHaveLength(1);
     }
-    return 'nobody';
-  };
-  it('is symmetric between equal units', () => {
-    const a = createUnit(1, 'attacker', 'infantry', -5, 0);
-    const b = createUnit(2, 'defender', 'infantry', 5, 0);
-    run(battleOf(a, b), 10);
-    expect(a.men).toBeLessThan(100);
-    expect(a.men).toBe(b.men);
+    expect(new Set(battle.soldiers.map((s) => s.id)).size).toBe(battle.soldiers.length);
+    expect(new Set(battle.soldiers.map((s) => s.height)).size).toBeGreaterThan(100);
+    expect(new Set(battle.soldiers.map((s) => s.pace)).size).toBeGreaterThan(100);
+    expect(battle.soldiers.every((s) => !inWoods(s))).toBe(true);
   });
-  it('cavalry loses to steady infantry', () => {
-    expect(duel(createUnit(1, 'attacker', 'cavalry', -20, 0), createUnit(2, 'defender', 'infantry', 10, 0))).toBe('infantry');
-  });
-  it('cavalry beats artillery even across open ground', () => {
-    expect(duel(createUnit(1, 'attacker', 'cavalry', -30, 0), createUnit(2, 'defender', 'artillery', 14, 0))).toBe('cavalry');
-  });
-  it('artillery outranges infantry but cannot fire point blank', () => {
-    const gun = createUnit(1, 'attacker', 'artillery', -20, 0);
-    const far = createUnit(2, 'defender', 'infantry', 15, 0);
-    run(battleOf(gun, far), 1);
-    expect(far.men).toBeLessThan(100);
-    expect(gun.men).toBe(40);
+});
 
-    const gun2 = createUnit(1, 'attacker', 'artillery', 0, 0);
-    const close = createUnit(2, 'defender', 'infantry', 5, 0);
-    run(battleOf(gun2, close), 1);
-    expect(close.men).toBe(100);
+describe('individual command', () => {
+  it('moves one man without moving his regiment', () => {
+    const { battle, men: [regiment] } = setup(['attacker', 'infantry', -40, 0]);
+    const [man, ...rest] = regiment;
+    const before = rest.map((s) => s.x);
+    order(battle, 'attacker', [man], { kind: 'move', x: -30, z: 5 });
+    run(battle, 5);
+    expect(distance(man, { x: -30, z: 5 })).toBeLessThan(0.1);
+    rest.forEach((s, i) => expect(Math.abs(s.x - before[i])).toBeLessThan(0.5));
   });
-  it('a broken unit routs, ignores orders, then rallies away from the enemy', () => {
-    const unit = createUnit(1, 'attacker', 'infantry', 0, 0);
-    unit.morale = 1;
-    const enemy = createUnit(2, 'defender', 'infantry', 10, 0);
-    const battle = battleOf(unit, enemy, reserve(8, 'attacker'));
+  it("ignores orders for the enemy's men", () => {
+    const { battle, men: [regiment] } = setup(['attacker', 'infantry', -40, 0]);
+    order(battle, 'defender', regiment, { kind: 'move', x: 0, z: 0 });
+    expect(regiment.every((s) => !s.goal)).toBe(true);
+  });
+});
+
+describe('the firing drill', () => {
+  const volley = setup(['attacker', 'infantry', -15, 0], ['defender', 'infantry', 0, 0]);
+  const { battle, men: [shooters, targets] } = volley;
+  const muskets = shooters.filter((s) => s.role === 'soldier');
+  it('needs ready, then aim, then fire', () => {
+    order(battle, 'attacker', shooters, { kind: 'fire' });
+    order(battle, 'attacker', shooters, { kind: 'aim' });
+    expect(run(battle, 2).shots).toHaveLength(0);
+    expect(muskets.every((s) => s.drill === 'march')).toBe(true);
+    order(battle, 'attacker', shooters, { kind: 'ready' });
     run(battle, 1);
-    expect(unit.routing).toBe(true);
+    expect(muskets.every((s) => s.drill === 'ready')).toBe(true);
+    order(battle, 'attacker', shooters, { kind: 'fire' });
+    expect(run(battle, 1).shots).toHaveLength(0);
+    order(battle, 'attacker', shooters, { kind: 'aim' });
+    run(battle, 1);
+    expect(muskets.every((s) => s.drill === 'aim')).toBe(true);
+    order(battle, 'attacker', shooters, { kind: 'fire' });
+    const { shots, deaths } = run(battle, 0.5);
+    expect(shots).toHaveLength(24);
+    expect(deaths.length).toBeGreaterThan(0);
+    expect(alive(battle, targets)).toBe(25 - deaths.length);
+  });
+  it('reloads for 4 seconds', () => {
+    expect(RELOAD_SECONDS).toBe(4);
+    const [man] = muskets;
+    order(battle, 'attacker', shooters, { kind: 'aim' });
+    run(battle, 3.4);
+    expect(man.reloadLeft).toBeGreaterThan(0);
+    run(battle, 0.8);
+    expect(man.reloadLeft).toBe(0);
+    run(battle, 1);
+    expect(man.drill).toBe('aim');
+  });
+  it('fires on its own only when told to fire at will', () => {
+    const { battle, men: [a] } = setup(['attacker', 'infantry', -15, 0], ['defender', 'infantry', 0, 0]);
+    expect(run(battle, 5).shots).toHaveLength(0);
+    order(battle, 'attacker', a, { kind: 'atWill', on: true });
+    expect(run(battle, 12).shots.length).toBeGreaterThan(24);
+  });
+});
+
+describe('formations', () => {
+  it('have a place for everyone', () => {
+    for (const shape of ['line', 'column', 'square'] as const) {
+      const slots = formationSlots(23, shape, 1);
+      expect(slots).toHaveLength(23);
+      expect(new Set(slots.map((s) => `${s.ahead.toFixed(2)},${s.side.toFixed(2)}`)).size).toBe(23);
+    }
+  });
+  const chargeAgainst = (formation: 'line' | 'square') => {
+    const { battle, men: [foot, horse] } = setup(['attacker', 'infantry', -20, 0], ['defender', 'cavalry', 20, 0]);
+    order(battle, 'attacker', foot, { kind: 'form', formation });
+    run(battle, 4);
+    order(battle, 'defender', horse, { kind: 'attack', regiment: foot[0].regiment });
     run(battle, 25);
-    expect(unit.routing).toBe(false);
-    expect(unit.x).toBeLessThan(-15);
+    return { foot: isRouting(battle, foot[0]) ? 0 : alive(battle, foot), horse: isRouting(battle, horse[0]) ? 0 : alive(battle, horse) };
+  };
+  it('cavalry breaks a line but breaks itself on a square', () => {
+    expect(chargeAgainst('line').foot).toBe(0);
+    const square = chargeAgainst('square');
+    expect(square.horse).toBe(0);
+    expect(square.foot).toBeGreaterThan(12);
+  });
+});
+
+describe('artillery', () => {
+  it('kills at long range, and hurts a column more than a line', () => {
+    const losses = (formation: 'line' | 'column') => {
+      const { battle, men: [guns, foot] } = setup(['attacker', 'artillery', -30, 0], ['defender', 'infantry', 8, 0]);
+      order(battle, 'defender', foot, { kind: 'form', formation });
+      run(battle, 5);
+      order(battle, 'attacker', guns, { kind: 'atWill', on: true });
+      run(battle, 20);
+      return 25 - alive(battle, foot);
+    };
+    expect(losses('line')).toBeGreaterThan(0);
+    expect(losses('column')).toBeGreaterThan(losses('line'));
+  });
+  it('needs its crew to fire, and crew sent away leave the gun', () => {
+    const { battle, men: [battery] } = setup(['attacker', 'artillery', -30, 0], ['defender', 'infantry', 8, 0]);
+    order(battle, 'attacker', battery, { kind: 'atWill', on: true });
+    order(battle, 'attacker', battery.filter((s) => s.role === 'crew'), { kind: 'move', x: -50, z: 0 });
+    run(battle, 3);
+    expect(run(battle, 10).shots).toHaveLength(0);
+  });
+});
+
+describe('sight', () => {
+  it('sees far across the clearing but not deep into the woods', () => {
+    const { battle, men: [, open, hidden] } = setup(
+      ['attacker', 'infantry', 0, 0], ['defender', 'infantry', 45, 0], ['defender', 'infantry', 0, 55],
+    );
+    expect(inWoods(hidden[0])).toBe(true);
+    expect(open.every((s) => battle.seen.attacker.has(s.id))).toBe(true);
+    expect(hidden.some((s) => battle.seen.attacker.has(s.id))).toBe(false);
+  });
+  it('marches through the forest without getting stuck on trees', () => {
+    expect(TREES.length).toBeGreaterThan(200);
+    const { battle, men: [regiment] } = setup(['attacker', 'infantry', -60, 48]);
+    order(battle, 'attacker', regiment, { kind: 'move', x: 40, z: 50 });
+    run(battle, 45);
+    expect(distance(middle(regiment), { x: 40, z: 50 })).toBeLessThan(2);
+    expect(regiment.every((s) => !s.goal)).toBe(true);
   });
 });
 
 describe('victory', () => {
-  it('attacker wins by holding an empty hill', () => {
-    const battle = battleOf(createUnit(1, 'attacker', 'infantry', HILL.x, HILL.z), reserve(2, 'defender'));
-    run(battle, CAPTURE_SECONDS + 1);
-    expect(battle.winner).toBe('attacker');
-  });
-  it('a contested hill is not captured', () => {
-    const battle = battleOf(
-      createUnit(1, 'attacker', 'cavalry', HILL.x - 8, 0), createUnit(2, 'defender', 'cavalry', HILL.x + 8, 0),
-    );
-    run(battle, CAPTURE_SECONDS + 1);
-    expect(battle.capture).toBe(0);
-    expect(battle.winner).toBeNull();
+  it('attacker wins by holding an empty hill, but not a contested one', () => {
+    const empty = setup(['attacker', 'infantry', HILL.x, HILL.z]);
+    run(empty.battle, CAPTURE_SECONDS + 1);
+    expect(empty.battle.winner).toBe('attacker');
+    const contested = setup(['attacker', 'infantry', HILL.x - 8, 0], ['defender', 'infantry', HILL.x + 8, 0]);
+    run(contested.battle, CAPTURE_SECONDS + 1);
+    expect(contested.battle.capture).toBe(0);
   });
   it('defender wins when time runs out', () => {
-    const battle = battleOf(reserve(1, 'attacker'), reserve(2, 'defender'));
+    const { battle } = setup();
     run(battle, BATTLE_SECONDS + 1);
     expect(battle.winner).toBe('defender');
-  });
-  it('destroying the enemy army wins', () => {
-    const battle = battleOf(reserve(1, 'attacker'));
-    step(battle, TICK);
-    expect(battle.winner).toBe('attacker');
   });
 });

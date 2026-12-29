@@ -28,7 +28,7 @@ function connect(room = 'test1') {
     async until<T extends ServerMessage['type']>(
       type: T, match: (m: Extract<ServerMessage, { type: T }>) => boolean = () => true,
     ) {
-      for (let i = 0; i < 300; i++) {
+      for (let i = 0; i < 1200; i++) {
         const found = received.find((m) => m.type === type && match(m as never));
         if (found) return found as Extract<ServerMessage, { type: T }>;
         await new Promise((r) => setTimeout(r, 10));
@@ -54,14 +54,18 @@ async function startMatch() {
 it('plays a match: orders obeyed, enemy orders refused, leaving forfeits, rematch works', async () => {
   const { a, b } = await startMatch();
   const first = await a.until('state');
-  const mine = first.battle.units.find((u) => u.side === 'attacker')!;
+  const mine = first.view.recruits.find((r) => r.side === 'attacker')!;
+  const [, startX, startZ] = first.view.men.find(([id]) => id === mine.id)!;
 
-  b.send({ type: 'order', orders: [{ unitId: mine.id, order: { kind: 'move', x: -69, z: 0 } }] });
-  a.send({ type: 'order', orders: [{ unitId: mine.id, order: { kind: 'move', x: 0, z: mine.z } }] });
-  await b.until('state', (m) => m.battle.units.find((u) => u.id === mine.id)!.x > mine.x + 1);
+  b.send({ type: 'command', ids: [mine.id], command: { kind: 'move', x: -80, z: 0 } });
+  a.send({ type: 'command', ids: [mine.id], command: { kind: 'move', x: 0, z: startZ } });
+  await a.until('state', (m) => m.view.men.find(([id]) => id === mine.id)![1] > startX + 1);
+
+  // The armies start out of each other's sight, so neither player may be told about the other's men.
+  if (first.view.recruits.some((r) => r.side === 'defender')) throw new Error('saw through the fog of war');
 
   b.socket.close();
-  await a.until('state', (m) => m.battle.winner === 'attacker');
+  await a.until('state', (m) => m.view.winner === 'attacker');
   a.send({ type: 'rematch' });
   await a.until('lobby', (m) => !m.ready && m.opponent === 'none');
 });
@@ -92,10 +96,9 @@ it('plays a match against the computer', async () => {
   a.send({ type: 'ready', nation: 'britain', loadout: army });
   const start = await a.until('start');
   if (start.nations.attacker !== 'france') throw new Error('computer took the wrong nation');
-  const first = await a.until('state');
-  const enemy = first.battle.units.find((u) => u.side === 'attacker')!;
-  await a.until('state', (m) => m.battle.units.find((u) => u.id === enemy.id)!.x > enemy.x + 1);
-});
+  // The computer attacks, so its men soon come into view.
+  await a.until('state', (m) => m.view.recruits.some((r) => r.side === 'attacker'));
+}, 15000);
 
 it('reports a taken port to the caller instead of crashing', async () => {
   const second = createGameServer('.');

@@ -1,20 +1,44 @@
-import type { Battle, Loadout, Order, Shot, Side } from './sim';
+import type { Point } from './map';
+import type { Command, Loadout, Role, Shot, Side, Soldier, UnitType } from './sim';
 
 export type Nation = 'france' | 'britain';
-export const NATIONS: Record<Nation, { name: string; color: number }> = {
-  france: { name: 'France', color: 0x2f55b5 },
-  britain: { name: 'Britain', color: 0xc0302b },
-};
+export const NATIONS: Record<Nation, { name: string }> = { france: { name: 'France' }, britain: { name: 'Britain' } };
+
+/** What never changes about a man. Sent once, the first time a player sees him. */
+export interface Recruit { id: number; side: Side; type: UnitType; role: Role; regiment: number; height: number }
+
+export const POSES = ['march', 'ready', 'aim', 'reload', 'strike'] as const;
+export type Pose = (typeof POSES)[number];
+/** id, x, z, heading, index into POSES, 1 if running away, 1 if firing at will */
+export type Sighting = [number, number, number, number, number, number, number];
+
+export interface BattleView {
+  recruits: Recruit[];
+  men: Sighting[]; // your own men, and the enemies they can see
+  shots: Shot[];
+  deaths: number[];
+  clashes: Point[];
+  timeLeft: number;
+  capture: number;
+  winner: Side | null;
+  reason: string;
+}
 
 export type ClientMessage =
   | { type: 'swapSides' }
   | { type: 'addComputer' }
   | { type: 'ready'; nation: Nation; loadout: Loadout }
-  | { type: 'order'; orders: { unitId: number; order: Order }[] }
+  | { type: 'command'; ids: number[]; command: Command }
   | { type: 'rematch' };
 
 export type ServerMessage =
   | { type: 'lobby'; side: Side; ready: boolean; opponent: 'none' | 'human' | 'computer'; opponentNation: Nation | null }
   | { type: 'start'; side: Side; nations: Record<Side, Nation> }
-  | { type: 'state'; battle: Battle; shots: Shot[] }
+  | { type: 'state'; view: BattleView }
   | { type: 'error'; message: string; fatal: boolean };
+
+export function poseOf(s: Soldier): Pose {
+  if (s.striking > 0) return 'strike';
+  if (s.reloadLeft > 0 && !s.goal) return 'reload';
+  return s.drill;
+}

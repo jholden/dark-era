@@ -1,8 +1,8 @@
 import { Field, edgePan } from './field';
-import { NATIONS, type ClientMessage, type Nation, type ServerMessage } from './protocol';
+import type { Figure } from './army';
+import { NATIONS, type BattleView, type ClientMessage, type Nation, type ServerMessage } from './protocol';
 import {
-  BUDGET, CAPTURE_SECONDS, STATS, UNIT_TYPES, isValidLoadout, loadoutCost,
-  type Battle, type Loadout, type Order, type Side,
+  BUDGET, CAPTURE_SECONDS, STATS, UNIT_TYPES, isValidLoadout, loadoutCost, type Command, type Loadout, type Side,
 } from './sim';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -25,8 +25,9 @@ const cameFromFailedJoin = url.searchParams.has('unreachable');
 const field = new Field($<HTMLCanvasElement>('field'));
 const selected = new Set<number>();
 let side: Side = 'attacker';
-let battle: Battle | null = null;
-let coats: Record<Side, number> = { attacker: 0, defender: 0 };
+let battle: BattleView | null = null; // the latest news, or null in the lobby
+let nations: Record<Side, Nation> = { attacker: 'france', defender: 'britain' };
+const groups = new Map<string, number[]>(); // Ctrl+number selections
 let fatalError = false;
 
 socket.onmessage = (event) => {
@@ -34,18 +35,19 @@ socket.onmessage = (event) => {
   if (message.type === 'lobby') showLobby(message);
   else if (message.type === 'start') {
     side = message.side;
-    coats = { attacker: NATIONS[message.nations.attacker].color, defender: NATIONS[message.nations.defender].color };
+    nations = message.nations;
+    groups.clear();
     $('role').textContent = `${NATIONS[message.nations[side]].name}, ${side === 'attacker' ? 'take the hill' : 'hold the hill'}`;
     $('lobby').hidden = true;
-    $('hud').hidden = $('help').hidden = false;
-    field.lookAt({ x: side === 'attacker' ? -35 : 28, z: 5 });
+    $('hud').hidden = $('orders').hidden = false;
+    field.lookAt({ x: side === 'attacker' ? -40 : 36, z: 3 });
   } else if (message.type === 'state') {
-    battle = message.battle;
-    field.setUnits(battle.units, coats);
-    field.showShots(message.shots);
-    const commandable = new Set(battle.units.filter((u) => !u.routing).map((u) => u.id));
+    battle = message.view;
+    field.show(battle, side, nations);
+    const commandable = new Set(field.mine(side).map((f) => f.recruit.id));
     for (const id of selected) if (!commandable.has(id)) selected.delete(id);
     showHud(battle);
+    showSelection();
   } else {
     $('status').textContent = message.message;
     fatalError ||= message.fatal;
@@ -61,9 +63,9 @@ socket.onclose = () => {
 // --- Lobby
 const loadout: Loadout = { infantry: 5, cavalry: 2, artillery: 1 };
 const DESCRIPTIONS = {
-  infantry: 'Holds ground and stops cavalry',
-  cavalry: 'Fast. Runs down guns and shaken infantry',
-  artillery: 'Long range. Helpless up close',
+  infantry: '24 muskets. Forms squares to stop cavalry',
+  cavalry: '12 riders. Fast, and deadly to anyone not in square',
+  artillery: '2 guns, 8 crew. Long range, helpless up close',
 };
 for (const [id, nation] of Object.entries(NATIONS)) {
   const label = document.createElement('label');
@@ -124,7 +126,7 @@ function showLobby(lobby: Extract<ServerMessage, { type: 'lobby' }>) {
   field.clear();
   ready = lobby.ready;
   $('lobby').hidden = false;
-  $('hud').hidden = $('help').hidden = $('result').hidden = true;
+  $('hud').hidden = $('orders').hidden = $('result').hidden = true;
   $('side').textContent = lobby.side === 'attacker'
     ? 'You are attacking. Take the hill before time runs out.'
     : 'You are defending. Hold the hill until time runs out.';
@@ -140,7 +142,7 @@ function showLobby(lobby: Extract<ServerMessage, { type: 'lobby' }>) {
 }
 
 // --- Battle display
-function showHud(b: Battle) {
+function showHud(b: BattleView) {
   const seconds = Math.ceil(b.timeLeft);
   $('clock').textContent = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
   $<HTMLProgressElement>('capture').value = b.capture / CAPTURE_SECONDS;
@@ -152,12 +154,70 @@ function showResult(outcome: string, reason: string) {
   $('result').hidden = false;
 }
 
-// --- Battle controls
+// --- Orders
+type Action = Command['kind'] | 'line' | 'column' | 'square';
+const ACTIONS: { action: Action; key: string; label: string; hint: string }[] = [
+  { action: 'ready', key: 'R', label: 'Ready', hint: 'Halt and raise muskets' },
+  { action: 'aim', key: 'A', label: 'Aim', hint: 'Take aim. Get ready first' },
+  { action: 'fire', key: 'F', label: 'Fire', hint: 'Fire, then reload for 4 seconds. Aim first' },
+  { action: 'atWill', key: 'V', label: 'Fire at will', hint: 'Let them work through the drill on their own' },
+  { action: 'line', key: 'L', label: 'Line', hint: 'Two ranks. Most firepower' },
+  { action: 'column', key: 'C', label: 'Column', hint: 'Marches faster, but few can fire and cannon hurt more' },
+  { action: 'square', key: 'Q', label: 'Square', hint: 'Stops cavalry. Slow to move' },
+  { action: 'stop', key: 'S', label: 'Stop', hint: 'Halt and shoulder arms' },
+];
+const buttons = new Map(ACTIONS.map(({ action, key, label, hint }) => {
+  const button = Object.assign(document.createElement('button'), { type: 'button', title: hint });
+  button.append(label, Object.assign(document.createElement('kbd'), { textContent: key }));
+  button.onclick = () => { perform(action); button.blur(); };
+  $('buttons').append(button);
+  return [action, button] as const;
+}));
+
+function orderSelected(command: Command) {
+  if (selected.size && battle && !battle.winner) send({ type: 'command', ids: [...selected], command });
+}
+const chosen = () => field.mine(side).filter((f) => selected.has(f.recruit.id));
+const allAtWill = (men: Figure[]) => men.length > 0 && men.every((f) => f.atWill);
+const armed = (f: Figure) => f.recruit.role === 'gun' || (f.recruit.type === 'infantry' && f.recruit.role === 'soldier');
+
+function perform(action: Action) {
+  if (!selected.size) return;
+  if (action === 'line' || action === 'column' || action === 'square') orderSelected({ kind: 'form', formation: action });
+  else if (action === 'atWill') orderSelected({ kind: 'atWill', on: !allAtWill(chosen().filter(armed)) });
+  else if (action === 'stop' || action === 'ready' || action === 'aim' || action === 'fire') orderSelected({ kind: action });
+  field.sound.drum(action === 'fire' ? [0] : action === 'square' ? [0, 0.1, 0.2, 0.3, 0.4] : [0, 0.14]);
+}
+
+/** Lists who is selected and lights up the next step of the drill. */
+function showSelection() {
+  const men = chosen();
+  const guns = men.filter(armed);
+  const count = (test: (f: Figure) => boolean) => men.filter(test).length;
+  const parts = [
+    [count((f) => f.recruit.type === 'infantry'), 'infantry'], [count((f) => f.recruit.type === 'cavalry'), 'cavalry'],
+    [count((f) => f.recruit.type === 'artillery' && f.recruit.role !== 'gun'), 'crew'], [count((f) => f.recruit.role === 'gun'), 'cannon'],
+  ].filter(([n]) => n).map(([n, name]) => `${n} ${name}`);
+  const doing = (['ready', 'aim', 'reload'] as const).map((pose) => [guns.filter((f) => f.pose === pose).length, { ready: 'ready', aim: 'aiming', reload: 'reloading' }[pose]] as const)
+    .filter(([n]) => n).map(([n, name]) => `${n} ${name}`);
+  $('chosen').textContent = men.length ? parts.join(', ') + (doing.length ? `: ${doing.join(', ')}` : '') : 'Drag to select soldiers. Double-click one to select his legion.';
+  const most = (pose: string) => guns.length > 0 && guns.filter((f) => f.pose === pose).length > guns.length / 2;
+  const next: Action | null = most('march') ? 'ready' : most('ready') ? 'aim' : most('aim') ? 'fire' : null;
+  for (const [action, button] of buttons) {
+    button.disabled = men.length === 0;
+    button.classList.toggle('next', action === next);
+  }
+  buttons.get('atWill')!.setAttribute('aria-pressed', String(allAtWill(guns)));
+}
+showSelection();
+
+// --- Mouse and keyboard
 const canvas = $('field');
 const dragBox = $('drag-box');
 const mouse = { x: innerWidth / 2, y: innerHeight / 2, inside: false };
 const keys = new Set<string>();
 let dragStart: { x: number; y: number } | null = null;
+let lastClick = { regiment: -1, at: 0 };
 
 const dragRect = () => ({
   left: Math.min(dragStart!.x, mouse.x), right: Math.max(dragStart!.x, mouse.x),
@@ -165,30 +225,22 @@ const dragRect = () => ({
 });
 const isDrag = () => dragStart !== null && Math.hypot(mouse.x - dragStart.x, mouse.y - dragStart.y) > 6;
 
-function orderSelected(orderFor: (unitId: number) => Order) {
-  if (selected.size) send({ type: 'order', orders: [...selected].map((unitId) => ({ unitId, order: orderFor(unitId) })) });
-}
-
+addEventListener('pointerdown', () => field.sound.start());
 canvas.addEventListener('pointerdown', (event) => {
+  Object.assign(mouse, { x: event.clientX, y: event.clientY });
   if (!battle || battle.winner) return;
   if (event.button === 0) {
     dragStart = { x: event.clientX, y: event.clientY };
     canvas.setPointerCapture(event.pointerId);
-  } else if (event.button === 2) {
-    const target = field.unitAt(event.clientX, event.clientY);
-    if (target && target.side !== side) return orderSelected(() => ({ kind: 'attack', targetId: target.id }));
-    const destination = field.groundAt(event.clientX, event.clientY);
-    if (!destination) return;
-    // Keep the group's shape: every unit shifts by the same amount.
-    const group = battle.units.filter((u) => selected.has(u.id));
-    const center = {
-      x: group.reduce((sum, u) => sum + u.x, 0) / group.length,
-      z: group.reduce((sum, u) => sum + u.z, 0) / group.length,
-    };
-    orderSelected((unitId) => {
-      const unit = group.find((u) => u.id === unitId)!;
-      return { kind: 'move', x: destination.x + unit.x - center.x, z: destination.z + unit.z - center.z };
-    });
+  } else if (event.button === 2 && selected.size) {
+    const target = field.figureAt(event.clientX, event.clientY);
+    if (target && target.recruit.side !== side) orderSelected({ kind: 'attack', regiment: target.recruit.regiment });
+    else {
+      const destination = field.groundAt(event.clientX, event.clientY);
+      if (!destination) return;
+      orderSelected({ kind: 'move', ...destination });
+    }
+    field.sound.drum([0, 0.09, 0.18]);
   }
 });
 addEventListener('pointermove', (event) => {
@@ -200,13 +252,23 @@ addEventListener('pointermove', (event) => {
 });
 addEventListener('pointerup', (event) => {
   if (event.button !== 0 || !dragStart) return;
-  const r = dragRect();
-  const clicked = field.unitAt(event.clientX, event.clientY);
-  const units = isDrag() ? field.unitsInBox(r.left, r.top, r.right, r.bottom) : clicked ? [clicked] : [];
+  let men: Figure[];
+  if (isDrag()) {
+    const r = dragRect();
+    men = field.inBox(side, r.left, r.top, r.right, r.bottom);
+  } else {
+    const man = field.figureAt(event.clientX, event.clientY);
+    const own = man && man.recruit.side === side && !man.routing ? man : null;
+    const regiment = own?.recruit.regiment ?? -1;
+    const double = own && lastClick.regiment === regiment && performance.now() - lastClick.at < 350;
+    men = double ? field.mine(side).filter((f) => f.recruit.regiment === regiment) : own ? [own] : [];
+    lastClick = { regiment, at: performance.now() };
+  }
   if (!event.shiftKey) selected.clear();
-  for (const unit of units) if (unit.side === side && !unit.routing) selected.add(unit.id);
+  for (const man of men) selected.add(man.recruit.id);
   dragStart = null;
   dragBox.hidden = true;
+  showSelection();
 });
 canvas.addEventListener('contextmenu', (event) => event.preventDefault());
 canvas.addEventListener('wheel', (event) => { event.preventDefault(); field.zoomBy(event.deltaY); }, { passive: false });
@@ -214,13 +276,31 @@ document.addEventListener('mouseleave', () => { mouse.inside = false; });
 addEventListener('blur', () => keys.clear());
 addEventListener('keyup', (event) => keys.delete(event.key));
 addEventListener('keydown', (event) => {
+  if (event.target instanceof HTMLInputElement) return;
   keys.add(event.key);
-  if (battle && event.key.toLowerCase() === 's') orderSelected(() => ({ kind: 'idle' }));
+  if (event.repeat) return;
+  const key = event.key.toUpperCase();
+  if (/^[1-9]$/.test(key) && battle) {
+    if (event.ctrlKey || event.metaKey) { groups.set(key, [...selected]); event.preventDefault(); }
+    else if (groups.has(key)) {
+      const saved = new Set(groups.get(key));
+      selected.clear();
+      for (const man of field.mine(side)) if (saved.has(man.recruit.id)) selected.add(man.recruit.id);
+      showSelection();
+    }
+    return;
+  }
+  if (event.ctrlKey || event.metaKey || event.altKey) return;
+  if (key === 'M') toggleSound();
+  const action = ACTIONS.find((a) => a.key === key)?.action;
+  if (action && battle) perform(action);
 });
+function toggleSound() { $('sound').textContent = field.sound.toggle() ? 'Sound off' : 'Sound on'; }
+$('sound').onclick = () => { toggleSound(); $('sound').blur(); };
 
 let last = performance.now();
 function frame(now: number) {
-  const dt = Math.min(0.1, (now - last) / 1000);
+  const dt = (now - last) / 1000;
   last = now;
   const pan = { x: 0, z: 0 };
   if (battle) {
