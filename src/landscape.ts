@@ -43,22 +43,32 @@ const bumps = (pattern: string, strength: number) => `
     normal = normalize(normal - (viewMatrix * vec4(dx, 0.0, dz, 0.0)).xyz * ${strength.toFixed(2)}); }`;
 
 function buildSurface(fog: FogOfWar, ground: Ground): THREE.Mesh {
-  const { snowy } = ground.spec;
-  const geometry = new THREE.PlaneGeometry(MAP.halfWidth * 2 + 60, MAP.halfDepth * 2 + 60, 280, 210).rotateX(-Math.PI / 2);
+  const { snowy } = ground.spec, columns = 280, rows = 210;
+  const geometry = new THREE.PlaneGeometry(MAP.halfWidth * 2 + 60, MAP.halfDepth * 2 + 60, columns, rows).rotateX(-Math.PI / 2);
   const position = geometry.attributes.position;
   const colors: number[] = [], ice: number[] = [];
   const [open, patchy, woods] = snowy ? [0xc6d1de, 0xa9b8ca, 0x8f9db0] : [0x66753a, 0x8b8648, 0x4a3f2a];
   const meadow = new THREE.Color(open), dry = new THREE.Color(patchy), soil = new THREE.Color(woods), mud = new THREE.Color(0x3b3524), mixed = new THREE.Color();
+  const crest = new THREE.Color(snowy ? 0xe6edf5 : 0x9a9a55), bare = new THREE.Color(snowy ? 0x75746f : 0x776145);
+  const heights = Array.from({ length: position.count }, (_, i) => ground.bed(position.getX(i), position.getZ(i)));
+  /** The height a number of steps to the side. */
+  const near = (i: number, across: number, down: number) => {
+    const column = i % (columns + 1), row = Math.floor(i / (columns + 1));
+    return heights[THREE.MathUtils.clamp(row + down, 0, rows) * (columns + 1) + THREE.MathUtils.clamp(column + across, 0, columns)];
+  };
+  const around = (i: number, steps: number) => (near(i, steps, 0) + near(i, -steps, 0) + near(i, 0, steps) + near(i, 0, -steps)) / 4;
   for (let i = 0; i < position.count; i++) {
     const x = position.getX(i), z = position.getZ(i), p = { x, z };
-    const height = ground.bed(x, z);
+    const height = heights[i];
     position.setY(i, height);
     const patch = 0.5 + 0.5 * Math.sin(x * 0.11 + Math.sin(z * 0.17) * 1.7) * Math.cos(z * 0.13 + x * 0.04);
     mixed.copy(meadow).lerp(dry, patch * 0.65).lerp(soil, THREE.MathUtils.smoothstep(ground.woodsDepth(p), 0.95, 1.1) * 0.85);
     mixed.lerp(mud, Math.max(1 - THREE.MathUtils.smoothstep(ground.toRiver(p), RIVER.half + 0.6, RIVER.half + 3.2), 0.75 * (1 - THREE.MathUtils.smoothstep(ground.marshDepth(p), 0.75, 1.15))));
-    // Soft shade in hollows and under the trees.
-    const around = (ground.bed(x + 4, z) + ground.bed(x - 4, z) + ground.bed(x, z + 4) + ground.bed(x, z - 4)) / 4;
-    let light = THREE.MathUtils.clamp(1 - (around - height) * 1.5, 0.62, 1.16);
+    // Hilltops are bleached by the sun, and the earth shows through on steep slopes.
+    const steep = Math.hypot(near(i, 1, 0) - near(i, -1, 0), near(i, 0, 1) - near(i, 0, -1)) / 1.75;
+    mixed.lerp(crest, THREE.MathUtils.smoothstep(ground.rise(p), 1.5, 6.5) * 0.5).lerp(bare, THREE.MathUtils.smoothstep(steep + 0.12 * Math.sin(x * 0.9 + z * 0.4) * Math.sin(z * 1.1), 0.34, 0.72) * 0.7);
+    // Soft shade in hollows, at the foot of hills and under the trees.
+    let light = THREE.MathUtils.clamp(1 - (around(i, 5) - height) * 1.3 - (around(i, 12) - height) * 0.22, 0.5, 1.22);
     for (const tree of ground.trees) {
       const d = Math.hypot(tree.x - x, tree.z - z) / (3.4 * tree.size);
       if (d < 1) light *= 0.56 + 0.44 * d * d;
