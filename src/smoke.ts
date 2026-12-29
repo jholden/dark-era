@@ -138,7 +138,7 @@ const BALL = new THREE.SphereGeometry(0.16, 12, 9);
 const IRON = new THREE.MeshStandardMaterial({ color: 0x1b1b1d, roughness: 0.5 });
 
 /** A repeating cloud pattern: several sizes of smooth noise added together. */
-function billowTexture(): THREE.DataTexture {
+export function billowTexture(): THREE.DataTexture {
   const size = 256, pixels = new Uint8Array(size * size * 4);
   const random = randomFrom(99);
   const layers = [8, 16, 32, 64].map((cells) => ({ cells, values: Array.from({ length: cells * cells }, random) }));

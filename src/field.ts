@@ -5,6 +5,7 @@ import { Army, type Blow, type Figure } from './army';
 import { blow, newWind } from './flags';
 import { FogOfWar } from './fog';
 import { buildLandscape, groundHeight, setGround, type Landscape } from './landscape';
+import { buildMist } from './mist';
 import { MAP, groundOf, type MapId, type Point } from './map';
 import type { BattleView, Nation } from './protocol';
 import { isMounted, type Side } from './sim';
@@ -41,6 +42,7 @@ export class Field {
   private scenic = false;
   private nextSculpt = 0;
   private readonly dawn = dawnSky();
+  private mist = new THREE.Color();
   private automatic = true;
   private readonly raycaster = new THREE.Raycaster();
   private focus: Point = { x: 0, z: 0 };
@@ -55,7 +57,6 @@ export class Field {
     this.renderer.shadowMap.enabled = true;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.02;
-    this.scene.background = new THREE.Color(0x10140f);
     const studio = new THREE.PMREMGenerator(this.renderer);
     this.scene.environment = studio.fromScene(new RoomEnvironment(), 0.04).texture;
     this.scene.environmentIntensity = 0.36; // a gentle sheen on brass and leather
@@ -63,7 +64,7 @@ export class Field {
     this.sun.shadow.mapSize.set(2048, 2048);
     this.sun.shadow.normalBias = 0.05;
     this.sun.shadow.radius = 3;
-    this.scene.add(this.sky, this.sun, this.sun.target, this.army.group, this.smoke.group);
+    this.scene.add(this.sky, this.sun, this.sun.target, this.army.group, this.smoke.group, buildMist(this.fog));
     this.setMap('forest');
     addEventListener('resize', () => this.resize());
     this.resize();
@@ -88,7 +89,8 @@ export class Field {
     this.sky.color.set(snowy ? 0xbfd4f2 : 0xcfe0ff);
     this.sky.groundColor.set(snowy ? 0x8f9db0 : 0x5d5a38);
     this.sky.intensity = snowy ? 0.95 : 1.05;
-    if (!this.scenic) this.scene.background = new THREE.Color(snowy ? 0x1b222c : 0x10140f);
+    this.mist = new THREE.Color(snowy ? 0xb4c0cd : 0x929c8f);
+    this.showSky();
     this.applyQuality();
   }
 
@@ -131,7 +133,11 @@ export class Field {
   setScenic(on: boolean) {
     this.scenic = on;
     this.orbit = 0;
-    this.scene.background = on ? this.dawn : new THREE.Color(0x10140f);
+    this.showSky();
+  }
+  private showSky() {
+    this.scene.background = this.scenic ? this.dawn : this.mist;
+    this.fog.setMist(this.scenic ? new THREE.Color(DAWN_HORIZON) : this.mist);
   }
   zoomBy(wheelDelta: number) {
     this.zoomGoal = THREE.MathUtils.clamp(this.zoomGoal * Math.exp(wheelDelta * 0.0012), NEAREST, FARTHEST);
@@ -304,12 +310,13 @@ function blowFrom(view: BattleView, f: Figure): Blow | null {
   return null;
 }
 
+const DAWN_HORIZON = '#eba65a';
 /** A smoky red dawn for the title screen. */
 function dawnSky(): THREE.Texture {
   const canvas = Object.assign(document.createElement('canvas'), { width: 4, height: 512 });
   const pen = canvas.getContext('2d')!;
   const sky = pen.createLinearGradient(0, 0, 0, 512);
-  for (const [at, color] of [[0, '#1a2233'], [0.16, '#4a3a4a'], [0.27, '#a85a3c'], [0.36, '#eba65a'], [1, '#eba65a']] as const) sky.addColorStop(at, color);
+  for (const [at, color] of [[0, '#1a2233'], [0.16, '#4a3a4a'], [0.27, '#a85a3c'], [0.36, DAWN_HORIZON], [1, DAWN_HORIZON]] as const) sky.addColorStop(at, color);
   pen.fillStyle = sky;
   pen.fillRect(0, 0, 4, 512);
   const texture = new THREE.CanvasTexture(canvas);

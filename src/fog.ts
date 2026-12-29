@@ -46,7 +46,10 @@ export class FogOfWar {
   private readonly shown = new Float32Array(COLUMNS * ROWS);
   private readonly texture = new THREE.DataTexture(this.pixels, COLUMNS, ROWS);
   private readonly cells: (Point & { sight: number })[] = [];
+  /** The color everything fades to at the border, as it appears on screen. */
+  readonly mistColor = { value: new THREE.Color() };
   private readonly uniforms = {
+    mistColor: this.mistColor, mapEdge: { value: new THREE.Vector2(MAP.halfWidth, MAP.halfDepth) },
     fogMap: { value: this.texture }, fogSize: { value: new THREE.Vector2(WIDTH, DEPTH) },
     windTime: wind.time, windDirection: wind.direction, windDrift: wind.drift, // clouds drift with the wind too
   };
@@ -63,15 +66,18 @@ export class FogOfWar {
     for (const cell of this.cells) cell.sight = ground.sightTo(cell);
   }
 
+  /** `color` is what the sky behind the mist shows. */
+  setMist(color: THREE.Color) {
+    this.mistColor.value.copy(color).convertLinearToSRGB(); // it is mixed in after the picture is converted for the screen
+  }
+
   /** With no men given, the whole field is lit, as behind the menu. */
   look(men: Point[] | null) {
     const observers = men && lookouts(men);
     this.cells.forEach((cell, i) => {
       let near = Infinity;
       if (observers) for (const o of observers) near = Math.min(near, distance(o, cell));
-      const offMap = Math.max(Math.abs(cell.x) - MAP.halfWidth, Math.abs(cell.z) - MAP.halfDepth, 0);
-      const edge = 1 - offMap / MARGIN;
-      this.goal[i] = edge * (observers ? THREE.MathUtils.clamp((cell.sight - near) / SOFT_EDGE + 0.5, 0, 1) : 1);
+      this.goal[i] = (observers ? THREE.MathUtils.clamp((cell.sight - near) / SOFT_EDGE + 0.5, 0, 1) : 1);
     });
   }
 
@@ -113,7 +119,7 @@ export class FogOfWar {
           vField = (modelMatrix * fieldPosition).xyz;`);
       shader.fragmentShader = shader.fragmentShader
         .replace('#include <common>', `#include <common>
-          varying vec3 vField; uniform sampler2D fogMap; uniform vec2 fogSize; uniform vec2 windDrift;
+          varying vec3 vField; uniform sampler2D fogMap; uniform vec2 fogSize; uniform vec2 windDrift; uniform vec3 mistColor; uniform vec2 mapEdge;
           ${extra.figure ? 'varying float vShine; varying float vCloth; varying float vSkin; varying float vWear; varying vec3 vBody;' : ''} ${extra.declareFragment ?? ''}
           float bell(float v) { return exp(-v * v); } // pow() of a negative number breaks on some graphics cards
           float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
@@ -134,7 +140,12 @@ export class FogOfWar {
           outgoingLight *= mix(1.0, 0.66, smoothstep(0.46, 0.72, cloud));
           float lit = texture2D(fogMap, vField.xz / fogSize + 0.5).r;
           outgoingLight = mix(outgoingLight * vec3(0.16, 0.19, 0.25), outgoingLight, lit);
-          #include <opaque_fragment>`);
+          #include <opaque_fragment>`)
+        // The mist goes on last, so it matches the sky behind it exactly.
+        .replace('#include <colorspace_fragment>', `#include <colorspace_fragment>
+          float beyond = length(max(abs(vField.xz) - mapEdge + 4.0, 0.0));
+          beyond += (noise(vField.xz * 0.07 - windDrift * 0.12) - 0.5) * 9.0 * smoothstep(0.0, 6.0, beyond);
+          gl_FragColor.rgb = mix(gl_FragColor.rgb, mistColor, smoothstep(0.0, 23.0, beyond));`);
     };
     return material;
   }
