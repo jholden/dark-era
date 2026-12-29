@@ -534,6 +534,9 @@ function frame(now: number) {
   }
   title.play(dt);
   field.render(dt, now / 1000, selected, pan, spin);
+  const over = battle && !battle.winner ? field.overLeader(side) : null;
+  $('you').hidden = !over;
+  if (over) $('you').style.transform = `translate(${over.x}px, ${over.y}px) translate(-50%, -100%)`;
   requestAnimationFrame(frame);
 }
 applySettings();

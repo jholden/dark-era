@@ -445,6 +445,13 @@ export class Field {
     return { x: ((p.x + 1) / 2) * innerWidth, y: ((1 - p.y) / 2) * innerHeight };
   }
 
+  /** Where on the screen a name over your general's head goes, or null if he isn't in view. */
+  overLeader(side: Side): { x: number; y: number } | null {
+    const you = this.leader(side);
+    const at = you && this.onScreen(you, 3.6);
+    return at && at.x > 0 && at.x < innerWidth && at.y > 0 && at.y < innerHeight ? at : null;
+  }
+
   /** Whether any enemy is in sight to charge at. */
   seesEnemies(side: Side): boolean { return this.living().some((f) => f.recruit.side !== side && f.recruit.role !== 'gun'); }
 
