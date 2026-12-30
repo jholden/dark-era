@@ -104,12 +104,10 @@ export interface Battle {
 }
 
 export const SLOTS = 8;
-export const MOST_BATTERIES = 2;
-export const TEST_SLOTS = 13; // in the testing setting, which has no limit on guns either
+export const TEST_SLOTS = 13; // in the testing setting
 /** Every nation has at least this many different flags of each kind, and no two legions may ever carry the same. */
 export const FLAGS_OF_A_KIND = 9;
 export const RESERVE_SLOTS = 1; // legions that can be called in later
-export const MOST_RESERVE_BATTERIES = 1;
 export const COUNTDOWN_SECONDS = 5;
 export const LEADER_HP = 12;
 /** Where each army starts from: opposite corners of the map. */
@@ -216,16 +214,15 @@ const DRILL_ORDER: Drill[] = ['march', 'ready', 'aim'];
 export const otherSide = (side: Side): Side => (side === 'west' ? 'east' : 'west');
 export const hasGun = (s: Soldier) => s.role === 'gun' || (isMusketeer(s.type) && s.role === 'soldier');
 
-const fitsSlots = (value: unknown, slots: number, batteries: number): value is Loadout =>
-  Array.isArray(value) && value.length === slots && value.every((slot) => slot === null || SLOT_TYPES.includes(slot))
-  && value.filter((slot) => slot !== null && isBattery(slot)).length <= batteries;
-export const isValidLoadout = (value: unknown, testing = false): value is Loadout => fitsSlots(value, testing ? TEST_SLOTS : SLOTS, testing ? TEST_SLOTS : MOST_BATTERIES) && value.some((slot) => slot !== null);
+const fitsSlots = (value: unknown, slots: number): value is Loadout =>
+  Array.isArray(value) && value.length === slots && value.every((slot) => slot === null || SLOT_TYPES.includes(slot));
+export const isValidLoadout = (value: unknown, testing = false): value is Loadout => fitsSlots(value, testing ? TEST_SLOTS : SLOTS) && value.some((slot) => slot !== null);
 /** Whether another legion of this type would still get a flag of its own. */
 export const hasFlagLeft = (army: Loadout, type: SlotType) => army.filter((slot) => slot !== null && bannerKind(slot) === bannerKind(type)).length < FLAGS_OF_A_KIND;
 /** Whether every legion of an army, with its reserves, gets a flag of its own. */
 export const hasEnoughFlags = (army: Loadout) => army.every((slot, i) => slot === null || hasFlagLeft(army.slice(0, i), slot));
 /** Reserves may be left empty. */
-export const areValidReserves = (value: unknown): value is Loadout => fitsSlots(value, RESERVE_SLOTS, MOST_RESERVE_BATTERIES);
+export const areValidReserves = (value: unknown): value is Loadout => fitsSlots(value, RESERVE_SLOTS);
 
 // --- Setting up
 

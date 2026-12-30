@@ -15,7 +15,7 @@ import { paintBattle } from './painting';
 import { portraits, standingGeneral } from './portraits';
 import { NATIONS, type BattleView, type ClientMessage, type Nation, type Recruit, type ServerMessage } from './protocol';
 import {
-  TEST_SLOTS, hasEnoughFlags, hasFlagLeft, isBattery, MOST_BATTERIES, MOST_RESERVE_BATTERIES, RESERVE_SLOTS, SLOTS, SLOT_TYPES, isMounted, isMusketeer, isValidLoadout, middle, type Command, type Loadout, type Side, type SlotType,
+  TEST_SLOTS, hasEnoughFlags, hasFlagLeft, isBattery, RESERVE_SLOTS, SLOTS, SLOT_TYPES, isMounted, isMusketeer, isValidLoadout, middle, type Command, type Loadout, type Side, type SlotType,
 } from './sim';
 import { chartPicture } from './chart';
 import { LegionCards, WarMap } from './panels';
@@ -183,8 +183,8 @@ const KINDS: Record<SlotType, { name: string; about: string }> = {
   mercenaries: { name: 'Mercenaries', about: '12 foreign veterans. Quick to reload, hard to scare, and hard to spot in the woods' },
   sabers: { name: 'Sword cavalry', about: '12 riders. Best in a long fight' },
   lancers: { name: 'Lancers', about: '12 spears. Best on the charge' },
-  artillery: { name: 'Artillery', about: `2 cannon, 8 crew. ${MOST_BATTERIES} slots at most, except in testing` },
-  mortars: { name: 'Mortars', about: '2 mortars, 8 crew. Shoot over walls, but slow and wild. Share the slots of artillery' },
+  artillery: { name: 'Artillery', about: '2 cannon, 8 crew. Hit hard from far away' },
+  mortars: { name: 'Mortars', about: '2 mortars, 8 crew. Shoot over walls, but slow and wild' },
   band: { name: 'Band', about: 'Men nearby march and reload faster, and stay brave' },
 };
 const loadout: Loadout = ['infantry', 'infantry', 'riflemen', 'mercenaries', 'sabers', 'lancers', 'artillery', 'band'];
@@ -230,10 +230,7 @@ let testing = false;
 function setTesting(on: boolean) {
   testing = on;
   while (loadout.length < TEST_SLOTS && on) loadout.push(null);
-  if (on) return;
-  loadout.length = SLOTS;
-  let guns = 0;
-  loadout.forEach((slot, i) => { if (slot && isBattery(slot) && ++guns > MOST_BATTERIES) loadout[i] = null; });
+  if (!on) loadout.length = SLOTS;
 }
 const slotButtons = [['slots', loadout, TEST_SLOTS], ['reserve-slots', reserves, RESERVE_SLOTS]].flatMap(([row, army, most]) =>
   Array.from({ length: most as number }, (_, i) => [army as Loadout, i, choice(row as string, '', () => { (army as Loadout)[i] = null; showSlots(); })] as const));
@@ -252,7 +249,7 @@ const kindButtons = SLOT_TYPES.map((type) => {
 function showSlots() {
   const pictures = portraits(nation);
   const count = (army: Loadout, test: (slot: SlotType | null) => boolean) => army.filter(test).length;
-  const army = filling(), batteries = army === loadout ? (testing ? TEST_SLOTS : MOST_BATTERIES) : MOST_RESERVE_BATTERIES;
+  const army = filling();
   for (const [from, i, button] of slotButtons) {
     const slot = from[i];
     button.hidden = i >= from.length;
@@ -263,7 +260,7 @@ function showSlots() {
     button.disabled = ready || !slot;
   }
   for (const [type, button] of kindButtons) {
-    button.disabled = ready || !army.includes(null) || (isBattery(type) && count(army, (slot) => slot !== null && isBattery(slot)) >= batteries) || !hasFlagLeft([...loadout, ...reserves], type);
+    button.disabled = ready || !army.includes(null) || !hasFlagLeft([...loadout, ...reserves], type);
     button.title = hasFlagLeft([...loadout, ...reserves], type) ? '' : 'No flags left for more of these';
   }
   for (const [id, button] of nationButtons) { button.setAttribute('aria-pressed', String(id === nation)); button.disabled = ready || id === taken; button.title = id === taken ? 'Your opponent has this nation' : ''; }

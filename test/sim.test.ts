@@ -31,9 +31,9 @@ describe('armies', () => {
     expect(isValidLoadout(slots())).toBe(false);
     expect(isValidLoadout(['infantry'])).toBe(false);
     expect(isValidLoadout(slots('general'))).toBe(false);
-    expect(isValidLoadout(slots('artillery', 'artillery', 'artillery'))).toBe(false);
+    expect(isValidLoadout(slots('artillery', 'artillery', 'artillery', 'mortars'))).toBe(true);
     expect(isValidLoadout(null)).toBe(false);
-    // The testing setting has 13 slots and no limit on guns, but no two legions may carry the same flag.
+    // The testing setting has 13 slots, but no two legions may carry the same flag.
     const many = (...types: string[]) => Array.from({ length: 13 }, (_, i) => types[i % types.length]) as Loadout;
     expect(isValidLoadout(many('artillery', 'sabers'), true)).toBe(true);
     expect(isValidLoadout(many('infantry', 'sabers'))).toBe(false);
