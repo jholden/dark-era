@@ -6,7 +6,7 @@ import { SMOKE } from './powder';
 
 const MOST = 2600;
 const DRIFT = 2.4 * SMOKE.drift; // puffs slow down in the air by the first, so they settle at the same speed as the smoke men hide in
-interface Puff { x: number; y: number; z: number; vx: number; vy: number; vz: number; age: number; life: number; from: number; to: number; shade: number; strength: number; seed: number }
+interface Puff { x: number; y: number; z: number; vx: number; vy: number; vz: number; age: number; life: number; from: number; to: number; shade: number; strength: number; seed: number; lift?: number }
 
 export class Smoke {
   readonly group = new THREE.Group();
@@ -96,6 +96,11 @@ export class Smoke {
     if (cannon) this.dust(new THREE.Vector3(at.x, at.y - 1, at.z), 8);
   }
 
+  /** A thin gray column rises from a hearth. */
+  chimney(at: THREE.Vector3) {
+    this.add({ x: at.x + (Math.random() - 0.5) * 0.2, y: at.y, z: at.z + (Math.random() - 0.5) * 0.2, vx: 0, vy: 0.7, vz: 0, lift: 1.7, life: 4.5 + Math.random() * 3, from: 0.35, to: 1.9 + Math.random() * 0.8, shade: 0.72, strength: 0.34 });
+  }
+
   /** Someone breathes out in the cold. Powder smoke goes first when there is a lot in the air. */
   breath(x: number, y: number, z: number, fx: number, fz: number, size: number) {
     if (this.thin || this.puffs.length > MOST * 0.6) return;
@@ -168,7 +173,7 @@ export class Smoke {
       p.age += dt;
       if (p.age >= p.life) { this.puffs.splice(i--, 1); continue; }
       const slow = Math.exp(-dt * 2.4);
-      p.vx = p.vx * slow + drift.x * dt * DRIFT; p.vz = p.vz * slow + drift.y * dt * DRIFT; p.vy *= slow;
+      p.vx = p.vx * slow + drift.x * dt * DRIFT; p.vz = p.vz * slow + drift.y * dt * DRIFT; p.vy = p.vy * slow + (p.lift ?? 0) * dt;
       p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt;
       const t = p.age / p.life;
       this.places.set([p.x, p.y, p.z], n * 3);

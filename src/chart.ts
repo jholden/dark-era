@@ -3,7 +3,7 @@ import { MAP, RIVER, distance, groundOf, randomFrom, type Ground } from './map';
 import type { MapId } from './battlefields';
 
 type Ink = [number, number, number];
-const PAPER: Ink = [226, 208, 166], GRASS: Ink = [152, 166, 98], WOODS: Ink = [84, 106, 58], WATER: Ink = [98, 134, 148], ICE: Ink = [176, 198, 206], MARSH: Ink = [118, 138, 104], HILL: Ink = [188, 152, 98], SNOW: Ink = [226, 224, 214], ROAD: Ink = [186, 150, 98], INK = '#4a3420';
+const PAPER: Ink = [226, 208, 166], GRASS: Ink = [152, 166, 98], WOODS: Ink = [84, 106, 58], WATER: Ink = [98, 134, 148], ICE: Ink = [176, 198, 206], MARSH: Ink = [118, 138, 104], HILL: Ink = [188, 152, 98], HOLLOW: Ink = [92, 78, 52], SNOW: Ink = [226, 224, 214], ROAD: Ink = [186, 150, 98], INK = '#4a3420';
 
 export function drawChart(ground: Ground, width: number): HTMLCanvasElement {
   const height = Math.round((width * MAP.halfDepth) / MAP.halfWidth), scale = width / (MAP.halfWidth * 2);
@@ -18,6 +18,7 @@ export function drawChart(ground: Ground, width: number): HTMLCanvasElement {
     if (ground.woodsDepth(p) > 1) wash(WOODS, 0.6);
     if (ground.marshDepth(p) < 1) wash(MARSH, (y % 4 < 2 ? 0.8 : 0.4));
     if (ground.iceDepth(p) < 1) wash(ICE, 0.85);
+    if (ground.isInHollow(p)) wash(HOLLOW, 0.4);
     if (ground.toRoad(p) < 1.4) wash(ROAD, 0.8);
     if (ground.toRiver(p) < RIVER.half) wash(ground.footing(p) === 'ford' ? ICE : WATER, 0.9);
     // Light from the upper left, a line at every step up a hill, and the grain of the paper.

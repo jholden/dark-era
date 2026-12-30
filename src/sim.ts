@@ -964,7 +964,7 @@ function workGun(battle: Battle, s: Soldier, dt: number, wound: (s: Soldier) => 
 
 /** How the ground changes a shot: better from above, worse at a man among the trees. */
 function aimAt(battle: Battle, from: Soldier, at: Soldier): number {
-  return fromAbove(battle, from, at, HIGH_SHOT) * (1 - SHAKEN.aim * fearOf(battle, from)) * (battle.ground.inWoods(at) ? WOODS_COVER : 1) * (at.formation === 'skirmish' ? SPREAD_OUT : 1) * (battle.ground.isOnWall(at) && battle.ground.isWalledOff(from, at) ? RAMPART_COVER : battle.ground.isBehindWall(at, from) ? WALL_COVER : battle.ground.craterDepth(at) > CRATER.deep ? CRATER.cover : 1);
+  return fromAbove(battle, from, at, HIGH_SHOT) * (1 - SHAKEN.aim * fearOf(battle, from)) * (battle.ground.inWoods(at) ? WOODS_COVER : 1) * (at.formation === 'skirmish' ? SPREAD_OUT : 1) * (battle.ground.isOnWall(at) && battle.ground.isWalledOff(from, at) ? RAMPART_COVER : battle.ground.isBehindWall(at, from) ? WALL_COVER : battle.ground.craterDepth(at) > CRATER.deep || (battle.ground.isInHollow(at) && !battle.ground.isInHollow(from)) ? CRATER.cover : 1);
 }
 function fromAbove(battle: Battle, s: Soldier, enemy: Soldier, gain: typeof HIGH_SHOT): number {
   return Math.max(gain.least, Math.min(gain.most, 1 + (battle.ground.rise(s) - battle.ground.rise(enemy)) * gain.perRise));

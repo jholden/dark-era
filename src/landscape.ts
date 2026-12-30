@@ -2,9 +2,10 @@
 import * as THREE from 'three';
 import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { wind } from './flags';
+import { buildBanks, buildUndergrowth, buildYards } from './countryside';
 import { Land } from './cover';
 import type { FogOfWar } from './fog';
-import type { Building } from './battlefields';
+import { ACROSS, FORWARD, type Building } from './battlefields';
 import { MAP, RAMPART, RIVER, distance, groundOf, randomFrom, type Ground, type Mark } from './map';
 import { simplified } from './simplify';
 import { hoop, limb, merge, paint, turned, type V3 } from './shapes';
@@ -18,7 +19,7 @@ export const groundHeight = (x: number, z: number) => current.height(x, z);
 export const isOpen = (p: { x: number; z: number }) => current.outside(p, 0.9) === p && !current.trunkAt(p);
 export const setGround = (ground: Ground) => { current = ground; };
 
-const sway = (stiffness: string, amount: number) => `
+export const sway = (stiffness: string, amount: number) => `
   vec3 root = instanceMatrix[3].xyz;
   float gust = sin(windTime * 1.7 - dot(root.xz, windDirection) * 0.22) * 0.5 + 0.65 + sin(windTime * 4.1 + root.x * 1.3) * 0.12;
   float bendBy = ${stiffness} * gust * ${amount.toFixed(3)};
@@ -26,7 +27,7 @@ const sway = (stiffness: string, amount: number) => `
   vec2 lean = vec2(dot(instanceMatrix[0].xz, windDirection), dot(instanceMatrix[2].xz, windDirection));
   transformed.xz += lean * bendBy;`;
 
-export interface Landscape { group: THREE.Group; surface: THREE.Mesh; grass: THREE.Object3D; falling: Falling; ground: Ground; scarred: boolean; lamps: boolean }
+export interface Landscape { group: THREE.Group; surface: THREE.Mesh; grass: THREE.Object3D; falling: Falling; ground: Ground; scarred: boolean; lamps: boolean; chimneys: THREE.Vector3[] }
 export function buildLandscape(fog: FogOfWar, ground: Ground, lamps: boolean): Landscape {
   setGround(ground);
   const group = new THREE.Group();
@@ -34,9 +35,10 @@ export function buildLandscape(fog: FogOfWar, ground: Ground, lamps: boolean): L
   const surface = buildSurface(fog, ground, land);
   const grass = new THREE.Group().add(buildGrass(fog, ground, land)), rocks = buildRocks(fog, ground, land);
   if (!ground.spec.snowy) grass.add(buildFlowers(fog, ground, land));
+  grass.add(...buildUndergrowth(fog, ground, land), ...buildBanks(fog, ground));
   const falling = ground.spec.snowy ? buildSnowfall() : buildRain();
-  group.add(surface, grass, ...buildTrees(fog, ground), rocks, ...buildFarms(fog, ground, lamps), ...buildRiver(fog, ground), falling);
-  return { group, surface, grass, falling, ground, scarred: false, lamps };
+  group.add(surface, grass, ...buildTrees(fog, ground), rocks, ...buildFarms(fog, ground, land, lamps), ...buildRiver(fog, ground), falling);
+  return { group, surface, grass, falling, ground, scarred: false, lamps, chimneys: ground.buildings.filter((b) => b.kind === 'house' && b.look % 3 !== 2).map(chimneyTop) };
 }
 
 /** Digs a crater into the ground, or knocks a hole in a wall. */
@@ -171,7 +173,7 @@ function buildSurface(fog: FogOfWar, ground: Ground, land: Land): THREE.Mesh {
     position.setY(i, height);
     const patch = 0.5 + 0.5 * Math.sin(x * 0.11 + Math.sin(z * 0.17) * 1.7) * Math.cos(z * 0.13 + x * 0.04);
     mixed.copy(meadow).lerp(dry, patch * 0.65).lerp(soil, THREE.MathUtils.smoothstep(ground.woodsDepth(p), 0.95, 1.1) * 0.85);
-    mixed.lerp(mud, Math.max(1 - THREE.MathUtils.smoothstep(ground.toRiver(p), RIVER.half + 0.6, RIVER.half + 3.2), 0.75 * (1 - THREE.MathUtils.smoothstep(ground.marshDepth(p), 0.75, 1.15))));
+    mixed.lerp(mud, Math.max(1 - THREE.MathUtils.smoothstep(ground.toRiver(p), RIVER.half + 0.6, RIVER.half + 3.7 + 1.3 * Math.sin(x * 0.31 + z * 0.17) * Math.sin(z * 0.43)), 0.75 * (1 - THREE.MathUtils.smoothstep(ground.marshDepth(p), 0.75, 1.15))));
     // Hilltops are bleached by the sun, and the earth shows through on steep slopes.
     const steep = Math.hypot(near(i, 1, 0) - near(i, -1, 0), near(i, 0, 1) - near(i, 0, -1)) / 1.75;
     mixed.lerp(crest, THREE.MathUtils.smoothstep(ground.rise(p), 1.5, 6.5) * 0.5).lerp(bare, THREE.MathUtils.smoothstep(steep + 0.12 * Math.sin(x * 0.9 + z * 0.4) * Math.sin(z * 1.1), 0.34, 0.72) * 0.7);
@@ -363,8 +365,8 @@ function buildGrass(fog: FogOfWar, ground: Ground, land: Land): THREE.InstancedM
 }
 
 /** A rounded, lumpy mass of leaves. */
-function leafMass(at: V3, size: V3, seed: number, color: number): THREE.BufferGeometry {
-  const raw = new THREE.IcosahedronGeometry(1, 4);
+export function leafMass(at: V3, size: V3, seed: number, color: number, detail = 4): THREE.BufferGeometry {
+  const raw = new THREE.IcosahedronGeometry(1, detail);
   raw.deleteAttribute('uv');
   raw.deleteAttribute('normal');
   const g = mergeVertices(raw);
@@ -411,7 +413,7 @@ function treeModels(): { wood: THREE.BufferGeometry; leaves: THREE.BufferGeometr
 }
 
 /** Settles snow on whatever faces the sky. */
-const SNOW_CAPS = `
+export const SNOW_CAPS = `
   float skyward = inverseTransformDirection(normal, viewMatrix).y;
   float settled = smoothstep(0.12, 0.55, skyward + (noise(vField.xz * 2.2 + vField.y) - 0.5) * 0.6);
   diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.83, 0.88, 0.94), settled * 0.94);`;
@@ -474,7 +476,7 @@ function buildRocks(fog: FogOfWar, ground: Ground, land: Land): THREE.InstancedM
   return mesh;
 }
 
-const box = (at: V3, size: V3, color: number) => paint(new THREE.BoxGeometry(...size).translate(...at), color);
+export const box = (at: V3, size: V3, color: number) => paint(new THREE.BoxGeometry(...size).translate(...at), color);
 /** Two sloping sides that meet along the length of the building, and the wall's triangular ends below them. */
 function roof(length: number, half: number, eaves: number, height: number, color: number, ends: number): THREE.BufferGeometry[] {
   const over = 0.45, slope = Math.atan2(height, half), side = Math.hypot(half, height) + over;
@@ -486,9 +488,15 @@ function roof(length: number, half: number, eaves: number, height: number, color
 }
 const TIMBER = 0x4a3524, PLASTER = 0xd8ccb0, STONE = 0x8f897c;
 const PLASTERS = [PLASTER, 0xc9b48a, 0xe4ddcc, 0xb9a48c, 0xc7bfae, 0xd6bd9a], ROOFS = [0x84452f, 0x5f5a58, 0x9a8250, 0x6e3f2c, 0x4c5358, 0x94583a, 0x7b6a48], SHUTTERS = [0x3d5a4a, 0x5a2f2a, 0x2f4660, 0x6b5a34, 0x47504a];
+/** How high a house's walls and roof are, and where its chimney stands. */
+const houseSize = ({ halfWidth: w, look }: Building) => ({ floors: look % 3 === 1 ? 2 : 1, tall: look % 3 === 1 ? 4.7 : 2.9 - (look % 4) * 0.12, steep: 2.1 + (look % 3) * 0.35, chimney: (look % 2 ? -1 : 1) * w * 0.6 });
+function chimneyTop(building: Building): THREE.Vector3 {
+  const { tall, steep, chimney } = houseSize(building), { x, z, turn } = building;
+  return new THREE.Vector3(chimney, tall + steep * 0.81 + 1.35, -0.5).applyAxisAngle(new THREE.Vector3(0, 1, 0), turn).add(new THREE.Vector3(x, groundHeight(x, z), z));
+}
 /** Every look has its own colors, height and chimney; some houses are timbered, some bare stone, and some have an upper floor. */
-function house({ halfWidth: w, halfDepth: d, look }: Building): THREE.BufferGeometry[] {
-  const floors = look % 3 === 1 ? 2 : 1, tall = floors === 2 ? 4.7 : 2.9 - (look % 4) * 0.12, beam = 0.17;
+function house(building: Building): THREE.BufferGeometry[] {
+  const { halfWidth: w, halfDepth: d, look } = building, { floors, tall, steep, chimney } = houseSize(building), beam = 0.17;
   const timbered = look % 4 !== 2, stony = look % 5 === 3, walls = stony ? 0x9c9484 : PLASTERS[look % PLASTERS.length], shutter = SHUTTERS[look % SHUTTERS.length];
   const posts = [-w, -w / 3, w / 3, w].flatMap((x) => [-1, 1].map((s) => box([x, tall / 2, s * d], [beam, tall, beam], TIMBER)));
   const rails = [0.95, ...(floors === 2 ? [2.65] : []), tall - 0.08].flatMap((y) => [-1, 1].flatMap((s) => [box([0, y, s * d], [w * 2, beam, beam], TIMBER), box([s * w, y, 0], [beam, beam, d * 2], TIMBER)]));
@@ -496,7 +504,6 @@ function house({ halfWidth: w, halfDepth: d, look }: Building): THREE.BufferGeom
     box([x, y, s * (d + 0.01)], [0.8, 0.95, 0.1], PANE), box([x, y, s * (d + 0.05)], [0.05, 0.95, 0.08], 0xe6dfcc), box([x, y, s * (d + 0.05)], [0.8, 0.05, 0.08], 0xe6dfcc),
     ...[-1, 1].map((k) => box([x + k * 0.6, y, s * (d + 0.06)], [0.36, 1.02, 0.07], shutter)),
   ])));
-  const steep = 2.1 + (look % 3) * 0.35, chimney = (look % 2 ? -1 : 1) * w * 0.6;
   return [
     box([0, tall / 2 - 0.8, 0], [w * 2, tall + 1.6, d * 2], walls), box([0, -0.3, 0], [w * 2 + 0.16, 1.6, d * 2 + 0.16], STONE),
     ...(timbered && !stony ? [...posts, ...rails] : []), ...windows, box([0, 1.05, d + 0.03], [0.95, 2.1, 0.12], look % 2 ? shutter : 0x5b3d26), box([0.32, 1.05, d + 0.1], [0.07, 0.07, 0.06], 0x1d1a18),
@@ -571,7 +578,7 @@ const PANE = 0x1d2329, CHURCH_PANE = 0x20262c;
 const CANDLELIGHT = `
   if (${[PANE, CHURCH_PANE].map((hex) => { const { r, g, b } = new THREE.Color(hex); return `distance(vColor.rgb, vec3(${r.toFixed(5)}, ${g.toFixed(5)}, ${b.toFixed(5)})) < 0.0015`; }).join(' || ')})
     totalEmissiveRadiance += vec3(1.0, 0.36, 0.07) * (0.55 + 0.6 * hash(floor(vField.xz * 0.15))) * (0.94 + 0.06 * sin(windTime * 7.0 + vField.x));`;
-function buildFarms(fog: FogOfWar, ground: Ground, lamps: boolean): THREE.Mesh[] {
+function buildFarms(fog: FogOfWar, ground: Ground, land: Land, lamps: boolean): THREE.Mesh[] {
   if (!ground.buildings.length) return [];
   const parts: THREE.BufferGeometry[] = [], stones: Stone[] = [];
   for (const building of ground.buildings) {
@@ -579,6 +586,7 @@ function buildFarms(fog: FogOfWar, ground: Ground, lamps: boolean): THREE.Mesh[]
     for (const part of { house, barn, church, mill, tower }[kind](building)) parts.push(darkenFoot(part).rotateY(turn).translate(x, groundHeight(x, z), z));
   }
   if (ground.spec.siege) { const { gate } = ground.spec.uneven!; for (const part of gateArch(5.4)) parts.push(part.translate(gate.x, groundHeight(gate.x, gate.z), gate.z)); }
+  parts.push(...buildYards(ground, land));
   const random = randomFrom(31);
   let first = parts.reduce((sum, part) => sum + part.attributes.position.count, 0);
   for (const { from, to, earth, rampart } of ground.walls) {
@@ -623,24 +631,35 @@ function buildFarms(fog: FogOfWar, ground: Ground, lamps: boolean): THREE.Mesh[]
   return [mesh];
 }
 
-/** Dark, rippled water, and stone bridges over it. */
+/** Which way the river runs. */
+const DOWNSTREAM = `vec2(${ACROSS.x}, ${ACROSS.z})`;
+/** Dark, rippled water that flows, and stone bridges over it. */
 function buildRiver(fog: FogOfWar, ground: Ground): THREE.Mesh[] {
   const { reaches } = ground;
   if (!reaches.length) return [];
   const middle = [...reaches.map((r) => r.from), reaches[reaches.length - 1].to], wide = RIVER.half + 2.2;
-  const corners: number[] = [], faces: number[] = [];
+  const corners: number[] = [], faces: number[] = [], banks: number[] = [];
   middle.forEach((p, i) => {
     const before = middle[Math.max(0, i - 1)], after = middle[Math.min(middle.length - 1, i + 1)], length = distance(before, after);
     const across = { x: -(after.z - before.z) / length, z: (after.x - before.x) / length };
     for (const side of [-1, 1]) corners.push(p.x + across.x * side * wide, RIVER.water, p.z + across.z * side * wide);
+    banks.push(-1, 1);
     if (i) faces.push(i * 2 - 2, i * 2 - 1, i * 2, i * 2 - 1, i * 2 + 1, i * 2);
   });
   const surface = new THREE.BufferGeometry();
   surface.setAttribute('position', new THREE.Float32BufferAttribute(corners, 3));
   surface.setAttribute('normal', new THREE.Float32BufferAttribute(corners.map((_, i) => (i % 3 === 1 ? 1 : 0)), 3));
+  surface.setAttribute('bank', new THREE.Float32BufferAttribute(banks, 1)); // -1 on one bank and 1 on the other
   surface.setIndex(faces);
   const water = new THREE.Mesh(surface, fog.apply(new THREE.MeshStandardMaterial({ color: 0x2c474b, roughness: 0.16, side: THREE.DoubleSide }), {
-    color: 'diffuseColor.rgb *= 0.6 + 0.7 * noise(vField.xz * 0.5) + 0.25 * noise(vField.xz * 2.3);', relief: bumps('noise(p * 1.3) * 0.6 + noise(p * 3.1) * 0.4', 0.35),
+    declare: 'attribute float bank; varying float vBank;', vertex: 'vBank = bank;', declareFragment: 'varying float vBank; uniform float windTime;',
+    // Brown and shallow at the edges, dark in the middle, with long streaks drawn out by the current and a little foam along the banks.
+    color: `
+      float edge = smoothstep(0.35, 0.76, abs(vBank)), down = dot(vField.xz, ${DOWNSTREAM}), over = dot(vField.xz, vec2(${FORWARD.x}, ${FORWARD.z}));
+      float current = windTime * (0.95 - 0.55 * edge), streak = noise(vec2((down - current) * 0.28, over * 1.5)) * 0.6 + noise(vec2((down - current) * 0.9, over * 3.6)) * 0.4;
+      diffuseColor.rgb = mix(diffuseColor.rgb * (0.5 + 0.95 * streak), vec3(0.16, 0.135, 0.085) * (0.7 + 0.6 * streak), edge * 0.75);
+      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.62, 0.66, 0.64), smoothstep(0.66, 0.84, streak + 0.12 * edge) * (0.04 + 0.2 * edge));`,
+    relief: bumps(`noise((p - ${DOWNSTREAM} * windTime * 0.8) * 1.3) * 0.6 + noise((p - ${DOWNSTREAM} * windTime * 1.3) * 3.1) * 0.4`, 0.4),
   }));
   water.receiveShadow = true;
 

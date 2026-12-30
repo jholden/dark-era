@@ -45,6 +45,7 @@ const QUALITY = [
   { sharpness: 0.5, shadows: false, grass: false, glow: false, simple: true, potato: true }, // for computers that can't even manage low
 ];
 export type Graphics = 'auto' | 'high' | 'medium' | 'low' | 'potato';
+const HEARTH_EVERY = 0.5; // seconds between puffs from a chimney
 const TOO_SLOW = 1 / 32; // seconds per frame
 
 export class Field {
@@ -86,6 +87,7 @@ export class Field {
   private quality = 0;
   private frames = { count: 0, seconds: 0 };
   private zoomGoal = 30;
+  private nextHearth = 0;
   private lookout: Side | 'everywhere' | null = null; // whose view the fog should show, if it needs redoing
 
   constructor(canvas: HTMLCanvasElement, map: MapId) {
@@ -461,6 +463,10 @@ export class Field {
     focus.value.set(this.focus.x + sin * this.zoom * 0.35, height + this.zoom * 0.25, this.focus.z + cos * this.zoom * 0.35);
     box.value = Math.max(16, this.zoom * 1.3);
     pixels.value = this.renderer.domElement.height;
+    if (this.clock > this.nextHearth) {
+      this.nextHearth = this.clock + HEARTH_EVERY;
+      for (const at of this.landscape.chimneys) if (Math.hypot(at.x - this.focus.x, at.z - this.focus.z) < 25 + this.zoom * 1.3) this.smoke.chimney(at);
+    }
     if (this.ground.spec.snowy) this.winter.animate(this.living(), pace, this.ground, this.smoke, this.focus, this.zoom);
     this.smoke.animate(pace, this.renderer.domElement.height, FIELD_OF_VIEW);
     this.fog.setTorches(this.army.torches.burning);

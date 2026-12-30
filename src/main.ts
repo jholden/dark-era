@@ -563,7 +563,7 @@ const HIGH_GROUND = 2; // how far above the plain counts as worth mentioning
 /** Tells the player when most of the men he has selected stand on useful ground. */
 function groundUnder(men: Figure[]): string {
   const { ground } = field, most = (test: (f: Figure) => boolean) => men.filter(test).length > men.length / 2;
-  return most((f) => ground.rise(f) > HIGH_GROUND) ? '. On high ground' : most((f) => ground.footing(f) === 'ford') ? '. Wading the ford' : most((f) => ground.footing(f) === 'marsh') ? '. Slowed by the marsh' : most((f) => ground.inWoods(f)) ? '. Under cover of the woods' : most((f) => ground.wallsNear(f, WALL_SHELTER).length > 0) ? '. At a stone wall' : '';
+  return most((f) => ground.rise(f) > HIGH_GROUND) ? '. On high ground' : most((f) => ground.footing(f) === 'ford') ? '. Wading the ford' : most((f) => ground.footing(f) === 'marsh') ? '. Slowed by the marsh' : most((f) => ground.isInHollow(f)) ? '. Down in a hollow, hard to see and to hit' : most((f) => ground.inWoods(f)) ? '. Under cover of the woods' : most((f) => ground.wallsNear(f, WALL_SHELTER).length > 0) ? '. At a stone wall' : '';
 }
 /** Who the one selected man is. A cannon has no name, but it does have a score. */
 function aboutOne({ recruit, pose }: Figure): string {

@@ -1,0 +1,140 @@
+// The small things that make the land look lived in and overgrown: bushes, logs, reeds, haystacks, carts, wells and fences. Nobody is stopped or hidden by them.
+import * as THREE from 'three';
+import type { Building } from './battlefields';
+import type { Land } from './cover';
+import type { FogOfWar } from './fog';
+import { SNOW_CAPS, box, groundHeight, leafMass, sway } from './landscape';
+import { MAP, RIVER, distance, randomFrom, type Ground, type Point } from './map';
+import { limb, merge, paint, turned } from './shapes';
+
+/** One thing standing somewhere. `sink` pushes it into the ground. */
+interface Spot extends Point { turn: number; size: number; tall: number; color: THREE.Color; sink?: number }
+const PATCH = 60;
+/** Drawn in patches, so those off the screen cost nothing. */
+function plant(geometry: THREE.BufferGeometry, material: THREE.Material, spots: Spot[]): THREE.InstancedMesh[] {
+  const patches = new Map<string, Spot[]>(), matrix = new THREE.Matrix4(), turn = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0);
+  for (const spot of spots) { const key = `${Math.floor(spot.x / PATCH)} ${Math.floor(spot.z / PATCH)}`; patches.set(key, [...(patches.get(key) ?? []), spot]); }
+  return [...patches.values()].map((patch) => {
+    const mesh = new THREE.InstancedMesh(geometry, material, patch.length);
+    patch.forEach(({ x, z, turn: a, size, tall, color, sink = 0 }, i) => {
+      mesh.setMatrixAt(i, matrix.compose(new THREE.Vector3(x, groundHeight(x, z) - sink, z), turn.setFromAxisAngle(up, a), new THREE.Vector3(size, tall, size)));
+      mesh.setColorAt(i, color);
+    });
+    mesh.castShadow = mesh.receiveShadow = true;
+    mesh.computeBoundingSphere();
+    return mesh;
+  });
+}
+
+const BUSHES = 420, SAPLINGS = 130, LOGS = 34, STUMPS = 46;
+/** What grows and lies at the edge of the woods and under the trees. */
+export function buildUndergrowth(fog: FogOfWar, ground: Ground, land: Land): THREE.InstancedMesh[] {
+  const { snowy } = ground.spec, random = randomFrom(41), relief = snowy ? SNOW_CAPS : undefined;
+  const spots = (count: number, from: number, to: number, apart: number, make: (p: Point) => Omit<Spot, 'x' | 'z'>): Spot[] => {
+    const found: Spot[] = [];
+    for (let tries = 0; tries < count * 60 && found.length < count; tries++) {
+      const p = { x: (random() * 2 - 1) * (MAP.halfWidth + 8), z: (random() * 2 - 1) * (MAP.halfDepth + 8) }, depth = ground.woodsDepth(p);
+      if (depth < from || depth > to || ground.toBuilding(p) < 2.5 || ground.toWall(p) < 1.5 || ground.toRiver(p) < RIVER.half + 2 || ground.iceDepth(p) < 1.05 || land.at(p).road > 0.05 || ground.trees.some((t) => distance(t, p) < apart)) continue;
+      found.push({ ...p, ...make(p) });
+    }
+    return found;
+  };
+  const leafy = (dark: number) => (snowy ? new THREE.Color().setHSL(0.08 + random() * 0.03, 0.22, dark * 0.75) : new THREE.Color().setHSL(0.17 + random() * 0.11, 0.3, dark + random() * 0.25));
+  const wild = (low: number, high: number) => { const size = low + random() * (high - low); return { turn: random() * 6.28, size, tall: size * (0.75 + random() * 0.5) }; };
+  const leaves = fog.apply(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.88 }), { relief, vertex: sway('max(0.0, position.y - 0.3)', 0.05), color: 'diffuseColor.rgb *= 0.4 + 1.1 * (noise(vField.xz * 6.0 + vField.y * 4.0) * 0.55 + noise(vField.zy * 13.0 + vField.x * 6.0) * 0.45);' });
+  const wood = fog.apply(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 }), { relief, color: 'diffuseColor.rgb *= 0.6 + 0.7 * noise(vField.xz * 7.0 + vField.y * 9.0);' });
+  const bush = merge([leafMass([0, 0.45, 0], [0.85, 0.7, 0.8], 3, 0x587238, 2), leafMass([0.65, 0.3, 0.3], [0.6, 0.5, 0.6], 8, 0x4c6530, 2), leafMass([-0.45, 0.32, -0.5], [0.65, 0.5, 0.55], 5, 0x647c3e, 2)]);
+  const sapling = merge([limb([[0, -0.2, 0], [0.04, 1, 0], [0, 2.1, 0.03]], [0.06, 0.045, 0.02], 0x6a5842, { sides: 5, rings: 4 }), leafMass([0, 1.75, 0], [0.55, 0.75, 0.55], 2, 0x6b8a3c, 2), leafMass([0.18, 2.4, 0.05], [0.36, 0.5, 0.36], 6, 0x7a9846, 2)]);
+  const bark = 0x5a4632, cut = 0xb0926a, end = (x: number) => paint(new THREE.CylinderGeometry(0.2, 0.2, 0.02, 9).rotateZ(Math.PI / 2).translate(x, 0.14, 0), cut);
+  const log = merge([paint(new THREE.CylinderGeometry(0.21, 0.28, 3.6, 9).rotateZ(Math.PI / 2).translate(0, 0.14, 0), bark), end(-1.81), end(1.81), limb([[0.5, 0.2, 0], [0.9, 0.6, 0.35], [1, 0.95, 0.5]], [0.08, 0.05, 0.02], bark, { sides: 5, rings: 3 })]);
+  const stump = merge([paint(new THREE.CylinderGeometry(0.3, 0.45, 0.85, 10).translate(0, 0.1, 0), bark), paint(new THREE.CylinderGeometry(0.27, 0.27, 0.03, 10).translate(0, 0.53, 0), cut)]);
+  const plain = () => new THREE.Color().setScalar(0.75 + random() * 0.35);
+  return [
+    ...plant(bush, leaves, spots(BUSHES, 0.97, 1.17, 1.1, () => ({ ...wild(0.65, 1.5), color: leafy(0.5) }))),
+    ...(snowy ? [] : plant(sapling, leaves, spots(SAPLINGS, 0.96, 1.13, 1.4, () => ({ ...wild(0.7, 1.7), color: leafy(0.6) })))),
+    ...plant(log, wood, spots(LOGS, 1, 1.4, 1.8, () => ({ ...wild(0.8, 1.3), color: plain() }))),
+    ...plant(stump, wood, spots(STUMPS, 0.94, 1.25, 1.2, () => ({ ...wild(0.7, 1.2), color: plain() }))),
+  ];
+}
+
+const RIVER_REEDS = 760, MARSH_REEDS = 420, RIVER_STONES = 150;
+/** Reeds and cattails in clumps along the river and in the marshes, and stones in the shallows. */
+export function buildBanks(fog: FogOfWar, ground: Ground): THREE.InstancedMesh[] {
+  const { reaches, spec: { snowy, marshes } } = ground, random = randomFrom(43);
+  if (!reaches.length && !marshes.length) return [];
+  const blades = Array.from({ length: 8 }, (_, i) => {
+    const a = i * 2.4, tall = 0.95 + (i % 4) * 0.24, out = 0.1 + (i % 3) * 0.09, x = Math.cos(a), z = Math.sin(a);
+    const stem = limb([[x * out * 0.4, -0.3, z * out * 0.4], [x * out, tall * 0.55, z * out], [x * out * 2.1, tall, z * out * 2.1]], [0.016, 0.014, 0.003], 0x7d8544, { sides: 3, rings: 3 });
+    return i % 4 === 3 ? [stem, paint(new THREE.CylinderGeometry(0.035, 0.035, 0.2, 5).translate(x * out * 2, tall - 0.06, z * out * 2), 0x4a3220)] : [stem];
+  }).flat();
+  const material = fog.apply(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9 }), { vertex: sway('position.y * position.y', 0.16) });
+  const reed = (p: Point): Spot => { const size = 0.8 + random() * 0.6; return { ...p, turn: random() * 6.28, size, tall: size * (0.8 + random() * 0.45), color: snowy ? new THREE.Color(1.15, 0.95, 0.75) : new THREE.Color().setHSL(0.14 + random() * 0.08, 0.35, 0.6 + random() * 0.25) }; };
+  const isCrossing = (p: Point) => reaches.some((r) => r.kind !== 'deep' && distance(p, { x: (r.from.x + r.to.x) / 2, z: (r.from.z + r.to.z) / 2 }) < RIVER[r.kind] / 2 + 4.5);
+  /** A spot so far from the middle of the river. */
+  const beside = (least: number, most: number): Point => {
+    const { from, to } = reaches[Math.floor(random() * reaches.length)], t = random(), long = distance(from, to), off = (random() < 0.5 ? -1 : 1) * (least + random() * (most - least));
+    return { x: from.x + (to.x - from.x) * t - ((to.z - from.z) / long) * off, z: from.z + (to.z - from.z) * t + ((to.x - from.x) / long) * off };
+  };
+  const reeds: Spot[] = [], stones: Spot[] = [];
+  for (let tries = 0; reaches.length && tries < RIVER_REEDS * 8 && reeds.length < RIVER_REEDS; tries++) {
+    const p = beside(RIVER.half - 0.2, RIVER.half + 1.7);
+    if (ground.toRiver(p) > RIVER.half - 0.4 && !isCrossing(p) && Math.sin(p.x * 0.42 + p.z * 0.21) + Math.sin(p.z * 0.63 + 1) * 0.6 > 0.15) reeds.push(reed(p));
+  }
+  for (let i = 0; marshes.length && i < MARSH_REEDS; i++) {
+    const marsh = marshes[Math.floor(random() * marshes.length)], a = random() * 6.28, d = Math.sqrt(random()), p = { x: marsh.x + Math.cos(a) * d * marsh.halfWidth, z: marsh.z + Math.sin(a) * d * marsh.halfDepth };
+    if (ground.marshDepth(p) < 0.95 && ground.toRoad(p) > 2) reeds.push(reed(p));
+  }
+  for (let i = 0; reaches.length && i < RIVER_STONES; i++) {
+    const p = beside(RIVER.half - 1.6, RIVER.half + 1.4), size = 0.25 + random() ** 2 * 1.1;
+    if (!reaches.some((r) => r.kind === 'bridge' && distance(p, { x: (r.from.x + r.to.x) / 2, z: (r.from.z + r.to.z) / 2 }) < RIVER.half + 3.5)) stones.push({ ...p, turn: random() * 6.28, size, tall: size * (0.6 + random() * 0.5), color: new THREE.Color().setScalar(0.6 + random() * 0.4), sink: Math.min(0, groundHeight(p.x, p.z) - RIVER.water + 0.12) });
+  }
+  const rock = fog.apply(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55 }), { color: 'diffuseColor.rgb *= 0.65 + 0.6 * noise(vField.xz * 6.0 + vField.y * 4.0);', relief: snowy ? SNOW_CAPS : undefined });
+  return [...plant(merge(blades), material, reeds), ...plant(leafMass([0, 0, 0], [0.6, 0.42, 0.5], 4, 0x837f74, 2), rock, stones)];
+}
+
+const WOOD = 0x6a5238, OLD_WOOD = 0x7d6a50, HAY = 0xb5964c, STONE = 0x8f897c;
+const rod = (radius: number, length: number, color: number, sides = 7) => paint(new THREE.CylinderGeometry(radius, radius, length, sides), color);
+const barrel = () => [paint(turned([[0.01, 0], [0.24, 0], [0.31, 0.42], [0.24, 0.84], [0.01, 0.84]], WOOD, { sides: 10, steps: 6 }), WOOD), ...[0.2, 0.64].map((y) => paint(new THREE.CylinderGeometry(0.302, 0.302, 0.05, 10).translate(0, y, 0), 0x2f2c29))];
+const woodpile = () => [0, 1, 2, 3].flatMap((row) => Array.from({ length: 8 - (row % 2) }, (_, i) => rod(0.12, 0.7, i % 3 ? 0x8a6e4a : 0x6f5538, 6).rotateZ(Math.PI / 2).translate(0, 0.1 + row * 0.21, (i - 3.5 + (row % 2) / 2) * 0.24)));
+const haystack = () => [turned([[0.01, -0.3], [1.25, -0.3], [1.5, 0.35], [1.35, 1.1], [0.8, 1.9], [0.2, 2.4], [0.01, 2.45]], HAY, { sides: 14, steps: 9 }), rod(0.05, 1, WOOD).translate(0, 2.6, 0)];
+const cart = (loaded: boolean) => [
+  box([0, 0.78, 0], [2.3, 0.1, 1.15], OLD_WOOD), ...[-1, 1].flatMap((s) => [box([0, 1.02, s * 0.56], [2.3, 0.36, 0.06], OLD_WOOD), box([1.75, 0.7, s * 0.36], [1.7, 0.08, 0.08], WOOD)]), box([-1.13, 1.02, 0], [0.06, 0.36, 1.1], OLD_WOOD),
+  ...[-1, 1].flatMap((s) => [paint(new THREE.TorusGeometry(0.62, 0.055, 5, 18).translate(0, 0.62, s * 0.7), WOOD), ...[0, 1, 2, 3].map((k) => box([0, 0, 0], [1.2, 0.06, 0.05], WOOD).rotateZ((k * Math.PI) / 4).translate(0, 0.62, s * 0.7))]),
+  rod(0.05, 1.5, WOOD).rotateX(Math.PI / 2).translate(0, 0.62, 0), ...(loaded ? [leafMass([-0.05, 1.3, 0], [1.05, 0.5, 0.6], 3, HAY, 2)] : []),
+];
+const well = () => [
+  ...[0, 1, 2].flatMap((row) => Array.from({ length: 9 }, (_, i) => box([0.72, 0.08 + row * 0.29, 0], [0.26, 0.28, 0.5], (i + row) % 3 ? STONE : 0x7b7568).rotateY(((i + (row % 2) / 2) / 9) * Math.PI * 2))),
+  paint(new THREE.CylinderGeometry(0.6, 0.6, 0.02, 14).translate(0, 0.45, 0), 0x10171a), ...[-1, 1].map((s) => box([s * 0.78, 1.2, 0], [0.12, 1.9, 0.12], WOOD)), rod(0.07, 1.5, WOOD).rotateZ(Math.PI / 2).translate(0, 1.6, 0),
+  ...[-1, 1].map((s) => box([0, 0, s * 0.42], [1.95, 0.07, 0.95], 0x6b4a36).rotateX(s * 0.62).translate(0, 2.1, 0)), rod(0.12, 0.26, OLD_WOOD).translate(0.1, 0.98, 0.0), rod(0.012, 0.5, 0xa08c62, 4).translate(0.1, 1.35, 0),
+];
+const graves = (random: () => number) => Array.from({ length: 10 }, (_, i) => box([0, 0.28, 0], [0.5, 0.95 + random() * 0.2, 0.13], i % 3 ? STONE : 0x77736a).rotateZ((random() - 0.5) * 0.16).rotateX((random() - 0.5) * 0.16).translate((i % 5 - 2) * 1.5, 0, i < 5 ? 0 : -1.5));
+
+/** Everything that stands around the houses, barns and fields. */
+export function buildYards(ground: Ground, land: Land): THREE.BufferGeometry[] {
+  const random = randomFrom(47), parts: THREE.BufferGeometry[] = [];
+  const isFree = (p: Point, room: number, own?: Building) => ground.buildings.every((b) => b === own || distance(b, p) > Math.hypot(b.halfWidth, b.halfDepth) + room) && ground.toWall(p) > room && ground.toRoad(p) > room + 0.8 && ground.toRiver(p) > RIVER.half + room + 2 && !ground.trees.some((t) => distance(t, p) < room + 0.8);
+  const put = (things: THREE.BufferGeometry[], p: Point, turn: number) => { for (const part of things) parts.push(part.rotateY(turn).translate(p.x, groundHeight(p.x, p.z), p.z)); };
+  /** Stands something next to a building: so far along it and out from it, as the building sees it. */
+  const beside = (b: Building, x: number, z: number, room: number, turn: number, make: () => THREE.BufferGeometry[]) => {
+    const p = { x: b.x + x * Math.cos(b.turn) + z * Math.sin(b.turn), z: b.z - x * Math.sin(b.turn) + z * Math.cos(b.turn) };
+    if (isFree(p, room, b)) put(make(), p, b.turn + turn);
+  };
+  for (const b of ground.buildings) {
+    const { kind, look, halfWidth: w, halfDepth: d } = b, end = look % 2 ? 1 : -1;
+    if (kind === 'house') {
+      if (look % 3 !== 1) beside(b, end * (w + 0.42), -d * 0.25, 0.8, 0, woodpile);
+      if (look % 3 !== 0) for (const k of [0, 0.68]) beside(b, end * (w * 0.36 + k), d + 0.42, 0.5, 0, barrel);
+      if (look % 4 === 1) beside(b, -end * (w + 1.5), 0.3, 1, 0.3, well);
+    } else if (kind === 'barn') {
+      beside(b, end * (w + 1.9), 0.2, 1.5, 0, haystack);
+      beside(b, -end * w * 0.55, d + 1.2, 1.3, end > 0 ? 0.12 : Math.PI + 0.12, () => cart(look % 2 === 0));
+    } else if (kind === 'church') for (const side of [-1, 1]) beside(b, w * 0.3, side * (d + 2.1), 2.2, side > 0 ? Math.PI : 0, () => graves(random));
+  }
+  // Split rail fences along two or three sides of a field, with gaps where panels have rotted away.
+  for (const field of land.fields) for (const [x, z, along] of land.edgeOf(field)) {
+    const p = { x: field.x + x * Math.cos(field.turn) + z * Math.sin(field.turn), z: field.z - x * Math.sin(field.turn) + z * Math.cos(field.turn) };
+    if (random() < 0.24 || !isFree(p, 1.3)) continue;
+    put([box([-1.2, 0.45, 0], [0.12, 1.3, 0.12], OLD_WOOD), ...[0.45, 0.88].map((y) => box([0, y, 0.07], [2.5, 0.1, 0.06], OLD_WOOD).rotateZ((random() - 0.5) * 0.08))], p, field.turn + (along ? 0 : Math.PI / 2));
+  }
+  return parts;
+}

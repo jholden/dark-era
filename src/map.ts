@@ -11,6 +11,8 @@ const BREACH = 2.6; // how wide a hole a cannonball knocks in a wall
 /** A city wall: half its thickness, how many hits close together breach it and how wide the hole is, and the bank of earth behind it that defenders stand on. */
 export const RAMPART = { half: 0.95, high: 3.1, hits: 8, spread: 3.5, breach: 5.8, bank: 1.6, step: 3.4, slope: 3.6 };
 const CLIFF = { half: 1.5, wide: 5 }; // half the strip nobody can climb, and how far the slope reaches
+/** Hollows washed out by the rain: how deep they are, half their width at the top, and how deep a man has to stand to be hidden. */
+const HOLLOW = { deep: 1.7, half: 4.2, hides: 0.85, sight: 30, pairs: 2 };
 const DEEPEST = 1.5; // however often the same spot is hit
 const ROADSIDE = 3.6; // how far trees keep from the middle of a road, so their branches don't hang over it
 /** Different ways to arrange a farm. The first looks the same from both ends, so it can stand in the middle of a map. */
@@ -85,6 +87,7 @@ export class Ground {
   readonly trees: Tree[] = [];
   readonly buildings: Building[] = [];
   readonly walls: Wall[] = [];
+  private readonly hollows: Point[][] = []; // each a line along its bottom
   private readonly roads: Wall[] = []; // only for looks, but no tree stands on one
   private readonly craters = new Map<number, Mark[]>();
   private readonly blocks: Block[] = []; // everything men have to walk around
@@ -100,6 +103,7 @@ export class Ground {
     this.blocks.push(...this.buildings, ...this.wallBlocks(), ...this.cliffs());
     if (spec.river) this.runRiver();
     this.layRoads();
+    this.washOut();
     const random = randomFrom(this.spec.seed);
     for (let tries = 0; tries < 9000; tries++) {
       const p = { x: (random() * 2 - 1) * (MAP.halfWidth + 6), z: (random() * 2 - 1) * (MAP.halfDepth + 6) };
@@ -246,6 +250,36 @@ export class Ground {
     }
   }
   private nearFarm(p: Point) { return this.spec.farms.some((farm) => distance(farm, p) < FARM_REACH); }
+
+  /** Finds room for a few hollows on open, level ground. Each has a twin on the other side of the map, so they favor nobody. */
+  private washOut() {
+    const { spec } = this, random = randomFrom(spec.seed + 77);
+    const isFree = (p: Point) => Math.abs(p.x) < MAP.halfWidth - 6 && Math.abs(p.z) < MAP.halfDepth - 6 && Math.hypot(p.x, p.z) > 9 && this.woodsDepth(p) < 0.95 && this.toBuilding(p) > 5.5 && this.toWall(p) > 5 && this.toRoad(p) > 5
+      && this.toRiver(p) > RIVER.half + 9 && this.iceDepth(p) > 1.3 && this.marshDepth(p) > 1.3 && this.rise(p) < 2.2 && !this.isInCity(p) && (!spec.mountain || this.mountainAt(p) < 0.05) && this.hollowDepth(p) === 0;
+    for (let tries = 0, found = 0; tries < 400 && found < HOLLOW.pairs; tries++) {
+      const line: Point[] = [{ x: (random() * 2 - 1) * MAP.halfWidth, z: (random() * 2 - 1) * MAP.halfDepth }], steps = 3 + Math.floor(random() * 2);
+      let turn = random() * Math.PI * 2;
+      for (let i = 0; i < steps; i++, turn += (random() - 0.5) * 1.3) line.push({ x: line[i].x + Math.sin(turn) * 5.5, z: line[i].z + Math.cos(turn) * 5.5 });
+      const twin = line.map(({ x, z }) => ({ x: -x, z: -z }));
+      if (![...line, ...twin].every(isFree)) continue;
+      this.hollows.push(line, twin);
+      found++;
+    }
+  }
+  /** How far a hollow lies below the ground around it. It runs out at both ends and its sides are a little ragged. */
+  hollowDepth(p: Point): number {
+    let deepest = 0;
+    for (const line of this.hollows) {
+      if (distance(line[0], p) > 30) continue;
+      let away = Infinity;
+      for (let i = 1; i < line.length; i++) away = Math.min(away, distanceToLine(p, line[i - 1], line[i]));
+      const ends = Math.min(distance(p, line[0]), distance(p, line[line.length - 1])), ragged = 1 + 0.14 * Math.cos(p.x * 0.9) * Math.cos(p.z * 0.8);
+      deepest = Math.max(deepest, HOLLOW.deep * (1 - smooth(away / (HOLLOW.half * ragged))) * (0.45 + 0.55 * smooth(ends / 5)));
+    }
+    return deepest;
+  }
+  /** Whether a man at `p` stands low enough in a hollow to be hard to see and to hit. */
+  isInHollow(p: Point): boolean { return this.hollowDepth(p) > HOLLOW.hides; }
 
   /** The roads of the map itself, one over a bridge in the middle, and a track to every farm. */
   private layRoads() {
@@ -420,7 +454,7 @@ export class Ground {
   iceDepth(p: Point) { return this.spec.ice ? depthOutside(this.spec.ice, p, 0.035) : Infinity; }
 
   /** How far away a man standing at `p` can be spotted. */
-  sightTo(p: Point) { return this.inWoods(p) ? SIGHT_INTO_WOODS : SIGHT_OPEN; }
+  sightTo(p: Point) { return this.inWoods(p) ? SIGHT_INTO_WOODS : this.isInHollow(p) ? HOLLOW.sight : SIGHT_OPEN; }
   /** Extra sight from high ground. It doesn't help to see into the woods. */
   outlook(observer: Point) { return this.rise(observer) * SIGHT_PER_RISE; }
   isSeen(p: Point, observers: Point[], clarity = 1, clouds: Cloud[] = []): boolean {
@@ -437,8 +471,14 @@ export class Ground {
     let rise = this.spec.siege ? this.bank(p) : this.spec.mountain ? this.mountainAt(p) : 0;
     for (const hill of this.spec.hills) {
       const dx = p.x - hill.x, dz = p.z - hill.z, cos = Math.cos(hill.turn ?? 0), sin = Math.sin(hill.turn ?? 0);
-      const t = Math.hypot((dx * cos - dz * sin) / (hill.stretch ?? 1), dx * sin + dz * cos) / hill.radius;
-      if (t < 1) rise += hill.height * (1 - t * t * (3 - 2 * t));
+      // Spurs and gullies make no two sides alike. A hill's twin has the same ones, seen from the other army, and a hill in the middle looks the same to both.
+      const middle = Math.abs(hill.x) + Math.abs(hill.z) < 1, flip = hill.turn === undefined && !middle && hill.x + hill.z * 0.618 < 0 ? -1 : 1, own = middle ? 0 : hill.radius + this.spec.seed % 7;
+      const u = (flip * (dx * cos - dz * sin)) / (hill.stretch ?? 1), v = flip * (dx * sin + dz * cos), away = Math.hypot(u, v) / hill.radius;
+      if (away > 1.35) continue;
+      const a = Math.atan2(v, u), odd = middle ? 0 : 1;
+      const spurs = 0.1 * Math.cos(2 * a + own + 1) + 0.05 * Math.cos(4 * a + own * 2) + 0.04 * Math.cos(8 * a + own) + odd * (0.08 * Math.cos(3 * a + own * 3) + 0.06 * Math.cos(5 * a + own));
+      const t = away / (1 + spurs * smooth(away * 1.6));
+      if (t < 1) rise += hill.height * (1 - t * t * (3 - 2 * t)) * (1 + 0.1 * Math.cos(u * 0.42 + own) * Math.cos(v * 0.5 + own));
     }
     return rise;
   }
@@ -455,10 +495,11 @@ export class Ground {
     return this.bed(x, z);
   }
   /** Height of the ground itself, with whatever craters are in it. */
-  bed(x: number, z: number): number { return this.lie(x, z) - this.craterDepth({ x, z }); }
+  bed(x: number, z: number): number { return this.lie(x, z) - this.hollowDepth({ x, z }) - this.craterDepth({ x, z }); }
   /** The hills and the river's bed, plus gentle bumps that don't change how men fight. */
   private lie(x: number, z: number): number {
-    const rolling = Math.sin(x * 0.07 + 1) * Math.cos(z * 0.09) * 1.15 + Math.sin(x * 0.045 - z * 0.06 + 2) * 1.05 + Math.sin(x * 0.17 + z * 0.13) * 0.22;
+    const rolling = Math.sin(x * 0.07 + 1) * Math.cos(z * 0.09) * 1.15 + Math.sin(x * 0.045 - z * 0.06 + 2) * 1.05 + Math.sin(x * 0.17 + z * 0.13) * 0.22
+      + Math.sin(x * 0.31 + Math.sin(z * 0.19) * 1.6) * Math.sin(z * 0.27 + Math.sin(x * 0.13) * 1.8) * 0.3 + Math.sin(x * 0.74 + z * 0.35) * Math.sin(z * 0.66 - x * 0.28 + 1) * 0.09;
     const p = { x, z }, rise = this.rise(p);
     if (this.spec.ice) return rise + smooth((this.iceDepth(p) - 0.98) / 0.35) * (1.3 + rolling * this.spec.relief);
     if (!this.reaches.length) return rise + rolling * this.spec.relief;

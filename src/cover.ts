@@ -9,7 +9,7 @@ interface Field extends Point { turn: number; wheat: boolean }
 export interface Cover { road: number; field: number; wheat: boolean; turn: number }
 
 export class Land {
-  private readonly fields: Field[] = [];
+  readonly fields: Field[] = [];
 
   constructor(private readonly ground: Ground) {
     ground.spec.farms.forEach((farm, i) => {
@@ -20,12 +20,18 @@ export class Land {
     });
   }
 
+  /** Where fence panels go around a field, as the field sees them: both long sides and one end. The last value tells whether a panel runs along the field. */
+  edgeOf(field: Field): [x: number, z: number, along: boolean][] {
+    const w = FIELD.halfWidth + 0.9, d = FIELD.halfDepth + 0.9, end = field.x > 0 ? 1 : -1, panels = (half: number) => Array.from({ length: Math.floor((half * 2) / 2.5) }, (_, i) => -half + 1.25 + i * 2.5);
+    return [...[-1, 1].flatMap((side) => panels(w).map((x): [number, number, boolean] => [x, side * d, true])), ...panels(d).map((z): [number, number, boolean] => [end * w, z, false])];
+  }
+
   /** Whether a field here would lie on open, level ground. */
   private isFarmland(at: Point, turn: number): boolean {
     const { ground } = this;
     return [-1, 0, 1].every((i) => [-1, 0, 1].every((k) => {
       const x = i * FIELD.halfWidth, z = k * FIELD.halfDepth, p = { x: at.x + x * Math.cos(turn) + z * Math.sin(turn), z: at.z - x * Math.sin(turn) + z * Math.cos(turn) };
-      return ground.woodsDepth(p) < 0.97 && ground.toRiver(p) > 8 && ground.iceDepth(p) > 1.15 && ground.marshDepth(p) > 1.2 && ground.rise(p) < 1.5 && ground.toBuilding(p) > 2
+      return ground.woodsDepth(p) < 0.97 && ground.toRiver(p) > 8 && ground.iceDepth(p) > 1.15 && ground.marshDepth(p) > 1.2 && ground.rise(p) < 1.5 && ground.hollowDepth(p) < 0.1 && ground.toBuilding(p) > 2
         && Math.abs(p.x) < MAP.halfWidth && Math.abs(p.z) < MAP.halfDepth && ground.toRoad(p) > 1;
     }));
   }
