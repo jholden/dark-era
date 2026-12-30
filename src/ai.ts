@@ -2,7 +2,7 @@
 import type { Formation } from './formation';
 import { MAP, clampToMap, distance, type Point } from './map';
 import {
-  CORNER, STATS, closest, giveOrder, hasGun, armyMorale, isMounted, isMusketeer, isRouting, middle,
+  CORNER, STATS, atTruce, closest, giveOrder, hasGun, armyMorale, isMounted, isMusketeer, isRouting, middle,
   type Battle, type Command, type Loadout, type Side, type Soldier, type UnitType,
 } from './sim';
 
@@ -51,13 +51,17 @@ export function thinksNow(difficulty: Difficulty, tick: number, tickSeconds: num
 }
 
 const CALLS_RESERVES_BELOW = 0.6; // morale
+const TRUCE_BELOW = { agrees: 0.7, asks: 0.35 }; // morale: a computer that is winning won't stop
 interface Group { id: number; type: UnitType; men: Soldier[]; at: Point; formation: Formation }
 
 /** Gives fresh orders to the whole army. */
 export function commandArmy(battle: Battle, side: Side, difficulty: Difficulty = 'medium') {
   if (difficulty === 'idle') return;
-  const skill = SKILLS[difficulty];
-  if (battle.reserves[side].length && armyMorale(battle, side) < CALLS_RESERVES_BELOW) giveOrder(battle, side, [], { kind: 'reinforce' });
+  const skill = SKILLS[difficulty], { offer, next } = battle.truce, spirit = armyMorale(battle, side);
+  if (atTruce(battle)) return; // its men rest
+  if (offer && offer.side !== side) giveOrder(battle, side, [], { kind: spirit < TRUCE_BELOW.agrees ? 'truce' : 'refuse' });
+  else if (spirit < TRUCE_BELOW.asks && !offer && battle.time >= next) giveOrder(battle, side, [], { kind: 'truce' });
+  if (battle.reserves[side].length && spirit < CALLS_RESERVES_BELOW) giveOrder(battle, side, [], { kind: 'reinforce' });
   const enemies = groups(battle, (s) => s.side !== side && battle.seen[side].has(s.id));
   const all = groups(battle, (s) => s.side === side);
   const army = all.filter((g) => g.type !== 'general' && g.type !== 'band');

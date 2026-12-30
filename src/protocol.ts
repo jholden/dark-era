@@ -29,6 +29,8 @@ export interface BattleView {
   marks: Events['marks']; // everywhere, so the ground is the same for both armies
   countdown: number;
   time: number;
+  wind: number; // where it blows, as an angle
+  truce: { left: number; offer: 'yours' | 'theirs' | null; ready: boolean }; // seconds left of one, and whether you may offer one
   storm: number; // how hard it rains or snows, from 0 to 1
   health: number; // your general's, from 0 to 1
   morale: number; // your army's, from 0 to 1
@@ -42,6 +44,7 @@ export interface BattleView {
 export type ClientMessage =
   | { type: 'chooseMap'; map: MapId }
   | { type: 'chooseWeather'; forecast: Forecast }
+  | { type: 'chooseNight'; night: boolean }
   | { type: 'chooseNation'; nation: Nation }
   | { type: 'chooseRole'; role: 'attack' | 'defend' } // on maps with a city to storm
   | { type: 'unready' }
@@ -52,8 +55,8 @@ export type ClientMessage =
   | { type: 'rematch' };
 
 export type ServerMessage =
-  | { type: 'lobby'; side: Side; ready: boolean; nation: Nation; taken: Nation | null; opponent: 'none' | 'human' | 'computer'; opponentNation: Nation | null; difficulty: Difficulty | null; map: MapId; forecast: Forecast; host: boolean }
-  | { type: 'start'; side: Side; nations: Record<Side, Nation>; map: MapId; mapSeed: number }
+  | { type: 'lobby'; side: Side; ready: boolean; nation: Nation; taken: Nation | null; opponent: 'none' | 'human' | 'computer'; opponentNation: Nation | null; difficulty: Difficulty | null; map: MapId; forecast: Forecast; night: boolean; host: boolean }
+  | { type: 'start'; side: Side; nations: Record<Side, Nation>; map: MapId; mapSeed: number; night: boolean }
   | { type: 'state'; view: BattleView }
   | { type: 'error'; message: string; fatal: boolean };
 

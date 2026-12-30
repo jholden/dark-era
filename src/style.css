@@ -121,6 +121,7 @@ progress.low::-webkit-progress-value { background: linear-gradient(#e8685a, #8f1
 
 #general-orders { position: fixed; top: 12px; right: 12px; display: grid; gap: 7px; justify-items: end; }
 #general-orders button { display: flex; align-items: center; gap: 9px; padding: 7px 14px 7px 10px; }
+#truce.asked { box-shadow: 0 0 0 2px var(--bright), 0 0 18px #ffe3a099; }
 #surrender { color: var(--paper); background: var(--raised); box-shadow: inset 0 0 0 1px #7a5a2688; }
 #surrender.asking { background: linear-gradient(#c9413a, #7f1a1b); }
 

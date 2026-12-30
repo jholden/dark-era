@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { Army, type Blow, type Detail, type Figure } from './army';
-import { blow, newWind } from './flags';
+import { blow, turnWind } from './flags';
 import { FogOfWar } from './fog';
 import { Glow } from './glow';
 import { buildLandscape, drawTrees, groundHeight, letFall, scar, setGround, type Landscape } from './landscape';
@@ -64,6 +64,7 @@ export class Field {
   scenicProgress = 0;
   private clock = 0; // runs slowly behind the menus
   private light!: Light;
+  private night = false;
   private storm = { now: 0, goal: 0 };
   private shaking = 0; // how hard the camera trembles now
   private lightning = { next: 0, since: Infinity };
@@ -91,7 +92,6 @@ export class Field {
     this.renderer.toneMappingExposure = 1.02;
     const studio = new THREE.PMREMGenerator(this.renderer);
     this.scene.environment = studio.fromScene(new RoomEnvironment(), 0.04).texture;
-    this.scene.environmentIntensity = 0.36; // a gentle sheen on brass and leather
     this.sun.castShadow = true;
     this.sun.shadow.mapSize.set(2048, 2048);
     this.sun.shadow.normalBias = 0.05;
@@ -103,13 +103,17 @@ export class Field {
     this.clear();
   }
 
-  setMap(id: MapId, seed?: number) {
+  setMap(id: MapId, seed?: number, night = false) {
     const plan = groundOf(id, seed);
-    this.light = lightOf(id, plan.spec);
+    this.night = night;
+    this.light = lightOf(id, plan.spec, night);
+    this.scene.environmentIntensity = night ? 0.16 : 0.36; // a gentle sheen on brass and leather
+    this.smoke.daylight = night ? 0.24 : 1;
+    const lamps = this.light.lamps ?? false;
     let landscape = this.landscapes.get(plan);
-    if (landscape?.scarred) { this.discard(plan); landscape = undefined; } // every battle starts on whole ground
+    if (landscape && (landscape.scarred || landscape.lamps !== lamps)) { this.discard(plan); landscape = undefined; } // every battle starts on whole ground
     if (!landscape) {
-      landscape = buildLandscape(this.fog, plan.fresh(), this.light.lamps ?? false);
+      landscape = buildLandscape(this.fog, plan.fresh(), lamps);
       this.landscapes.set(plan, landscape);
       if (id === 'random') this.forgetRandomMap(plan);
       this.scene.add(landscape.group);
@@ -261,7 +265,7 @@ export class Field {
     this.sun.intensity = light.sunlight * (1 - 0.72 * storm.now);
     this.sky.intensity = light.daylight * (1 - 0.12 * storm.now) + flash * 1.6;
     this.fog.setClouds({ cover: light.clouds.cover + 0.25 * storm.now, shade: light.clouds.shade });
-    this.background.copy(this.mist).lerp(snowy ? BLIZZARD : RAINCLOUD, storm.now * 0.8);
+    this.background.copy(this.mist).lerp(snowy ? BLIZZARD : RAINCLOUD, storm.now * (this.night ? 0.1 : 0.8));
     this.scene.background = this.background;
     this.fog.setMist(this.background);
   }
@@ -291,7 +295,6 @@ export class Field {
     this.sound.stopBands();
     this.smoke.clear();
     this.lookout = null;
-    newWind();
     this.fog.look(null);
   }
 
@@ -303,7 +306,8 @@ export class Field {
     const before = new Map(this.mine(side).map((f) => [f.recruit.id, f.pose]));
     this.army.report(view.men);
     this.storm.goal = view.storm;
-    this.fog.clarity = clarity(this.ground.spec.snowy, view.storm);
+    turnWind(view.wind);
+    this.fog.clarity = clarity(this.ground.spec.snowy, view.storm, this.night);
     this.lookout = view.winner ? 'everywhere' : side;
 
     const marks = new Set(view.marks);
@@ -314,6 +318,7 @@ export class Field {
       const muzzle = new THREE.Vector3(shot.x + Math.sin(shot.heading) * ahead, 0, shot.z + Math.cos(shot.heading) * ahead);
       muzzle.y = groundHeight(shot.x, shot.z) + (cannon ? 1.08 : 1.47 * (shooter?.recruit.height ?? 1));
       this.smoke.shot(muzzle, shot.heading, cannon);
+      if (this.night && !STILL) this.fog.flash(muzzle, cannon ? 4 : 1.5);
       this.army.fired(shot.from);
       if (shot.kind === 'canister') {
         // Dozens of balls kick up the dirt in a fan.

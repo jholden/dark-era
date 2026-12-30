@@ -26,7 +26,7 @@ const sway = (stiffness: string, amount: number) => `
   vec2 lean = vec2(dot(instanceMatrix[0].xz, windDirection), dot(instanceMatrix[2].xz, windDirection));
   transformed.xz += lean * bendBy;`;
 
-export interface Landscape { group: THREE.Group; surface: THREE.Mesh; grass: THREE.Object3D; falling: Falling; ground: Ground; scarred: boolean }
+export interface Landscape { group: THREE.Group; surface: THREE.Mesh; grass: THREE.Object3D; falling: Falling; ground: Ground; scarred: boolean; lamps: boolean }
 export function buildLandscape(fog: FogOfWar, ground: Ground, lamps: boolean): Landscape {
   setGround(ground);
   const group = new THREE.Group();
@@ -36,7 +36,7 @@ export function buildLandscape(fog: FogOfWar, ground: Ground, lamps: boolean): L
   if (!ground.spec.snowy) grass.add(buildFlowers(fog, ground, land));
   const falling = ground.spec.snowy ? buildSnowfall() : buildRain();
   group.add(surface, grass, ...buildTrees(fog, ground), rocks, ...buildFarms(fog, ground, lamps), ...buildRiver(fog, ground), falling);
-  return { group, surface, grass, falling, ground, scarred: false };
+  return { group, surface, grass, falling, ground, scarred: false, lamps };
 }
 
 /** Digs a crater into the ground, or knocks a hole in a wall. */

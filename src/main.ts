@@ -92,7 +92,8 @@ socket.onmessage = (event) => {
     fallen.length = 0;
     title.end();
     field.clear();
-    field.setMap(message.map, message.mapSeed);
+    field.setMap(message.map, message.mapSeed, message.night);
+    lastTruce = { left: 0, offer: null, ready: false };
     field.prepare(nations[side === 'west' ? 'east' : 'west']); // yours is ready by now
     $<HTMLImageElement>('flag').src = flagPicture(nations[side]);
     justStarted = true;
@@ -216,6 +217,7 @@ async function drawMaps() {
 
 const FORECAST_NAMES: Record<Forecast, string> = { surprise: 'Surprise me', clear: 'Clear', stormy: 'Stormy' };
 const forecastButtons = FORECASTS.map((id) => [id, choice('weather', FORECAST_NAMES[id], () => send({ type: 'chooseWeather', forecast: id }))] as const);
+const hourButtons = [false, true].map((night) => [night, choice('hours', night ? 'Night' : 'Day', () => send({ type: 'chooseNight', night }))] as const);
 const roleButtons = (['attack', 'defend'] as const).map((role) => [role, choice('roles', { attack: 'Attack the city', defend: 'Defend the city' }[role], () => send({ type: 'chooseRole', role }))] as const);
 const DIFFICULTY_NAMES: Record<Difficulty, string> = { easy: 'Easy', medium: 'Medium', hard: 'Hard', idle: 'Does nothing' };
 const difficultyButtons = DIFFICULTIES.map((id) => [id, choice('computer', DIFFICULTY_NAMES[id], () => send({ type: 'addComputer', difficulty: id }))] as const);
@@ -277,7 +279,7 @@ function showLobby(lobby: Extract<ServerMessage, { type: 'lobby' }>) {
     button.disabled = !lobby.host || ready || lobby.opponentNation !== null;
   }
   $('map-about').textContent = mapInfo(map).about;
-  for (const [button, isChosen] of [...mapButtons.map(([id, b]) => [b, id === map] as const), ...forecastButtons.map(([id, b]) => [b, id === lobby.forecast] as const)]) {
+  for (const [button, isChosen] of [...mapButtons.map(([id, b]) => [b, id === map] as const), ...forecastButtons.map(([id, b]) => [b, id === lobby.forecast] as const), ...hourButtons.map(([night, b]) => [b, night === lobby.night] as const)]) {
     button.setAttribute('aria-pressed', String(isChosen));
     button.disabled = !lobby.host || ready || lobby.opponentNation !== null;
   }
@@ -364,6 +366,22 @@ function showCountdown(b: BattleView) {
     field.sound.horn();
   }
 }
+let lastTruce: BattleView['truce'] = { left: 0, offer: null, ready: false };
+/** Keeps the truce button up to date, and tells you what the enemy answered. */
+function showTruce({ truce, countdown, winner }: BattleView) {
+  const { left, offer, ready } = truce, was = lastTruce;
+  lastTruce = truce;
+  truceButton.disabled = countdown > 0 || left > 0 || offer === 'yours' || (offer === null && !ready);
+  truceButton.classList.toggle('asked', offer === 'theirs');
+  truceButton.title = 'Both armies stop fighting for 30 seconds, step apart and catch their breath. The enemy has to agree';
+  const text = left > 0 ? `Truce: ${Math.ceil(left)}` : offer === 'theirs' ? 'Accept the truce' : offer === 'yours' ? 'Waiting for an answer' : 'Offer a truce', label = truceButton.querySelector('span')!;
+  if (label.textContent !== text) label.textContent = text;
+  if (winner) return;
+  if (left > 0 && was.left === 0) { announce('A truce. Hold your fire', 'sky'); field.sound.horn(); }
+  else if (left === 0 && was.left > 0) { announce('The truce is over'); field.sound.horn(); }
+  else if (offer === 'theirs' && was.offer !== 'theirs') announce('The enemy asks for a truce. Press Y to accept', 'sky');
+  else if (was.offer === 'yours' && offer === null && left === 0) announce('The enemy refuses a truce');
+}
 let storming = false;
 /** Says so when the weather turns, and what it means. */
 function showWeather({ storm }: BattleView) {
@@ -381,6 +399,7 @@ function showHud(b: BattleView) {
   $('health').classList.toggle('low', b.health < 0.4);
   $<HTMLProgressElement>('morale').value = b.morale;
   $('morale').classList.toggle('low', b.morale < 0.35);
+  showTruce(b);
   reinforce.hidden = b.reserves === 0;
   reinforce.disabled = b.countdown > 0;
   reinforce.title = 'A fresh legion marches in out of the mist, behind your starting corner';
@@ -424,6 +443,12 @@ function callReinforcements() {
   announce('Reinforcements are marching in', 'good');
 }
 reinforce.onclick = () => { callReinforcements(); reinforce.blur(); };
+const truceButton = labelled('truce', 'truce', 'Offer a truce', 'Y');
+function offerTruce() {
+  if (!battle || battle.winner || truceButton.disabled) return;
+  send({ type: 'command', ids: [], command: { kind: 'truce' } });
+}
+truceButton.onclick = () => { offerTruce(); truceButton.blur(); };
 const surrender = labelled('surrender', 'surrender', 'Surrender');
 let askedToSurrender = 0;
 surrender.onclick = () => {
@@ -619,6 +644,7 @@ addEventListener('keydown', (event) => {
   if (event.ctrlKey || event.metaKey || event.altKey) return;
   if (key === 'M') field.sound.toggle();
   if (key === 'H') callReinforcements();
+  if (key === 'Y') offerTruce();
   const action = ACTIONS.find((a) => a.key.toUpperCase() === key)?.action;
   if (action && battle) { event.preventDefault(); perform(action); }
 });

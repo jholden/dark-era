@@ -24,8 +24,12 @@ const LIGHTS: Record<Exclude<MapId, 'random'>, Light> = {
   retreat: { sun: 0xdfe8ff, sunlight: 2, from: [-60, 34, -26], sky: 0x9db7e6, bounce: 0x74859f, daylight: 1.1, mist: 0xa5b3c4, clouds: { cover: 0.62, shade: 0.7 } }, // bitter cold
 };
 
+/** Moonlight, from wherever the sun would stand. */
+const moonlit = (day: Light, snowy: boolean): Light => ({ ...day, sun: 0xa9c2ff, sunlight: 2.1, sky: 0x5b72ad, bounce: snowy ? 0x3c4a66 : 0x1f242e, daylight: 0.95, mist: 0x131b2a, lamps: true });
+
 /** Random maps borrow the light of one that has the same weather. */
-export function lightOf(id: MapId, spec: MapSpec): Light {
+export function lightOf(id: MapId, spec: MapSpec, night = false): Light {
+  if (night) return moonlit(lightOf(id, spec), spec.snowy);
   if (id !== 'random') return LIGHTS[id];
   const like = spec.snowy ? (['snow', 'lake'] as const) : (['forest', 'river', 'ridge', 'village'] as const);
   return LIGHTS[like[spec.seed % like.length]];

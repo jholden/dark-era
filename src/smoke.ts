@@ -2,8 +2,10 @@
 import * as THREE from 'three';
 import { wind } from './flags';
 import { randomFrom } from './map';
+import { SMOKE } from './powder';
 
 const MOST = 2600;
+const DRIFT = 2.4 * SMOKE.drift; // puffs slow down in the air by the first, so they settle at the same speed as the smoke men hide in
 interface Puff { x: number; y: number; z: number; vx: number; vy: number; vz: number; age: number; life: number; from: number; to: number; shade: number; strength: number; seed: number }
 
 export class Smoke {
@@ -16,13 +18,16 @@ export class Smoke {
   private readonly material: THREE.ShaderMaterial;
   private readonly balls: { mesh: THREE.Mesh; from: THREE.Vector3; to: THREE.Vector3; t: number; land: () => void }[] = [];
 
+  /** How brightly the sky lights the smoke. */
+  set daylight(light: number) { this.material.uniforms.daylight.value = light; }
+
   constructor() {
     this.geometry.setAttribute('position', new THREE.BufferAttribute(this.places, 3));
     this.geometry.setAttribute('look', new THREE.BufferAttribute(this.looks, 3));
     this.geometry.setAttribute('fate', new THREE.BufferAttribute(this.fates, 2));
     this.material = new THREE.ShaderMaterial({
       transparent: true, depthWrite: false,
-      uniforms: { pixels: { value: 800 }, billows: { value: billowTexture() } },
+      uniforms: { daylight: { value: 1 }, pixels: { value: 800 }, billows: { value: billowTexture() } },
       vertexShader: `
         attribute vec3 look; attribute vec2 fate; varying vec3 vLook; varying vec2 vFate; uniform float pixels;
         void main() {
@@ -32,7 +37,7 @@ export class Smoke {
         }`,
       // Each puff is a ball of layered noise that churns, thins from the edges and is lit from the upper left.
       fragmentShader: `
-        varying vec3 vLook; varying vec2 vFate; uniform sampler2D billows;
+        varying vec3 vLook; varying vec2 vFate; uniform sampler2D billows; uniform float daylight;
         float thickness(vec2 p) {
           float turn = vFate.y * 6.28 + vFate.x * (vFate.y - 0.5) * 1.6;
           vec2 q = mat2(cos(turn), -sin(turn), sin(turn), cos(turn)) * p;
@@ -54,7 +59,7 @@ export class Smoke {
           float alpha = smoothstep(0.0, 0.75, here) * edge * vLook.y;
           if (alpha < 0.004) discard;
           float lit = clamp((here - thickness(p + vec2(-0.2, -0.24))) * 0.75 + 0.5, 0.0, 1.0);
-          vec3 color = mix(vec3(0.43, 0.45, 0.5), vec3(1.0, 0.97, 0.91), lit) * vLook.z;
+          vec3 color = mix(vec3(0.43, 0.45, 0.5), vec3(1.0, 0.97, 0.91), lit) * vLook.z * daylight;
           gl_FragColor = vec4(color, alpha);
         }`,
     });
@@ -75,7 +80,7 @@ export class Smoke {
       const push = (jet ? 7 + Math.random() * 7 : 1 + Math.random() * 3.6) * (cannon ? 1.7 : 1), stray = (Math.random() - 0.5) * (cannon ? 2.6 : 1);
       this.add({
         x: at.x + fx * 0.3, y: at.y, z: at.z + fz * 0.3, vx: fx * push + fz * stray, vy: 0.1 + Math.random() * 0.45, vz: fz * push - fx * stray,
-        life: (jet ? 2 : 4) + Math.random() * 3.5 * (cannon ? 1.4 : 1), from: (jet ? 0.25 : 0.4) * scale, to: (jet ? 1.8 : 3) * (0.8 + Math.random() * 0.7) * scale,
+        life: (jet ? 2 : 7) + Math.random() * 5 * (cannon ? 1.4 : 1), from: (jet ? 0.25 : 0.4) * scale, to: (jet ? 1.8 : 3.6) * (0.8 + Math.random() * 0.7) * scale,
         shade: 0.9 + Math.random() * 0.1, strength: jet ? 0.62 : 0.78,
       });
     }
@@ -132,7 +137,7 @@ export class Smoke {
       p.age += dt;
       if (p.age >= p.life) { this.puffs.splice(i--, 1); continue; }
       const slow = Math.exp(-dt * 2.4);
-      p.vx = p.vx * slow + drift.x * dt * 0.9; p.vz = p.vz * slow + drift.y * dt * 0.9; p.vy *= slow;
+      p.vx = p.vx * slow + drift.x * dt * DRIFT; p.vz = p.vz * slow + drift.y * dt * DRIFT; p.vy *= slow;
       p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt;
       const t = p.age / p.life;
       this.places.set([p.x, p.y, p.z], n * 3);

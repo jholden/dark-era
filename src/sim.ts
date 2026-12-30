@@ -3,6 +3,7 @@
 import { CLEAR, STORM, clarity, stormAt, type Weather } from './weather';
 import { formationSlots, type Formation, type Slot } from './formation';
 import type { MapId } from './battlefields';
+import { SMOKE, addSmoke, driftSmoke, type Cloud } from './powder';
 import { MAP, clampToMap, distance, groundOf, lookouts, randomFrom, type Ground, type Point, type Mark } from './map';
 
 export type Side = 'west' | 'east';
@@ -53,13 +54,14 @@ export interface Soldier extends Point {
   stumble: number; // seconds left of tripping over his feet and catching up again
   fatigue: number; // from 0 to 1
   bombard: Point | null; // the spot on a city wall that a gun is breaking down
+  firedAt: number; // when he last did, because at night the flash gives him away
   heard: { at: number; changes: Partial<Soldier> } | null; // an order that he is about to act on
 }
 
 export interface Regiment { id: number; side: Side; type: UnitType; size: number; morale: number; routing: boolean; calmFor: number; lostFlag: boolean; steady: boolean }
 
 /** Orders that carry no details. */
-export const PLAIN_ORDERS = ['stop', 'ready', 'aim', 'fire', 'reload', 'charge', 'reinforce'] as const;
+export const PLAIN_ORDERS = ['stop', 'ready', 'aim', 'fire', 'reload', 'charge', 'reinforce', 'truce', 'refuse'] as const; // `truce` offers one, or accepts the enemy's
 export type Command =
   | { kind: 'move'; x: number; z: number }
   | { kind: 'attack'; regiment: number }
@@ -71,8 +73,13 @@ export type Command =
 export interface Shot { from: number; kind: 'musket' | 'cannon' | 'canister'; x: number; z: number; heading: number; reach: number }
 export interface Events { shots: Shot[]; deaths: number[]; clashes: Point[]; flags: { by: number; from: number }[]; marks: Mark[]; kills: { by: number; of: number }[] } // flags: who took one up, and which fallen man had it
 
+export interface Truce { offer: { side: Side; until: number } | null; until: number; next: number } // `until` is when the fighting starts again, `next` when one may be offered
 export interface Battle {
   weather: Weather;
+  night: boolean;
+  wind: { bearing: number; next: number; shiftsAt: number };
+  smoke: Cloud[];
+  truce: Truce;
   firstBanner: number;
   casualties: Record<Side, number>;
   soldiers: Soldier[];
@@ -131,6 +138,7 @@ const BAND_RECOVERY = 2; // how much faster morale returns
 const BAND_CHEER = 0.8; // morale gained each second, even in the thick of it
 /** Morale lost when a flag bearer falls: by his own legion, and by every other. */
 const FLAG_LOST = { own: 35, others: 7 };
+const FLASH_SEEN = 1.5; // seconds that a shot at night gives a man away
 const TRIUMPH = 55; // morale shared out when an enemy falls to a legion of one man, and less for larger ones
 const GUNS_PER_BATTERY = 2;
 const GUN_SPACING = 6;
@@ -209,7 +217,9 @@ const DEPLOYMENT: { types: SlotType[]; abreast: number; width: number; depth: nu
 ];
 
 export function emptyBattle(seed = 1, map: MapId = 'forest', mapSeed?: number): Battle {
+  const bearing = (seed * 2.4) % (Math.PI * 2);
   return {
+    night: false, wind: { bearing, next: bearing, shiftsAt: 25 }, smoke: [], truce: { offer: null, until: 0, next: 0 },
     weather: CLEAR, firstBanner: seed % 997, casualties: { west: 0, east: 0 }, soldiers: [], crowd: new Grid([]), fallenFlags: [], regiments: new Map(), seen: { west: new Set(), east: new Set() }, ground: groundOf(map, mapSeed).fresh(),
     reserves: { west: [], east: [] }, countdown: 0, time: 0, leaders: {}, winner: null, reason: '', random: randomFrom(seed),
   };
@@ -293,7 +303,7 @@ export function addRegiment(
     pace: role === 'gun' ? 1 : 0.88 + battle.random() * 0.24,
     hp: role === 'leader' ? LEADER_HP : STATS[type].hp, formation: 'line', rank: 0, bombard: null, goal: null, onward: null, chase: null, attacking: false, charging: false, route: null, arriving: false, through: null, momentum: 0, serves: null, task: null,
     drill: 'march', wanted: 'march', stageLeft: 0, fireIn: null, atWill: false,
-    loaded: true, reloadLeft: 0, strikeLeft: 0, striking: 0, post: null, glance: 0, stumble: 0, fatigue: 0, heard: null,
+    loaded: true, reloadLeft: 0, strikeLeft: 0, striking: 0, post: null, glance: 0, stumble: 0, fatigue: 0, firedAt: -Infinity, heard: null,
   }));
   men.forEach((s, i) => { s.id += i; });
   const guns = men.filter((s) => s.role === 'gun');
@@ -359,7 +369,7 @@ export function command(battle: Battle, side: Side, ids: number[], order: Comman
     release(men);
   } else if (order.kind === 'atWill') {
     for (const s of men) if (hasGun(s)) s.atWill = order.on;
-  } else {
+  } else if (order.kind !== 'truce' && order.kind !== 'refuse') {
     drill(battle, men.filter(hasGun), order.kind);
   }
 }
@@ -397,6 +407,8 @@ const REACTION = { least: 0.05, perMeter: 0.025, farthest: 0.5, reflexes: 0.4, d
 
 /** Gives a command the way men really hear one: each acts on it a moment later, not all at once. */
 export function giveOrder(battle: Battle, side: Side, ids: number[], order: Command) {
+  if (order.kind === 'truce' || order.kind === 'refuse') return parley(battle, side, order.kind === 'truce');
+  if (atTruce(battle) && HOSTILE.has(order.kind)) return;
   const wanted = new Set(ids), men = battle.soldiers.filter((s) => wanted.has(s.id) && s.side === side);
   const before = men.map((s) => Object.fromEntries(ORDERED.map((key) => [key, s[key]])) as Partial<Soldier>);
   // A new order builds on the last one, even for those who haven't acted on that yet.
@@ -657,7 +669,49 @@ function arrange(men: Soldier[], center: Point, heading: number, formation: Form
   for (const s of men) if (s.goal) Object.assign(s.goal, clampToMap(s.goal));
 }
 
+// --- Truces
+
+const TRUCE = { seconds: 30, answer: 12, again: 60, tooClose: 26, backOff: 14, gap: 20, morale: 1.5 }; // seconds, distances, and extra morale a second
+const HOSTILE = new Set<Command['kind']>(['attack', 'bombard', 'fire', 'charge']);
+export const atTruce = (battle: Battle) => battle.time < battle.truce.until;
+
+/** Offers a truce, or answers the enemy's offer. */
+function parley(battle: Battle, side: Side, agrees: boolean) {
+  const { truce, time } = battle;
+  if (battle.winner || battle.countdown > 0 || atTruce(battle)) return;
+  if (truce.offer && truce.offer.side !== side) {
+    truce.offer = null;
+    truce.next = time + TRUCE.again;
+    if (agrees) beginTruce(battle);
+  } else if (agrees && !truce.offer && time >= truce.next) truce.offer = { side, until: time + TRUCE.answer };
+}
+/** Everyone stops where he is, and legions that stand too close step back from each other. */
+function beginTruce(battle: Battle) {
+  battle.truce.until = battle.time + TRUCE.seconds;
+  battle.truce.next = battle.truce.until + TRUCE.again;
+  const legions = [...battle.regiments.values()].filter((r) => !r.routing).map((r) => battle.soldiers.filter((s) => s.regiment === r.id && !s.arriving)).filter((men) => men.length);
+  const steps = legions.map((men) => {
+    const at = middle(men), enemy = closest(at, battle.soldiers.filter((s) => s.side !== men[0].side && s.role !== 'gun'));
+    if (!enemy || distance(at, enemy) > TRUCE.tooClose || battle.ground.isWalledOff(at, enemy)) return null;
+    const away = headingTo(enemy, at);
+    return clampToMap({ x: at.x + Math.sin(away) * TRUCE.backOff, z: at.z + Math.cos(away) * TRUCE.backOff });
+  });
+  legions.forEach((men, i) => {
+    release(men);
+    for (const s of men) s.heard = null;
+    if (steps[i]) giveOrder(battle, men[0].side, men.map((s) => s.id), { kind: 'move', ...steps[i] });
+  });
+}
+/** Nobody may use a truce to walk up to the enemy. */
+const breaksTruce = (s: Soldier, grid: Grid) => grid.within(s, TRUCE.gap).some((e) => e.side !== s.side && e.role !== 'gun' && distance(s.goal!, e) < distance(s, e));
+
 // --- Advancing time
+
+/** Every so often the wind picks a new direction and swings slowly round to it. */
+function turnWind({ wind, time, random }: Battle, dt: number) {
+  if (time > wind.shiftsAt) { wind.next += (random() - 0.5) * Math.PI * 1.4; wind.shiftsAt = time + 25 + random() * 40; }
+  wind.bearing += (wind.next - wind.bearing) * (1 - Math.exp(-dt * 0.18));
+}
 
 export function step(battle: Battle, dt: number): Events {
   const events: Events = { shots: [], deaths: [], clashes: [], flags: [], marks: [], kills: [] };
@@ -667,6 +721,10 @@ export function step(battle: Battle, dt: number): Events {
     return events;
   }
   battle.time += dt;
+  turnWind(battle, dt);
+  battle.smoke = driftSmoke(battle.smoke, battle.wind.bearing, dt);
+  const { truce } = battle, peace = atTruce(battle);
+  if (truce.offer && battle.time > truce.offer.until) { truce.offer = null; truce.next = battle.time + TRUCE.again; } // no answer means no
   const byId = new Map(battle.soldiers.map((s) => [s.id, s]));
   const grid = battle.crowd = new Grid(battle.soldiers);
   const wounds = new Map<Soldier, { hits: number; by: number }>(); // whoever hit him last gets the credit
@@ -691,15 +749,16 @@ export function step(battle: Battle, dt: number): Events {
       continue;
     }
     if (isDown(s) && !s.chase && !s.goal) continue; // flat on his back
-    if (melee(battle, s, grid, woundBy(s), events)) {
+    if (!peace && melee(battle, s, grid, woundBy(s), events)) {
       if (!isMounted(s.type)) continue; // foot soldiers stand and fight
     }
     if (s.through) { breakThrough(battle, s, s.through, grid, dt); continue; }
-    if (guardGeneral(battle, s, grid, dt)) continue;
+    if (!peace && guardGeneral(battle, s, grid, dt)) continue;
+    if (peace && s.goal && !s.arriving && breaksTruce(s, grid)) s.goal = null;
     const flag = flagSeekers.get(s);
     if (flag) fetchFlag(battle, s, flag, dt, events);
     else if (s.chase !== null) charge(battle, s, grid, targets, dt);
-    else if ((!s.goal || s.attacking) && survive(battle, s, grid, dt)) continue;
+    else if (!peace && (!s.goal || s.attacking) && survive(battle, s, grid, dt)) continue;
     else if (s.goal) {
       const shape = isMusketeer(s.type) ? FORMATION_SPEED[s.formation] : 1;
       const pull = s.role === 'gun' ? Math.max(0.2, crewOf(battle, s).length / 4) : 1;
@@ -803,6 +862,7 @@ function workGun(battle: Battle, s: Soldier, dt: number, wound: (s: Soldier) => 
     if (s.stageLeft <= 0) s.drill = DRILL_ORDER[now + 1];
     return;
   }
+  if (atTruce(battle)) s.fireIn = null;
   if (s.drill !== 'aim' || s.fireIn === null) return;
   s.fireIn -= dt;
   if (s.fireIn > 0) return;
@@ -815,6 +875,8 @@ function workGun(battle: Battle, s: Soldier, dt: number, wound: (s: Soldier) => 
 
   const target = s.bombard ? null : findTarget(battle, s);
   if (target) s.heading = headingTo(s, target);
+  s.firedAt = battle.time;
+  addSmoke(battle.smoke, { x: s.x + Math.sin(s.heading) * 2.5, z: s.z + Math.cos(s.heading) * 2.5 }, s.role === 'gun' ? SMOKE.cannon : SMOKE.musket);
   if (s.role === 'gun') fireCannon(battle, s, target, wound, events);
   else {
     const d = target ? distance(s, target) : STATS[s.type].range;
@@ -1278,6 +1340,7 @@ function updateMorale(battle: Battle, dt: number, bands: (Point & { side: Side }
   for (const regiment of battle.regiments.values()) {
     if (regiment.type === 'general') continue;
     regiment.calmFor += dt;
+    if (atTruce(battle)) regiment.morale = Math.min(100, regiment.morale + TRUCE.morale * dt);
     if (regiment.calmFor > 6) regiment.morale = Math.min(100, regiment.morale + 3 * dt * (listening.has(regiment.id) ? BAND_RECOVERY : 1));
     if (listening.has(regiment.id)) regiment.morale = Math.min(100, regiment.morale + BAND_CHEER * dt);
     regiment.morale = Math.max(0, regiment.morale);
@@ -1300,10 +1363,18 @@ function updateMorale(battle: Battle, dt: number, bands: (Point & { side: Side }
 }
 
 function updateSight(battle: Battle) {
-  const clear = clarity(battle.ground.spec.snowy, stormNow(battle));
+  const { ground, smoke } = battle, byDay = clarity(ground.spec.snowy, stormNow(battle)), clear = clarity(ground.spec.snowy, stormNow(battle), battle.night);
   for (const side of ['west', 'east'] as const) {
     const observers = lookouts(battle.soldiers.filter((s) => s.side === side && s.role !== 'gun'));
-    battle.seen[side] = new Set(battle.soldiers.filter((s) => s.side !== side && battle.ground.isSeen(s, observers, clear)).map((s) => s.id));
+    const known = new Map<string, boolean>(); // looking through smoke takes time, so men who stand together are looked at once
+    battle.seen[side] = new Set(battle.soldiers.filter((s) => {
+      if (s.side === side) return false;
+      const lit = battle.night && battle.time - s.firedAt < FLASH_SEEN, look = () => ground.isSeen(s, observers, lit ? byDay : clear, smoke);
+      if (!smoke.length) return look();
+      const spot = `${Math.round(s.x / 2)},${Math.round(s.z / 2)},${lit}`;
+      if (!known.has(spot)) known.set(spot, look());
+      return known.get(spot);
+    }).map((s) => s.id));
   }
 }
 

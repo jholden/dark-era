@@ -15,5 +15,6 @@ export const ICONS: Record<string, string> = {
   stop: icon('<path d="M8 3h8l5 5v8l-5 5H8l-5-5V8zM8 12h8"/>'),
   general: icon('<path d="M2 15c3-7 7-9 10-9s7 2 10 9c-6-3-14-3-20 0zM12 6v5M6 18h12"/>'),
   reinforce: icon('<path d="M5 21V3h11l-2 4 2 4H5M18 14v7M14.5 17.5h7"/>'),
+  truce: icon('<path d="M6 22V2M6 3h13v9H6M10 20l3-3 3 2 4-4"/>'),
   surrender: icon('<path d="M5 22V3M5 4c5-3 8 3 15 0v10c-7 3-10-3-15 0"/>'),
 };
