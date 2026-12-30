@@ -159,6 +159,9 @@ kbd { font: 12px/1 monospace; opacity: .75; }
 #notice.good.shown .colors { animation: colors-rise .9s ease-out; }
 #notice.sky { color: #d8e8f4; background: linear-gradient(90deg, #22384a00, #22384ad8 22%, #22384ad8 78%, #22384a00); }
 #notice.shown { animation: notice 4s ease-out; }
+#loading { position: fixed; inset: 0; display: grid; place-content: center; background: #14181a; z-index: 5; }
+#loading[hidden] { display: none; }
+#loading p { font: 600 30px var(--display); color: var(--bright); }
 #countdown { position: fixed; top: 36%; left: 50%; transform: translate(-50%, -50%); font: 700 170px/1 var(--display); color: var(--bright); text-shadow: 0 4px 34px #000; pointer-events: none; }
 #countdown.beat { animation: beat .9s ease-out; }
 /* The winner's painting on the wall, with its general beside it */

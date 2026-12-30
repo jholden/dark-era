@@ -20,7 +20,7 @@ function plant(geometry: THREE.BufferGeometry, material: THREE.Material, spots: 
       mesh.setMatrixAt(i, matrix.compose(new THREE.Vector3(x, groundHeight(x, z) - sink, z), turn.setFromAxisAngle(up, a), new THREE.Vector3(size, tall, size)));
       mesh.setColorAt(i, color);
     });
-    mesh.castShadow = mesh.receiveShadow = true;
+    mesh.receiveShadow = true; // but they cast none, which would double the work of drawing them
     mesh.computeBoundingSphere();
     return mesh;
   });

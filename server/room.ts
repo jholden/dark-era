@@ -9,6 +9,7 @@ import {
 } from '../src/sim';
 import { FORECASTS, forecastWeather, type Forecast } from '../src/weather';
 
+const PATIENCE = 90; // seconds to wait for a slow computer to load
 const QUIET: Events = { shots: [], deaths: [], clashes: [], flags: [], marks: [], kills: [], parries: [], crews: [], blasts: [] };
 
 interface Player {
@@ -23,6 +24,7 @@ export class Room {
   private players: Player[] = [];
   private battle: Battle | null = null;
   private timer: NodeJS.Timeout | undefined;
+  private loading = new Set<Player>(); // who the battle still waits for
   private ticks = 0;
   private map: MapId = 'forest';
   private forecast: Forecast = 'surprise';
@@ -63,6 +65,10 @@ export class Room {
       if (this.battle && Array.isArray(message.ids) && isValidCommand(message.command)) {
         giveOrder(this.battle, player.side, message.ids, message.command);
       }
+      return;
+    }
+    if (message.type === 'loaded') {
+      if (this.loading.delete(player) && !this.loading.size) this.begin();
       return;
     }
     if (message.type === 'surrender') {
@@ -150,6 +156,12 @@ export class Room {
     for (const p of this.players) p.introduced.clear();
     const nations = { west: west.nation, east: east.nation };
     for (const p of this.players) send(p, { type: 'start', side: p.side, nations, map: this.map, mapSeed, night: this.night });
+    this.loading = new Set(this.players.filter((p) => p.socket));
+    this.timer = setTimeout(() => this.begin(), PATIENCE * 1000);
+  }
+  private begin() {
+    clearTimeout(this.timer);
+    this.loading.clear();
     this.timer = setInterval(() => this.tick(), TICK * 1000);
   }
 
@@ -164,6 +176,7 @@ export class Room {
 
   private endBattle(events: Events) {
     clearInterval(this.timer);
+    this.loading.clear();
     this.sendState(events);
   }
 

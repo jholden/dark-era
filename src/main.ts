@@ -95,7 +95,7 @@ socket.onmessage = (event) => {
     field.clear();
     field.setMap(message.map, message.mapSeed, message.night);
     lastTruce = { left: 0, offer: null, ready: false };
-    field.prepare(nations[side === 'west' ? 'east' : 'west']); // yours is ready by now
+    void loadBattle();
     $<HTMLImageElement>('flag').src = flagPicture(nations[side]);
     justStarted = true;
     lastBeat = 0;
@@ -107,6 +107,7 @@ socket.onmessage = (event) => {
     goTo('battle');
   } else if (message.type === 'state') {
     battle = message.view;
+    $('loading').hidden = true;
     field.show(battle, side, nations);
     keepRoll(battle);
     const lost = field.flagsAmong(battle.deaths, side), raised = field.flagsAmong(battle.flags.map(({ by }) => by), side);
@@ -333,6 +334,21 @@ function showLobby(lobby: Extract<ServerMessage, { type: 'lobby' }>) {
     : lobby.opponentNation ? `Your opponent is ready as ${NATIONS[lobby.opponentNation].name}.`
     : ready ? 'Waiting for your opponent to get ready.' : `Your opponent is here.${lobby.host ? '' : ' They choose the battlefield.'}`;
   if (!$('lobby').hidden) showSlots();
+}
+
+let loading = false;
+/** Loads everything the battle needs behind a curtain. The countdown waits until both players are done. */
+async function loadBattle() {
+  const enemy = nations[side === 'west' ? 'east' : 'west'], types = [...loadout, ...reserves].filter((slot) => slot !== null);
+  loading = true;
+  $('loading').hidden = false;
+  for (const done of field.load({ nation: nations[side], types }, enemy)) {
+    $('loading').querySelector('p')!.textContent = `Drawing up the armies: ${Math.round(done * 100)}%`;
+    await new Promise((resume) => setTimeout(resume));
+  }
+  loading = false;
+  $('loading').querySelector('p')!.textContent = 'Waiting for your opponent';
+  send({ type: 'loaded' });
 }
 
 // --- Battle display
@@ -702,6 +718,7 @@ let last = performance.now(), nextLook = 0;
 function frame(now: number) {
   const dt = (now - last) / 1000;
   last = now;
+  if (loading) return void requestAnimationFrame(frame); // all the time goes to loading
   const pan = { x: 0, z: 0 };
   let spin = 0;
   if (battle) {

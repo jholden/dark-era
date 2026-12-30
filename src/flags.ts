@@ -449,6 +449,8 @@ export function flagOf(nation: Nation, type: UnitType, banner: number): { design
   const kind = bannerKind(type), designs = FLAGS[nation][kind], i = banner % designs.length;
   return { design: designs[i], key: `${nation} ${kind} ${i}` };
 }
+/** Every flag this nation can bring. */
+export const flagsOf = (nation: Nation) => (Object.keys(FLAGS[nation]) as BannerKind[]).flatMap((kind) => FLAGS[nation][kind].map((_, i) => flagOf(nation, kind, i)));
 /** Cuts the free edge into a swallow tail. */
 function cutTail(pen: Pen, w: number, h: number) {
   pen.globalCompositeOperation = 'destination-out';

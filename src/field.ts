@@ -15,6 +15,7 @@ import { GUN_CREW, SHELL, isMounted, isMusketeer, type Side, type UnitType } fro
 import { clarity } from './weather';
 import { Smoke } from './smoke';
 import { Winter } from './winter';
+import { saveMemory, upload } from './lean';
 import { Sound } from './sound';
 
 const FIELD_OF_VIEW = 40;
@@ -93,6 +94,7 @@ export class Field {
 
   constructor(canvas: HTMLCanvasElement, map: MapId) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+    saveMemory(this.renderer);
     this.startingQuality = this.judge();
     this.quality = this.startingQuality;
     this.renderer.shadowMap.enabled = true;
@@ -222,6 +224,19 @@ export class Field {
   /** Sculpts a nation's army little by little, before it is needed. */
   prepare(nation: Nation, types?: UnitType[]) { this.army.prepare(nation, types); }
   sculptOne(): boolean { return this.army.sculptOne(); }
+  /** Gets everything ready that a battle might show, one thing at a time, so nothing has to be loaded in the middle of it. Yields how much is done, from 0 to 1. */
+  *load(own: { nation: Nation; types: UnitType[] }, enemy: Nation): Generator<number> {
+    let done = 0;
+    const share = (most: number) => (done += (most - done) * 0.04); // how many there are isn't known yet
+    this.army.prepare(own.nation, [...own.types, 'general']);
+    this.army.prepare(enemy);
+    while (this.army.sculptOne()) yield share(0.6);
+    const { simple, potato } = QUALITY[this.quality], details: Detail[] = simple ? ['lowNear', 'lowFar'] : potato ? ['lowFar'] : ['near', 'far'];
+    for (const geometry of this.army.toLoad([own.nation, enemy], { ...own, types: [...own.types, 'general'] }, details)) { upload(this.renderer, geometry); yield share(0.9); }
+    for (const nation of [own.nation, enemy]) for (const flag of this.army.paintFlags(nation)) { this.renderer.initTexture(flag); yield share(0.98); }
+    this.renderer.compile(this.scene, this.camera);
+    yield 1;
+  }
   /** Moves the men and smoke on without drawing them. */
   catchUp(dt: number) {
     this.landBlows(dt);

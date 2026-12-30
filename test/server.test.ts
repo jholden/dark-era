@@ -49,6 +49,7 @@ async function startMatch() {
   await b.until('lobby', (m) => m.opponentNation === 'france');
   b.send({ type: 'ready', nation: 'britain', loadout: army, reserves: [null] });
   await Promise.all([a.until('start'), b.until('start')]);
+  for (const player of [a, b]) player.send({ type: 'loaded' });
   return { a, b };
 }
 
@@ -96,6 +97,7 @@ it('plays a match against the computer', async () => {
   await a.until('lobby', (m) => m.opponent === 'computer' && m.map === 'lake');
   a.send({ type: 'ready', nation: 'britain', loadout: army, reserves: [null] });
   const start = await a.until('start');
+  a.send({ type: 'loaded' });
   if (start.map !== 'lake') throw new Error('wrong map');
   if (start.nations.east === 'britain') throw new Error('computer took the wrong nation');
   // The computer advances, so its men come into view after a minute or so.

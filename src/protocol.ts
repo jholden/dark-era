@@ -55,6 +55,7 @@ export type ClientMessage =
   | { type: 'unready' }
   | { type: 'addComputer'; difficulty: Difficulty }
   | { type: 'ready'; nation: Nation; loadout: Loadout; reserves: Loadout }
+  | { type: 'loaded' } // everything the battle needs, so it may begin
   | { type: 'surrender' }
   | { type: 'command'; ids: number[]; command: Command }
   | { type: 'rematch' };

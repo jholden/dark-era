@@ -1,7 +1,7 @@
 // Draws and animates every man, horse, gun and flag. The fallen stay where they drop.
 import * as THREE from 'three';
 import { DEATH_POSES, FIGURE_POSES, FLAG_HEIGHT, FLAG_TILT, FLAG_TOP, LOOKS, SADDLE, WHEELS, WHEEL_RADIUS, isRider, packIn, sculptFigure, sculptGun, sculptInSteps, sculptHorse, sculptWheel, type FigureKind, type FigurePose, type Part } from './figures';
-import { WHITE_FLAG, flagOf, makeFlagMesh, wind } from './flags';
+import { flagsOf, WHITE_FLAG, flagOf, makeFlagMesh, wind } from './flags';
 import type { FogOfWar } from './fog';
 import { HORSE_WEIGHTS, collapse, ride, type Motion } from './horse';
 import { groundHeight, horseRoom, isOpen, selectionRing } from './landscape';
@@ -253,6 +253,7 @@ export class Army {
       mesh.setColorAt(0, new THREE.Color(1, 1, 1));
       if (kind !== 'gun') mesh.setMorphAt(0, { morphTargetInfluences: new Array(poses).fill(0) } as unknown as THREE.Mesh);
       mesh.count = 0;
+      mesh.visible = false;
       mesh.castShadow = mesh.receiveShadow = true;
       mesh.frustumCulled = false;
       this.group.add(mesh);
@@ -266,6 +267,21 @@ export class Army {
     };
     this.squads.set([nation, kind, look, ...(made ? [made.part] : [])].join(' '), squad);
     return squad;
+  }
+  /** The figures these nations need at these levels of detail, to be sent to the graphics card before a battle. Everyone else's make room for them. */
+  *toLoad(nations: Nation[], own: { nation: Nation; types: UnitType[] }, details: Detail[]): Generator<THREE.BufferGeometry> {
+    const cast = new Set<Kind>(own.types.flatMap((type) => CASTS[type]));
+    for (const [key, squad] of this.squads) {
+      const [nation, kind] = key.split(' ') as [Nation, Kind], comes = nations.includes(nation) && (nation !== own.nation || cast.has(kind));
+      for (const model of [squad, squad.horse, squad.wheels]) if (model) for (const detail of ['near', 'far', 'lowNear', 'lowFar'] as const) {
+        // A figure's levels of detail share some of their data, so they can only be thrown out together.
+        if (!comes) model[detail].dispose(); else if (details.includes(detail)) yield model[detail];
+      }
+    }
+  }
+  /** Paints every flag a nation has, so none is painted in the middle of a battle. */
+  *paintFlags(nation: Nation): Generator<THREE.Texture> {
+    for (const flag of flagsOf(nation)) { const { map } = this.flagMesh(flag).mesh.material as THREE.MeshStandardMaterial; if (map) yield map; }
   }
   private *models(): Generator<Model> {
     for (const squad of this.squads.values()) {
@@ -283,8 +299,8 @@ export class Army {
     this.yielding = null;
     this.figures.clear();
     for (const squad of this.squads.values()) squad.drawn = squad.painted = [];
-    for (const { mesh } of this.models()) mesh.count = 0;
-    for (const flag of this.flags.values()) flag.used = flag.mesh.count = 0;
+    for (const { mesh } of this.models()) mesh.visible = (mesh.count = 0) > 0;
+    for (const flag of this.flags.values()) { flag.used = flag.mesh.count = 0; flag.mesh.visible = false; }
   }
 
   // --- Taking up a fallen flag
@@ -332,6 +348,7 @@ export class Army {
       const design = this.flagMesh(flagOf(nation, recruit.type, recruit.banner));
       flag = { mesh: design.mesh, slot: design.used++ };
       design.mesh.count = design.used;
+      design.mesh.visible = true;
       this.setFlying(flag, 1);
     }
     this.figures.set(recruit.id, {
@@ -411,6 +428,7 @@ export class Army {
     if (!made) {
       this.flags.set(key, made = { mesh: makeFlagMesh(design, 24), used: 0 });
       this.fog.apply(made.mesh.material as THREE.Material); // flags darken in clouds, rain and fog like everything else
+      made.mesh.visible = false; // until someone carries it
       this.group.add(made.mesh);
     }
     return made;
@@ -440,6 +458,7 @@ export class Army {
     const white = this.flagMesh(WHITE_FLAG);
     f.flag = { mesh: white.mesh, slot: white.used++ };
     white.mesh.count = white.used;
+    white.mesh.visible = true;
     this.setFlying(f.flag, 1);
   }
   private setFlying(flag: NonNullable<Figure['flag']>, amount: number) {
@@ -502,6 +521,7 @@ export class Army {
     this.contact.count = shaded;
     this.contact.instanceMatrix.needsUpdate = true;
     for (const { mesh } of this.models()) {
+      mesh.visible = mesh.count > 0;
       if (!mesh.count) continue; // another nation's
       mesh.instanceMatrix.needsUpdate = true;
       if (mesh.morphTexture) mesh.morphTexture.needsUpdate = true;

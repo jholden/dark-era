@@ -77,7 +77,7 @@ export function commandArmy(battle: Battle, side: Side, difficulty: Difficulty =
   const enemies = groups(battle, (s) => s.side !== side && battle.seen[side].has(s.id));
   const all = groups(battle, (s) => s.side === side);
   const army = all.filter((g) => g.type !== 'general' && g.type !== 'band');
-  remember(battle, side, enemies, army);
+  remember(battle, side, enemies, army.length ? army : all);
   const infantry = army.filter((g) => isMusketeer(g.type));
   const order = (group: Group, what: Command) => giveOrder(battle, side, group.men.map((s) => s.id), what);
 
@@ -141,7 +141,7 @@ export function commandArmy(battle: Battle, side: Side, difficulty: Difficulty =
   if (general && uneven?.plan) { if (uneven.plan.holder === side && army.length && battle.time < uneven.plan.until && !enemies.some((e) => distance(e.at, general.at) < DANGER)) return; }
   // A general in his stronghold stays there until the enemy is inside too.
   else   if (general && uneven?.defender === side && army.length && !enemies.some((e) => battle.ground.isInCity(e.at) || battle.ground.isAtop(e.at))) return;
-  if (general) commandGeneral(general, army, infantry, enemies, side, (what) => order(general, what));
+  if (general) commandGeneral(battle, general, army, infantry, enemies, side, (what) => order(general, what));
 }
 
 const SIEGE = { camp: -17, storm: 260, oneHole: 115, sortie: 200, sally: 24, inside: 9, wallPosts: [[21, 12], [21, -12], [25, 30], [25, -30], [32, 52], [32, -52]] as [number, number][] };
@@ -225,15 +225,20 @@ function keepTo(battle: Battle, plan: Plan, side: Side, group: Group, army: Grou
   return true;
 }
 
+const SEARCH = [[0.6, 0.6], [0, 0], [-0.6, -0.6], [-0.6, 0.6], [0, 0], [0.6, -0.6]]; // parts of the field, from its middle to its edges
 /** The general follows behind his infantry and keeps out of reach. With no army left, he makes a last charge. */
-function commandGeneral(general: Group, army: Group[], infantry: Group[], enemies: Group[], side: Side, give: (what: Command) => void) {
+function commandGeneral(battle: Battle, general: Group, army: Group[], infantry: Group[], enemies: Group[], side: Side, give: (what: Command) => void) {
   const home = CORNER[side];
   const leader = general.men.find((s) => s.role === 'leader');
   if (!leader) return;
   const threat = nearest(leader, enemies);
   if (army.length === 0) {
     if (threat && leader.chase === null) give({ kind: 'charge' });
-    else if (!threat && !leader.goal) give({ kind: 'move', x: -home.x * 0.6, z: -home.z * 0.6 });
+    else if (!threat && !leader.goal) {
+      // To where he last saw the enemy, or else from one part of the field to the next until he finds him. The two sides go around differently, or they could chase each other forever.
+      const known = lastSeen.get(battle)?.[side], [x, z] = SEARCH[Math.floor(battle.time / (side === 'west' ? 45 : 70)) % SEARCH.length];
+      give({ kind: 'move', ...(known ?? { x: MAP.halfWidth * x, z: MAP.halfDepth * z }) });
+    }
     return;
   }
   const front = middle((infantry.length ? infantry : army).map((g) => g.at));
