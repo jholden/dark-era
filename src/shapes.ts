@@ -33,8 +33,8 @@ export function paint(geometry: THREE.BufferGeometry, color: number): THREE.Buff
   return g;
 }
 
-/** A limb: a round tube through `points` whose thickness follows `radii`, with rounded ends. */
-export function limb(points: V3[], radii: number[], color: number, { sides = 9, rings = 10, flatten = 1 } = {}): THREE.BufferGeometry {
+/** A limb: a round tube through `points` whose thickness follows `radii`, with rounded ends. `flatStart` cuts the first end off square, like the top of a boot. */
+export function limb(points: V3[], radii: number[], color: number, { sides = 9, rings = 10, flatten = 1, flatStart = false } = {}): THREE.BufferGeometry {
   sides = fewer(sides, 4);
   rings = fewer(rings, 2);
   const curve = new THREE.CatmullRomCurve3(points.map(vec), false, 'centripetal');
@@ -48,7 +48,7 @@ export function limb(points: V3[], radii: number[], color: number, { sides = 9, 
   };
   // Extra rings at each end close the tube with a dome.
   const stations: { t: number; shrink: number; push: number }[] = [];
-  for (const a of [0.02, 0.5, 0.85]) stations.push({ t: 0, shrink: a, push: -Math.sqrt(1 - a * a) });
+  for (const a of [0.02, 0.5, 0.85]) stations.push({ t: 0, shrink: a, push: flatStart ? 0 : -Math.sqrt(1 - a * a) });
   for (let i = 0; i <= rings; i++) stations.push({ t: i / rings, shrink: 1, push: 0 });
   for (const a of [0.85, 0.5, 0.02]) stations.push({ t: 1, shrink: a, push: Math.sqrt(1 - a * a) });
 

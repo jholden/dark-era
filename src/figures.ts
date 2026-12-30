@@ -598,8 +598,8 @@ function legs(u: Outfit, feet: { left: V3; right: V3 }, drop = 0): THREE.BufferG
     const half = THREE.MathUtils.clamp(vec(hip).distanceTo(vec(ankle)) / 2 + 0.001, 0.407, 0.42), knee = bend(hip, ankle, half, half, [0, 0, 1]);
     const calf = vec(knee).lerp(vec(ankle), 0.35).toArray() as V3;
     return [
-      limb([hip, vec(hip).lerp(vec(knee), 0.5).toArray() as V3, knee, calf], [0.092, 0.089, 0.076, 0.058, 0.056], u.legs, { sides: 11, rings: 13 }),
-      limb([vec(knee).lerp(vec(ankle), 0.18).toArray() as V3, calf, ankle], [0.063, 0.066, 0.056, 0.042, 0.038], u.boots, { sides: 11, rings: 11 }),
+      limb([hip, vec(hip).lerp(vec(knee), 0.5).toArray() as V3, knee, calf], [0.092, 0.089, 0.075, 0.06, 0.044], u.legs, { sides: 12, rings: 13 }),
+      limb([vec(knee).lerp(vec(ankle), 0.1).toArray() as V3, calf, ankle], [0.0715, 0.07, 0.058, 0.043, 0.038], u.boots, { sides: 12, rings: 12, flatStart: true }),
       ...shoe(ankle, u.boots),
     ];
   });
