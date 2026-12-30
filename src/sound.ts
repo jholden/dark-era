@@ -227,6 +227,11 @@ export class Sound {
     else if (kind < 0.9) this.thud(v.out, hit);
     // Otherwise he swings and misses.
   }
+  /** Steel on steel, as the blow is knocked aside. */
+  parry(x: number, z: number) {
+    const v = this.at(x, z, 0.6, 1.2, 0.15);
+    if (v) this.replay(v.out, v.when, `clash-${1 + Math.floor(Math.random() * CLASHES)}`, 0.8);
+  }
   /** Plays a recording, a little faster or slower each time so it never sounds copied. */
   private replay(out: AudioNode, when: number, name: string, level: number) {
     const recording = this.recordings.get(name);

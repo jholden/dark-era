@@ -8,7 +8,7 @@ import {
 } from '../src/sim';
 
 function run(battle: Battle, seconds: number): Events {
-  const all: Events = { shots: [], deaths: [], clashes: [], flags: [], marks: [], kills: [] };
+  const all: Events = { shots: [], deaths: [], clashes: [], flags: [], marks: [], kills: [], parries: [] };
   for (let t = 0; t < seconds - 1e-9 && !battle.winner; t += TICK) {
     const events = step(battle, TICK);
     all.shots.push(...events.shots); all.deaths.push(...events.deaths); all.clashes.push(...events.clashes);

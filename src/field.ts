@@ -365,6 +365,7 @@ export class Field {
       if (f && blow?.blade) { f.struck = true; this.struck.push({ ...hit, left: BLADE_LANDS }); } else this.fell(hit);
     }
     for (const at of view.clashes) this.sound.clash(at.x, at.z);
+    for (const id of view.parries) { const f = this.army.parry(id); if (f) this.sound.parry(f.x, f.z); }
     let clicks = 0;
     for (const f of this.mine(side)) {
       const last = before.get(f.recruit.id);

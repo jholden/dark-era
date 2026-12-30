@@ -71,7 +71,7 @@ export type Command =
   | { kind: (typeof PLAIN_ORDERS)[number] };
 
 export interface Shot { from: number; kind: 'musket' | 'cannon' | 'canister'; x: number; z: number; heading: number; reach: number }
-export interface Events { shots: Shot[]; deaths: number[]; clashes: Point[]; flags: { by: number; from: number }[]; marks: Mark[]; kills: { by: number; of: number }[] } // flags: who took one up, and which fallen man had it
+export interface Events { shots: Shot[]; deaths: number[]; clashes: Point[]; flags: { by: number; from: number }[]; marks: Mark[]; kills: { by: number; of: number }[]; parries: number[] } // flags: who took one up, and which fallen man had it
 
 export interface Truce { offer: { side: Side; until: number } | null; until: number; next: number } // `until` is when the fighting starts again, `next` when one may be offered
 export interface Battle {
@@ -718,7 +718,7 @@ function turnWind({ wind, time, random }: Battle, dt: number) {
 }
 
 export function step(battle: Battle, dt: number): Events {
-  const events: Events = { shots: [], deaths: [], clashes: [], flags: [], marks: [], kills: [] };
+  const events: Events = { shots: [], deaths: [], clashes: [], flags: [], marks: [], kills: [], parries: [] };
   if (battle.winner) return events;
   if (battle.countdown > 0) {
     battle.countdown = Math.max(0, battle.countdown - dt);
@@ -956,6 +956,8 @@ function findTarget(battle: Battle, s: Soldier): Soldier | null {
 }
 
 /** Fights an enemy within arm's reach. Returns whether there was one. */
+/** Half of the men with bayonets are good enough to knock a blow aside. It is only shown when the blow misses anyway, so it doesn't make them any harder to kill. */
+const canParry = (s: Soldier) => s.role === 'soldier' && isMusketeer(s.type) && s.reloadLeft === 0 && (Math.imul(s.id, 2654435761) >>> 12) % 2 === 0;
 function melee(battle: Battle, s: Soldier, grid: Grid, wound: (s: Soldier) => void, events: Events): boolean {
   if (s.role === 'gun') return false;
   const { reach, strike } = STATS[s.type];
@@ -971,6 +973,7 @@ function melee(battle: Battle, s: Soldier, grid: Grid, wound: (s: Soldier) => vo
   const impact = s.through ? (isMounted(enemy.type) ? (lance ? SHOCK.lanceOnHorse : SHOCK.saberOnHorse) : lance ? SHOCK.lance : SHOCK.impact) : s.charging && s.momentum >= FULL_TILT ? (lance ? 2.6 : 1.8) : 1;
   const heart = 1 - SHAKEN.blows * fearOf(battle, s);
   if (battle.random() < meleeChance(battle, s, enemy) * impact * heart * fromAbove(battle, s, enemy, HIGH_BLOW)) wound(enemy);
+  else if (canParry(enemy) && Math.cos(headingTo(enemy, s) - enemy.heading) > 0.3) events.parries.push(enemy.id); // he sees it coming
   // A lance at full tilt carries on into the man behind.
   if (impact > 1 && lance && next && !isMounted(next.type) && battle.random() < meleeChance(battle, s, next) * impact * heart) wound(next);
   if (!s.through) s.momentum = 0;

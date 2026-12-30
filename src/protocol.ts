@@ -25,6 +25,7 @@ export interface BattleView {
   deaths: number[];
   kills: number[]; // your men who took down an enemy they could see, once for each
   clashes: Point[];
+  parries: number[]; // men who knocked a blow aside
   flags: Events['flags'];
   marks: Events['marks']; // everywhere, so the ground is the same for both armies
   countdown: number;

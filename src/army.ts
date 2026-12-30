@@ -14,6 +14,7 @@ import { GUN_WORK, MUSICIANS, SLOT_TYPES, isMounted, isMusketeer, type Side, typ
 
 const CAPACITY = 210; // men who share one look
 const FEW = 110;
+const PARRY_SECONDS = 0.4;
 /** How far a man throws himself forward as he strikes, so that his weapon lands. A saber is short, so its rider has to come closest. */
 const LUNGE = { foot: 0.12, lance: 0.25, saber: 0.55 };
 /** What men do while they stand around. Meant to be barely noticeable: the angles are in radians, and `breath` is a share of his height. */
@@ -70,6 +71,7 @@ export interface Figure {
   stride: number;
   speed: number;
   deadFor: number | null;
+  parry: number; // seconds left of knocking a blow aside
   struck: boolean; // a blade is about to land on him
   fall: Fall | null;
   horseAt: { x: number; z: number } | null; // where his horse went down
@@ -331,7 +333,7 @@ export class Army {
       recruit, nation, squad, slot: -1, mix, flag, x: NaN, y: 0, z: 0, heading: 0, toX: 0, toZ: 0, toHeading: 0, pose: 'march',
       routing: false, atWill: false, kneeling: false, covering: false, visible: false, weights: new Float32Array(BLENDED),
       horse: squad.horse && { weights: new Float32Array(HORSE_WEIGHTS), motion: { cycle: (recruit.id * 0.37) % 1, rise: 0, pitch: 0 } }, flagTurn: NaN, stride: recruit.id * 1.7, speed: 0,
-      deadFor: null, struck: false, fall: null, horseAt: null, settled: false, recoil: 0, grip: 0, rolled: 0, loading: 0, lifted: 0, kick: 0, ducking: 0, idle: 0, glance: 0, bow: 0, runaway: null,
+      deadFor: null, parry: 0, struck: false, fall: null, horseAt: null, settled: false, recoil: 0, grip: 0, rolled: 0, loading: 0, lifted: 0, kick: 0, ducking: 0, idle: 0, glance: 0, bow: 0, runaway: null,
     });
   }
 
@@ -364,6 +366,13 @@ export class Army {
       if (Number.isNaN(f.x) || Math.hypot(f.x - x, f.z - z) > 8) { f.x = x; f.z = z; f.heading = heading; }
       Object.assign(f, { toX: x, toZ: z, toHeading: heading, pose: POSES[pose], routing: routing === 1, atWill: atWill === 1, kneeling: duty === 1, covering: duty === 2, visible: true });
     }
+  }
+
+  /** He brings his musket up across his body. Returns where he stands. */
+  parry(id: number): Figure | undefined {
+    const f = this.figures.get(id);
+    if (f) f.parry = PARRY_SECONDS;
+    return f;
   }
 
   kill(id: number, blow: Blow | null): Figure | undefined {
@@ -496,6 +505,7 @@ export class Army {
     f.recoil *= Math.exp(-dt * 1.5); // the crew rolls it slowly back into place
     if (f.recruit.role === 'crew') f.grip = HANDS_ON_GUN[f.pose] ? f.grip + (1 - f.grip) * (1 - Math.exp(-dt * 7)) : 0;
     f.kick = Math.max(0, f.kick - dt);
+    f.parry = Math.max(0, f.parry - dt);
     f.ducking = Math.max(0, f.ducking - dt);
     f.bow += ((f.pose === 'stumble' ? TRIPPED_BOW : f.ducking > 0 ? FLINCH.bow : 0) - f.bow) * (1 - Math.exp(-dt * 11));
     if (f.recruit.role === 'gun') f.lifted += ((f.speed > 0.4 ? 1 : 0) - f.lifted) * (1 - Math.exp(-dt * 5));
@@ -511,7 +521,7 @@ export class Army {
     const swing = Math.sin(f.stride) * moving;
     // He holds his aim for a moment after firing, while the kick passes, before he starts to reload.
     f.loading = f.pose === 'reload' && f.kick === 0 ? f.loading + dt : 0;
-    const wanted = CREW_WORK[f.pose] ?? (f.kneeling && (f.kick > 0 || f.pose === 'aim') ? KNEEL_AIM : f.kneeling && AT_REST.includes(f.pose) ? KNEEL : f.covering && AT_REST.includes(f.pose) ? AIM
+    const wanted = f.parry > 0 && f.pose !== 'strike' && !f.kneeling ? READY : CREW_WORK[f.pose] ?? (f.kneeling && (f.kick > 0 || f.pose === 'aim') ? KNEEL_AIM : f.kneeling && AT_REST.includes(f.pose) ? KNEEL : f.covering && AT_REST.includes(f.pose) ? AIM
       : f.kick > 0 ? AIM : f.pose === 'empty' ? READY : f.pose === 'reload' ? loadingStep(f) : poseSlot(f.pose as FigurePose));
     const musketeer = isMusketeer(f.recruit.type) && !f.flag, pose = musketeer && f.kick === 0 ? byWayOfReady(f, wanted) : wanted;
     const ramming = pose === RAM_UP ? 0.5 + 0.5 * Math.cos(((f.loading - RAM_AT) / RAM_STROKE) * Math.PI * 2) : 0; // 1 with the rod drawn up
