@@ -55,7 +55,7 @@ export function standingGeneral(nation: Nation): string {
   const renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true, preserveDrawingBuffer: true }), wide = 620, high = 1100;
   renderer.setSize(wide, high, false);
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  const scene = new THREE.Scene(), man = new THREE.Mesh(sculptFigure(nation, 'leader', 0, true), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6 }));
+  const scene = new THREE.Scene(), man = new THREE.Mesh(sculptFigure(nation, 'leader', 0, 'dismounted'), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6 }));
   man.rotation.y = -0.42; // half turned toward the painting on his right
   const lamp = new THREE.DirectionalLight(0xffdcae, 3.4), camera = new THREE.PerspectiveCamera(20, wide / high, 0.1, 50);
   lamp.position.set(-3, 5, 5);

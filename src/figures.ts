@@ -1114,15 +1114,23 @@ function riderLegs(u: Outfit, pose: FigurePose): THREE.BufferGeometry[] {
   });
 }
 
+/** A man as himself, on foot although he is a rider, or carrying the flag in his own uniform. */
+type Part = 'himself' | 'dismounted' | 'bearer';
 /** A mounted man is sculpted without his horse, so that he can fall off it. */
-export function sculptFigure(nation: Nation, kind: FigureKind, look = 0, dismounted = false): THREE.BufferGeometry {
+export function sculptFigure(nation: Nation, kind: FigureKind, look = 0, part: Part = 'himself'): THREE.BufferGeometry {
+  const steps = sculptInSteps(nation, kind, look, part);
+  for (;;) { const step = steps.next(); if (step.done) return step.value; }
+}
+/** The same, one pose at a time, so that it can be spread over many frames. */
+export function* sculptInSteps(nation: Nation, kind: FigureKind, look: number, part: Part): Generator<void, THREE.BufferGeometry> {
   const u = outfitFor(nation, kind, look);
-  const flag = kind === 'infantryFlag' || kind === 'cavalryFlag';
+  const flag = part === 'bearer' || kind === 'infantryFlag' || kind === 'cavalryFlag', dismounted = part === 'dismounted';
   const holds: PerPose<Hold> = kind === 'drummer' ? DRUMSTICKS : kind === 'hornist' ? COILED_HORN : isMusician(kind) ? HORN : flag ? POLE : kind === 'lancers' ? LANCE : isRider(kind) ? SABER : kind === 'crew' ? RAMMER : kind === 'rifleman' ? RIFLE : MUSKET;
   // Each kind of soldier starts at a different face, so that the same one seldom wears the same hair twice.
   const features = PEOPLE[(Object.keys(LOOKS).indexOf(kind) + look) % PEOPLE.length];
   const calm = trunk(u, nation, kind === 'infantry', false, features), galloping = u.cape ? trunk(u, nation, kind === 'infantry', true, features) : calm;
-  return posable(FIGURE_POSES.map((pose) => {
+  const poses: THREE.BufferGeometry[] = [];
+  for (const pose of FIGURE_POSES) {
     let hold = holds[pose] ?? holds.reload;
     if (dismounted && !isDead(pose)) hold = { ...hold, left: [0.255, 0.83, 0.06] }; // no reins to hold
     if (isMusician(kind) && kind !== 'drummer' && !isDead(pose)) { // bring the mouthpiece to this man's own lips
@@ -1132,12 +1140,14 @@ export function sculptFigure(nation: Nation, kind: FigureKind, look = 0, dismoun
     const tool = isMusician(kind) ? instrument(kind, hold, nation) : flag ? flagPole(hold, nation) : kind === 'lancers' ? lance(hold) : isRider(kind) ? saber(hold) : kind === 'crew' ? rammer(hold) : musket(hold);
     if (hold.slung) for (const g of tool) leanBody(g, hold.lean ?? 0);
     // A man without a pose of his own stands as he does to reload.
-    const feet = kind === 'infantryFlag' && !isDead(pose) && !pose.startsWith('stride') ? FEET.march : (kind === 'crew' && CREW_FEET[pose]) || (holds[pose] && FEET[pose]) || FEET.reload;
+    const feet = flag && !isDead(pose) && !pose.startsWith('stride') ? FEET.march : (kind === 'crew' && CREW_FEET[pose]) || (holds[pose] && FEET[pose]) || FEET.reload;
     // Only a charge makes the cape stream: strides are added on top of other poses, so they must not move it.
     const man = [...upperBody(u, hold, pose === 'charge' ? galloping : calm), ...tool];
     if (hold.drop) for (const part of man) part.translate(0, -hold.drop, 0);
-    return merge([...man, ...(isRider(kind) && !dismounted ? riderLegs(u, pose) : legs(u, feet, hold.drop))]);
-  }));
+    poses.push(merge([...man, ...(isRider(kind) && !dismounted ? riderLegs(u, pose) : legs(u, feet, hold.drop))]));
+    yield;
+  }
+  return posable(poses);
 }
 
 /** The horse for a mounted man. */
