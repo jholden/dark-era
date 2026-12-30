@@ -428,10 +428,9 @@ function elbowFor(side: 1 | -1, shoulder: V3, hand: V3, hold: Hold, armor: numbe
   return best;
 }
 
-/** Body from the waist up, with arms reaching for whatever is held. */
-function upperBody(u: Outfit, hold: Hold, nation: Nation, pack: boolean, streaming: boolean): THREE.BufferGeometry[] {
-  const lean = hold.lean ?? 0;
-  const tilt = hold.tilt ?? [0, 0, 0];
+interface Trunk { torso: THREE.BufferGeometry[]; head: THREE.BufferGeometry[] }
+/** Torso and head, standing upright. They are the same in every pose, so they are sculpted once and copied. */
+function trunk(u: Outfit, nation: Nation, pack: boolean, streaming: boolean): Trunk {
   const fine = isDetailed();
   const torso = [
     turned(TORSO, u.coat, { depth: TORSO_DEPTH, steps: 22 }),
@@ -476,6 +475,13 @@ function upperBody(u: Outfit, hold: Hold, nation: Nation, pack: boolean, streami
     ...hair(u.hair),
     ...hatOf(u, nation),
   ];
+  return { torso, head };
+}
+/** Body from the waist up, with arms reaching for whatever is held. */
+function upperBody(u: Outfit, hold: Hold, still: Trunk): THREE.BufferGeometry[] {
+  const lean = hold.lean ?? 0;
+  const tilt = hold.tilt ?? [0, 0, 0];
+  const torso = still.torso.map((g) => g.clone()), head = still.head.map((g) => g.clone());
   for (const g of head) g.translate(...tilt);
   if (hold.twist) for (const g of torso) twistBody(g, hold.twist);
   if (lean) for (const g of [...torso, ...head]) g.translate(0, -0.9, 0).rotateX(lean * 1.5).translate(0, 0.9, 0);
@@ -813,13 +819,14 @@ export function sculptFigure(nation: Nation, kind: FigureKind, look = 0): THREE.
   const u = outfitFor(nation, kind, look);
   const flag = kind === 'infantryFlag' || kind === 'cavalryFlag';
   const holds: PerPose<Hold> = kind === 'drummer' ? DRUMSTICKS : isMusician(kind) ? HORN : flag ? POLE : kind === 'lancers' ? LANCE : isRider(kind) ? SABER : kind === 'crew' ? RAMMER : MUSKET;
+  const calm = trunk(u, nation, kind === 'infantry', false), galloping = u.cape ? trunk(u, nation, kind === 'infantry', true) : calm;
   return posable(FIGURE_POSES.map((pose) => {
     const hold = holds[pose] ?? holds.reload;
     const tool = isMusician(kind) ? instrument(kind, hold, nation) : flag ? flagPole(hold, nation) : kind === 'lancers' ? lance(hold) : isRider(kind) ? saber(hold) : kind === 'crew' ? rammer(hold) : musket(hold);
     // A man without a pose of his own stands as he does to reload.
     const feet = kind === 'infantryFlag' && !isDead(pose) && !pose.startsWith('stride') ? FEET.march : (kind === 'crew' && CREW_FEET[pose]) || (holds[pose] && FEET[pose]) || FEET.reload;
-    const streaming = pose === 'charge'; // strides are added on top of other poses, so they must not move the cape
-    const man = [...upperBody(u, hold, nation, kind === 'infantry', streaming), ...tool];
+    // Only a charge makes the cape stream: strides are added on top of other poses, so they must not move it.
+    const man = [...upperBody(u, hold, pose === 'charge' ? galloping : calm), ...tool];
     if (hold.drop) for (const part of man) part.translate(0, -hold.drop, 0);
     return merge([...man, ...(isRider(kind) ? riderLegs(u, pose) : legs(u, feet, hold.drop))]);
   }));
