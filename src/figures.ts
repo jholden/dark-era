@@ -128,8 +128,8 @@ function outfitFor(nation: Nation, kind: FigureKind, look: number): Outfit {
   return { ...base, hair: 5 };
 }
 
-/** What the hands do in each pose. `drop` lowers the whole man onto bent knees. `unfixed` has the bayonet back in its scabbard. `cartridge` is which way the one in his right hand points. `rod` is how far along the musket its ramrod starts. A long tool runs from `butt` in direction `along`; hands grip it. */
-interface Hold { butt: V3; along: V3; right: number | V3; left: number | V3; lean?: number; tilt?: V3; rod?: number; drop?: number; unfixed?: boolean; cartridge?: V3 }
+/** What the hands do in each pose. `twist` turns his chest so the left shoulder comes forward. `drop` lowers the whole man onto bent knees. `unfixed` has the bayonet back in its scabbard. `cartridge` is which way the one in his right hand points. `rod` is how far along the musket its ramrod starts. A long tool runs from `butt` in direction `along`; hands grip it. */
+interface Hold { butt: V3; along: V3; right: number | V3; left: number | V3; lean?: number; twist?: number; tilt?: V3; rod?: number; drop?: number; unfixed?: boolean; cartridge?: V3 }
 /** Limp arms for each death pose, with the weapon lying close along the body. */
 function limp(weapon: Pick<Hold, 'butt' | 'along'>): Record<(typeof DEATH_POSES)[number], Hold> {
   return {
@@ -146,19 +146,19 @@ const MUSKET: PerPose<Hold> = (() => {
   return {
     march, strideLeft: march, strideRight: march,
     ready: { butt: [0.03, 0.86, 0.27], along: [-0.06, 1, 0.12], right: 0.3, left: 0.68 },
-    aim: { butt: [-0.15, 1.45, 0.13], along: [0.03, 0.01, 1], right: 0.3, left: 0.74, lean: 0.05, tilt: [-0.05, -0.02, 0.03] },
+    aim: { butt: [-0.17, 1.45, -0.02], along: [0.03, 0.01, 1], right: 0.3, left: 0.62, lean: 0.05, twist: 0.7, tilt: [-0.05, -0.02, 0.03] },
     reload: { butt: [0.1, 0.03, 0.34], along: [-0.04, 1, 0.04], left: 1.02, unfixed: true, right: [0.04, 1.6, 0.38], cartridge: [0, -1, 0.1] },
     bite: { butt: [0.1, 0.03, 0.34], along: [-0.04, 1, 0.04], left: 1.02, unfixed: true, right: [-0.02, 1.6, 0.16], tilt: [0, -0.01, 0.02], cartridge: [0.3, 0.1, -0.6] },
-    ramUp: { butt: [0.1, 0.03, 0.34], along: [-0.04, 1, 0.04], left: 1.02, unfixed: true, right: 1.84, rod: 1.0 },
+    ramUp: { butt: [0.1, 0.03, 0.34], along: [-0.04, 1, 0.04], left: 1.02, unfixed: true, right: 1.77, rod: 0.93 },
     ramDown: { butt: [0.1, 0.03, 0.34], along: [-0.04, 1, 0.04], left: 1.02, unfixed: true, right: 1.46, rod: 0.6, tilt: [0, -0.012, 0.02] },
-    strike: { butt: [-0.2, 1.02, -0.22], along: [0.12, 0.08, 1], right: 0.34, left: 0.82, lean: 0.12 },
-    charge: { butt: [-0.19, 1.04, -0.3], along: [0.1, 0.13, 1], right: 0.34, left: 0.82, lean: 0.16 },
+    strike: { butt: [-0.2, 1.02, -0.22], along: [0.12, 0.08, 1], right: 0.34, left: 0.74, lean: 0.12, twist: 0.2 },
+    charge: { butt: [-0.23, 1.04, -0.3], along: [0.13, 0.13, 1], right: 0.34, left: 0.82, lean: 0.16, twist: 0.2 },
     // The shot throws the muzzle up and the butt back into his shoulder.
-    kick: { butt: [-0.16, 1.44, 0.07], along: [0.03, 0.34, 1], right: 0.3, left: 0.7, lean: -0.1, tilt: [-0.03, 0, -0.06] },
+    kick: { butt: [-0.17, 1.43, -0.07], along: [0.03, 0.34, 1], right: 0.3, left: 0.6, lean: -0.1, twist: 0.7, tilt: [-0.03, 0, -0.06] },
     cheer: { butt: [-0.3, 1.5, 0.12], along: [0.08, 1, 0.04], right: 0.35, left: [0.36, 1.86, 0.1] },
     // On one knee, bayonet out toward the horses.
-    kneel: { butt: [-0.2, 0.84, -0.36], along: [0.14, 0.4, 1], right: 0.36, left: 0.8, lean: 0.1, drop: KNEELING },
-    kneelAim: { butt: [-0.15, 1.45, 0.13], along: [0.03, 0.01, 1], right: 0.3, left: 0.74, lean: 0.05, tilt: [-0.05, -0.02, 0.03], drop: KNEELING },
+    kneel: { butt: [-0.27, 0.84, -0.36], along: [0.17, 0.4, 1], right: 0.36, left: 0.8, lean: 0.1, drop: KNEELING },
+    kneelAim: { butt: [-0.17, 1.45, -0.02], along: [0.03, 0.01, 1], right: 0.3, left: 0.62, lean: 0.05, twist: 0.7, tilt: [-0.05, -0.02, 0.03], drop: KNEELING },
     ...limp({ butt: [-0.24, 0.42, 0.14], along: [-0.03, 1, 0] }),
   };
 })();
@@ -167,7 +167,7 @@ const MUSKET: PerPose<Hold> = (() => {
  * those poses serve other work here: 'ready' pushes a wheel, 'aim' lifts the trail, 'bite' and 'kick' hold the wheel and the trail.
  */
 const RAMMER: PerPose<Hold> = (() => {
-  const back: Hold = { butt: [-0.2, 1.08, -0.6], along: [0.04, 0.02, 1], right: 0.38, left: 0.74 };
+  const back: Hold = { butt: [-0.2, 1.08, -0.6], along: [0.04, 0.02, 1], right: 0.38, left: 0.74, twist: 0.3 };
   const slung = { butt: [-0.42, 0.42, -0.2] as V3, along: [0.5, 1, -0.02] as V3 };
   return {
     ...MUSKET, march: { ...slung, right: [-0.255, 0.83, 0.06], left: [0.255, 0.83, 0.06] }, strideLeft: { ...slung, right: [-0.255, 0.83, 0.06], left: [0.255, 0.83, 0.06] }, strideRight: { ...slung, right: [-0.255, 0.83, 0.06], left: [0.255, 0.83, 0.06] },
@@ -175,7 +175,7 @@ const RAMMER: PerPose<Hold> = (() => {
     aim: { ...slung, right: [-0.12, 0.92, 0.5], left: [0.12, 0.92, 0.5], lean: 0.32, drop: 0.24 },
     bite: { ...slung, right: [-0.2, 1.3, 0.48], left: [0.2, 1.3, 0.48], lean: 0.06 },
     kick: { ...slung, right: [-0.13, 0.88, 0.52], left: [0.13, 0.88, 0.52], lean: 0.3, drop: 0.22 },
-    reload: back, ramUp: back, ramDown: { ...back, butt: [-0.2, 1.04, -0.26], lean: 0.16 },
+    reload: back, ramUp: back, ramDown: { ...back, butt: [-0.2, 1.04, -0.26], lean: 0.16, twist: 0.5 },
   };
 })();
 /** A flag bearer never drills with a musket, so those poses tip his pole instead: left, right, forward and back. */
@@ -319,7 +319,9 @@ const TORSO_DEPTH = 0.74;
 /** Radius of the body at each height above the waist, along the same smooth curve that it is turned from. */
 const girth = (() => {
   const points = new THREE.SplineCurve(TORSO.map(([r, y]) => new THREE.Vector2(r, y))).getPoints(300).slice(90);
-  return (y: number) => points.reduce((best, p) => (Math.abs(p.y - y) < Math.abs(best.y - y) ? p : best)).x;
+  // Looked up thousands of times, so it is worked out once for every half centimeter.
+  const from = 0.8, table = Array.from({ length: 160 }, (_, i) => points.reduce((best, p) => (Math.abs(p.y - from - i / 200) < Math.abs(best.y - from - i / 200) ? p : best)).x);
+  return (y: number) => { const at = THREE.MathUtils.clamp((y - from) * 200, 0, 158.99), i = Math.floor(at); return table[i] + (table[i + 1] - table[i]) * (at - i); };
 })();
 /** A point on the front of the coat, `off` meters clear of it. */
 const onChest = (x: number, y: number, off: number): V3 => { const r = Math.max(girth(y), Math.abs(x) + 0.01); return [x, y, TORSO_DEPTH * Math.sqrt(r * r - x * x) + off]; };
@@ -385,6 +387,47 @@ function lapels(u: Outfit): THREE.BufferGeometry[] {
   ];
 }
 
+/** The waist turns gradually: not at all at the belt, fully at the chest. */
+const twistAt = (y: number) => THREE.MathUtils.smoothstep(y, 0.95, 1.28);
+function twistBody(g: THREE.BufferGeometry, twist: number) {
+  const position = g.attributes.position, normal = g.attributes.normal, up = vec([0, 1, 0]), v = new THREE.Vector3();
+  for (let i = 0; i < position.count; i++) {
+    const angle = -twist * twistAt(position.getY(i));
+    v.fromBufferAttribute(position, i).applyAxisAngle(up, angle); position.setXYZ(i, v.x, v.y, v.z);
+    v.fromBufferAttribute(normal, i).applyAxisAngle(up, angle); normal.setXYZ(i, v.x, v.y, v.z);
+  }
+}
+function shoulderFor(side: 1 | -1, { lean = 0, twist = 0 }: Hold): V3 {
+  return [side * 0.205 * Math.cos(twist), 1.41, side * 0.205 * Math.sin(twist) + lean * 0.7];
+}
+/** How deep an arm sinks into the body on its way from shoulder to elbow to hand. */
+function sunk(shoulder: V3, elbow: V3, hand: V3, { lean = 0, twist = 0 }: Hold, armor: number): number {
+  let deepest = 0;
+  const check = (from: V3, to: V3, start: number, end: number, thick: number) => {
+    for (let t = start; t <= end; t += 0.1) {
+      const p = vec(from).lerp(vec(to), t);
+      p.y -= 0.9; p.applyAxisAngle(vec([1, 0, 0]), -lean * 1.5); p.y += 0.9;
+      p.applyAxisAngle(vec([0, 1, 0]), twist * twistAt(p.y));
+      if (p.y > 0.84 && p.y < 1.45) deepest = Math.max(deepest, girth(p.y) + armor + thick - Math.hypot(p.x, p.z / TORSO_DEPTH));
+    }
+  };
+  check(shoulder, elbow, 0.5, 1, 0.04);
+  check(elbow, hand, 0, 1, 0.045);
+  return deepest;
+}
+/** Elbows hang down and back, but swing outward as far as it takes to bring the forearm around the body instead of through it. */
+function elbowFor(side: 1 | -1, shoulder: V3, hand: V3, hold: Hold, armor: number): V3 {
+  const reach = vec(hand).sub(vec(shoulder)).normalize(), natural = vec([side * 0.32, -0.45, -0.85]).applyAxisAngle(vec([0, 1, 0]), -(hold.twist ?? 0));
+  let best: V3 = shoulder, least = Infinity;
+  for (let turn = 0; turn <= 150; turn += 10) for (const way of [1, -1]) {
+    const elbow = bend(shoulder, hand, 0.31, 0.3, natural.clone().applyAxisAngle(reach, (way * turn * Math.PI) / 180).toArray() as V3);
+    // An elbow raised above the shoulder looks odd, so that only happens when nothing else will do.
+    const cost = Math.max(0, sunk(shoulder, elbow, hand, hold, armor) - 0.012) + turn * 0.00006 + Math.max(0, elbow[1] - shoulder[1]) * 0.3;
+    if (cost < least) { least = cost; best = elbow; }
+  }
+  return best;
+}
+
 /** Body from the waist up, with arms reaching for whatever is held. */
 function upperBody(u: Outfit, hold: Hold, nation: Nation, pack: boolean, streaming: boolean): THREE.BufferGeometry[] {
   const lean = hold.lean ?? 0;
@@ -434,11 +477,12 @@ function upperBody(u: Outfit, hold: Hold, nation: Nation, pack: boolean, streami
     ...hatOf(u, nation),
   ];
   for (const g of head) g.translate(...tilt);
+  if (hold.twist) for (const g of torso) twistBody(g, hold.twist);
   if (lean) for (const g of [...torso, ...head]) g.translate(0, -0.9, 0).rotateX(lean * 1.5).translate(0, 0.9, 0);
 
   const arm = (side: 1 | -1, hand: V3) => {
-    const shoulder: V3 = [side * 0.205, 1.41, lean * 0.7];
-    const elbow = bend(shoulder, hand, 0.31, 0.3, [side * 0.32, -0.45, -0.85]);
+    const shoulder = shoulderFor(side, hold);
+    const elbow = elbowFor(side, shoulder, hand, hold, u.armor ? 0.03 : 0);
     // The sleeve stops short of the hand, and a bare wrist comes out of the open cuff.
     const before = (distance: number) => vec(hand).addScaledVector(vec(hand).sub(vec(elbow)).normalize(), -distance).toArray() as V3;
     const wrist = before(0.1);
