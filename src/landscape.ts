@@ -554,7 +554,18 @@ function buildFarms(fog: FogOfWar, ground: Ground, lamps: boolean): THREE.Mesh[]
   }
   const random = randomFrom(31);
   let first = parts.reduce((sum, part) => sum + part.attributes.position.count, 0);
-  for (const { from, to } of ground.walls) {
+  for (const { from, to, earth } of ground.walls) {
+    if (earth) { // a bank of heaped earth, bare on top and steep
+      const length = distance(from, to), pieces = Math.max(1, Math.round(length / 0.7));
+      for (let i = 0; i <= pieces; i++) {
+        const t = i / pieces, x = from.x + (to.x - from.x) * t, z = from.z + (to.z - from.z) * t, high = 1.2 + random() * 0.16;
+        const heap = paint(new THREE.CylinderGeometry(0.3 + random() * 0.08, 1 + random() * 0.15, high + 0.7, 7), new THREE.Color(0x5f4a30).multiplyScalar(0.8 + random() * 0.4).getHex());
+        parts.push(heap.rotateY(random() * 6).translate(x, groundHeight(x, z) + high / 2 - 0.35, z));
+        stones.push({ x, z, first, count: heap.attributes.position.count });
+        first += heap.attributes.position.count;
+      }
+      continue;
+    }
     // Two courses of rough stones, following the lie of the land.
     const length = distance(from, to), turn = Math.atan2(-(to.z - from.z), to.x - from.x);
     for (const [y, size, thick] of [[0.18, 0.75, 0.58], [0.62, 0.62, 0.48], [0.97, 0.7, 0.42]]) for (let along = 0; along < length; along += size) {

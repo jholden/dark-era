@@ -10,7 +10,7 @@ import { lightOf, type Light } from './light';
 import { buildMist } from './mist';
 import type { MapId } from './battlefields';
 import { MAP, groundOf, type Ground, type Mark, type Point } from './map';
-import type { BattleView, Nation } from './protocol';
+import type { BattleView, Nation, Recruit } from './protocol';
 import { isMounted, isMusketeer, type Side, type UnitType } from './sim';
 import { clarity } from './weather';
 import { Smoke } from './smoke';
@@ -219,11 +219,6 @@ export class Field {
     if (general) this.focus = { x: general.x, z: general.z };
     this.zoomGoal = 17;
     if (winner === side) this.sound.victory();
-  }
-  /** Your men still standing, and the enemies you saw fall. */
-  tally(side: Side): { standing: number; felled: number } {
-    const men = [...this.army.figures.values()].filter((f) => f.recruit.role !== 'gun');
-    return { standing: men.filter((f) => f.recruit.side === side && f.visible && f.deadFor === null).length, felled: men.filter((f) => f.recruit.side !== side && f.deadFor !== null).length };
   }
   private salute(finale: NonNullable<Field['finale']>, dt: number) {
     finale.seconds += dt;
@@ -486,9 +481,9 @@ export class Field {
   /** Whether any enemy is in sight to charge at. */
   seesEnemies(side: Side): boolean { return this.living().some((f) => f.recruit.side !== side && f.recruit.role !== 'gun'); }
 
-  /** The regiments of a side's flag bearers among these men. */
-  flagsAmong(ids: number[], side: Side): number[] {
-    return ids.map((id) => this.army.figures.get(id)?.recruit).filter((r) => r?.side === side && r.role === 'flag').map((r) => r!.regiment);
+  /** A side's flag bearers among these men. */
+  flagsAmong(ids: number[], side: Side): Recruit[] {
+    return ids.map((id) => this.army.figures.get(id)?.recruit).filter((r) => r?.side === side && r.role === 'flag').map((r) => r!);
   }
 
   figureAt(screenX: number, screenY: number): Figure | null {

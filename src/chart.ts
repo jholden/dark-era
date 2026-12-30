@@ -34,9 +34,9 @@ export function drawChart(ground: Ground, width: number): HTMLCanvasElement {
   pen.translate(MAP.halfWidth, MAP.halfDepth);
   pen.fillStyle = '#4f5a34aa';
   for (const tree of ground.trees) { pen.beginPath(); pen.arc(tree.x, tree.z, 1.5 * tree.size, 0, 7); pen.fill(); }
+  for (const { from, to, earth } of ground.walls) { pen.strokeStyle = earth ? '#7a4a22' : INK; pen.lineWidth = earth ? 1.7 : 0.7; pen.beginPath(); pen.moveTo(from.x, from.z); pen.lineTo(to.x, to.z); pen.stroke(); }
   pen.strokeStyle = INK;
   pen.lineWidth = 0.7;
-  for (const { from, to } of ground.walls) { pen.beginPath(); pen.moveTo(from.x, from.z); pen.lineTo(to.x, to.z); pen.stroke(); }
   for (const b of ground.buildings) {
     pen.save();
     pen.translate(b.x, b.z);

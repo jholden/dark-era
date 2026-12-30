@@ -16,6 +16,11 @@ const LIGHTS: Record<Exclude<MapId, 'random'>, Light> = {
   river: { sun: 0xfff2da, sunlight: 3.7, from: [-30, 76, 24], sky: 0xbddaff, bounce: 0x5f6238, daylight: 1.15, mist: 0x9db0aa, clouds: FAIR }, // midday
   ridge: { sun: 0xeee2c4, sunlight: 3, from: [-60, 42, 20], sky: 0x8a9fbc, bounce: 0x41443a, daylight: 0.85, mist: 0x737f87, clouds: { cover: 0.66, shade: 0.4 } }, // sun breaking through a storm
   village: { sun: 0xff9c58, sunlight: 3.4, from: [-68, 27, 30], sky: 0x8fa3dc, bounce: 0x4f3f30, daylight: 0.85, mist: 0xa98c78, clouds: FAIR, lamps: true }, // warm evening
+  redoubt: { sun: 0xffd9a0, sunlight: 3.8, from: [-60, 46, 26], sky: 0xb9cbe6, bounce: 0x5d5232, daylight: 1, mist: 0xa79f8a, clouds: { cover: 0.58, shade: 0.58 } }, // late summer, hazy
+  causeway: { sun: 0xf3ecc8, sunlight: 3, from: [-52, 44, -18], sky: 0xb4c8cc, bounce: 0x56603f, daylight: 1.1, mist: 0x9fada2, clouds: { cover: 0.6, shade: 0.62 } }, // damp and misty
+  pass: { sun: 0xfff0d2, sunlight: 4, from: [-46, 62, 34], sky: 0xa9ccff, bounce: 0x6b5c3c, daylight: 1.05, mist: 0x9aabb8, clouds: FAIR }, // clear mountain air
+  stronghold: { sun: 0xffe3b4, sunlight: 3.4, from: [-54, 50, 24], sky: 0xadc0d8, bounce: 0x565a38, daylight: 1, mist: 0x98a096, clouds: { cover: 0.62, shade: 0.55 } }, // the morning after rain
+  retreat: { sun: 0xdfe8ff, sunlight: 2, from: [-60, 34, -26], sky: 0x9db7e6, bounce: 0x74859f, daylight: 1.1, mist: 0xa5b3c4, clouds: { cover: 0.62, shade: 0.7 } }, // bitter cold
 };
 
 /** Random maps borrow the light of one that has the same weather. */

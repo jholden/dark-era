@@ -10,7 +10,8 @@ export interface Farm extends Point { turn: number; yard?: number; look?: number
 export interface Block extends Point { halfWidth: number; halfDepth: number; turn: number }
 /** Shots can't pass through a building either. `look` picks its colors and shape, which don't matter in a fight. */
 export interface Building extends Block { kind: 'house' | 'barn' | 'church' | 'mill'; look: number }
-export interface Wall { from: Point; to: Point }
+/** A dry stone wall, or a bank of earth thrown up by soldiers. Both give cover, and cannonballs break both. */
+export interface Wall { from: Point; to: Point; earth?: boolean }
 /** A river through the middle. It can only be crossed at a bridge or by wading a ford, placed this far along it from the middle. */
 export interface River { bend: number; crossings: { at: number; kind: 'bridge' | 'ford' }[] }
 export interface MapSpec {
@@ -22,12 +23,12 @@ export interface MapSpec {
 /** The line that is equally far from both armies' corners, and the way from one army to the other. */
 export const ACROSS = { x: 0.5547, z: -0.8321 }, FORWARD = { x: 0.8321, z: 0.5547 };
 const spot = (across: number, forward: number): Point => ({ x: ACROSS.x * across + FORWARD.x * forward, z: ACROSS.z * across + FORWARD.z * forward });
-const ALONG_THE_MIDDLE = Math.atan2(-ACROSS.z, ACROSS.x);
+const ALONG_THE_MIDDLE = Math.atan2(-ACROSS.z, ACROSS.x), TOWARD_THE_ENEMY = Math.atan2(-FORWARD.z, FORWARD.x);
 /** A thing and its twin on the opposite side of the map. */
 const twins = <T extends Point>(thing: T): T[] => [thing, { ...thing, x: -thing.x, z: -thing.z, ...('turn' in thing ? { turn: (thing.turn as number) + Math.PI } : {}) }];
 const oval = (halfWidth: number, halfDepth: number, at: Point = { x: 0, z: 0 }): Oval => ({ ...at, halfWidth, halfDepth });
 
-export const MAP_IDS = ['forest', 'snow', 'lake', 'river', 'ridge', 'village', 'random'] as const;
+export const MAP_IDS = ['forest', 'snow', 'lake', 'river', 'ridge', 'village', 'redoubt', 'causeway', 'pass', 'stronghold', 'retreat', 'random'] as const;
 export type MapId = (typeof MAP_IDS)[number];
 const plain = { snowy: false, treeSpacing: 4.6, relief: 1, hills: [], farms: [], buildings: [], walls: [], copses: [], marshes: [], roads: [] };
 /** A road and its twin, through these places across and forward from the middle. */
@@ -35,6 +36,8 @@ const roads = (...places: [number, number][]): Point[][] => [1, -1].map((side) =
 
 /** A pair of windmills, usually on hilltops. */
 const mills = (at: Point, look = 0): Building[] => twins({ ...at, halfWidth: 2.3, halfDepth: 2.3, turn: 0.6, kind: 'mill' as const, look }).map((mill, i) => ({ ...mill, look: look + i }));
+/** Walls through these places across and forward from the middle, and their twins. */
+const wallsAt = (earth: boolean, ...lines: [number, number, number, number][]): Wall[] => lines.flatMap(([a, f, a2, f2]) => [1, -1].map((side): Wall => ({ from: spot(a * side, f * side), to: spot(a2 * side, f2 * side), earth })));
 /** A chapel in a walled churchyard, open at both ends. */
 const chapel = {
   buildings: [{ x: 0, z: 0, halfWidth: 5, halfDepth: 2.4, turn: ALONG_THE_MIDDLE, kind: 'church' as const, look: 1 }],
@@ -88,6 +91,36 @@ export const MAPS: Record<Exclude<MapId, 'random'>, MapSpec> = {
   village: {
     ...plain, ...village, name: 'The village', about: 'Street fighting around a church and its square', clearing: oval(78, 51), seed: 1815,
     hills: twins({ ...spot(0, 45), radius: 13, height: 5, stretch: 1.4, turn: ALONG_THE_MIDDLE }), copses: twins(oval(7, 6, spot(-37, 17))),
+  },
+  redoubt: {
+    ...plain, name: 'The great redoubt', about: 'Storm the earth fort on the hill, or hold it with cannons', clearing: oval(78, 52), seed: 1812,
+    hills: [{ x: 0, z: 0, radius: 23, height: 6 }, ...twins({ ...spot(38, 10), radius: 13, height: 4.5 })],
+    // A ring open to the sides and with a gap toward each army, and an arrowhead of earth on either flank.
+    walls: wallsAt(true, [-11, 3, -7.5, 9], [-7.5, 9, -2.4, 11], [2.4, 11, 7.5, 9], [7.5, 9, 11, 3], [32, 8, 38, 3.5], [38, 3.5, 44, 8]),
+    copses: twins(oval(8, 7, spot(-34, 16))), marshes: twins(oval(7, 6, spot(-19, 27))), roads: roads([0, 14], [3, 26], [-2, 46], [0, 100]),
+  },
+  causeway: {
+    ...plain, name: 'The marsh bridges', about: 'Two narrow bridges, with swamp on both sides', clearing: oval(78, 52), seed: 1796,
+    river: { bend: 4, crossings: [{ at: -25, kind: 'bridge' }, { at: 25, kind: 'bridge' }] },
+    marshes: [...twins(oval(12, 8, spot(3, 14))), ...twins(oval(8, 7, spot(-44, 12)))],
+    hills: twins({ ...spot(2, 36), radius: 14, height: 5.5 }), farms: twins({ ...spot(-30, 28), turn: ALONG_THE_MIDDLE, yard: 2, look: 22 }), copses: twins(oval(7, 6, spot(38, 24))),
+    roads: roads([25, 0], [25, 14], [24, 30], [14, 56], [0, 100]),
+  },
+  pass: {
+    ...plain, name: 'The narrow pass', about: 'Force the wall in the gorge, or climb the heights around it', clearing: oval(80, 53), seed: 1808,
+    hills: twins({ ...spot(27, 0), radius: 17, height: 9, stretch: 1.5, turn: TOWARD_THE_ENEMY }), copses: [...twins(oval(8, 6, spot(26, 2))), ...twins(oval(6, 5, spot(-14, 34)))],
+    walls: wallsAt(false, [2.2, 0, 9, 1]), roads: roads([0, 0], [1, 14], [-2, 32], [2, 54], [0, 100]),
+  },
+  stronghold: {
+    ...plain, name: 'The walled farm', about: 'A farm like a fortress, between two long slopes', clearing: oval(78, 52), seed: 1815,
+    farms: [{ x: 0, z: 0, turn: ALONG_THE_MIDDLE, look: 31 }], walls: wallsAt(false, [15, -8, 27, -8], [27, -8, 27, 2], [15, 7, 21, 7]),
+    hills: twins({ ...spot(0, 35), radius: 12, height: 5.5, stretch: 2.6, turn: ALONG_THE_MIDDLE }), copses: twins(oval(9, 7, spot(-31, 5))),
+  },
+  retreat: {
+    ...plain, name: 'The frozen crossing', about: 'Two bridges over an icy river, with guns on the heights', clearing: oval(78, 51), snowy: true, seed: 1813,
+    river: { bend: -6, crossings: [{ at: -13, kind: 'bridge' }, { at: 13, kind: 'bridge' }, { at: 42, kind: 'ford' }, { at: -42, kind: 'ford' }] },
+    hills: twins({ ...spot(-22, 29), radius: 15, height: 6 }), farms: twins({ ...spot(26, 30), turn: ALONG_THE_MIDDLE + 0.3, yard: 1, look: 40 }), copses: twins(oval(7, 6, spot(46, 20))),
+    walls: wallsAt(true, [-19, 17, -13, 14], [-7, 14, -1, 17]), roads: roads([13, 0], [12, 12], [6, 26], [2, 48], [0, 100]),
   },
 };
 export const RANDOM_MAP = { name: 'Random', about: 'A new battlefield every time' };

@@ -21,6 +21,7 @@ export interface Soldier extends Point {
   type: UnitType;
   role: Role;
   regiment: number;
+  banner: number; // which of his army's flags his regiment follows
   height: number; // 1 is average
   pace: number; // 1 is average
   heading: number;
@@ -68,6 +69,8 @@ export interface Events { shots: Shot[]; deaths: number[]; clashes: Point[]; fla
 
 export interface Battle {
   weather: Weather;
+  firstBanner: number;
+  casualties: Record<Side, number>;
   soldiers: Soldier[];
   crowd: Grid; // where everyone was when this step began
   fallenFlags: (Point & { from: number; regiment: number; at: number })[]; // lying on the ground, and when someone notices
@@ -197,7 +200,7 @@ const DEPLOYMENT: { types: SlotType[]; abreast: number; width: number; depth: nu
 
 export function emptyBattle(seed = 1, map: MapId = 'forest', mapSeed?: number): Battle {
   return {
-    weather: CLEAR, soldiers: [], crowd: new Grid([]), fallenFlags: [], regiments: new Map(), seen: { west: new Set(), east: new Set() }, ground: groundOf(map, mapSeed).fresh(),
+    weather: CLEAR, firstBanner: seed % 997, casualties: { west: 0, east: 0 }, soldiers: [], crowd: new Grid([]), fallenFlags: [], regiments: new Map(), seen: { west: new Set(), east: new Set() }, ground: groundOf(map, mapSeed).fresh(),
     reserves: { west: [], east: [] }, countdown: 0, time: 0, leaders: {}, winner: null, reason: '', random: randomFrom(seed),
   };
 }
@@ -251,12 +254,18 @@ function marchIn(battle: Battle, side: Side, slots: SlotType[]) {
   }
 }
 
+/** Kinds of troops with flags of their own. Gunners and bandsmen follow the infantry's. */
+export type BannerKind = Exclude<UnitType, 'artillery' | 'band'>;
+export const bannerKind = (type: UnitType): BannerKind => (type === 'artillery' || type === 'band' ? 'infantry' : type);
+
 export function addRegiment(
   battle: Battle, side: Side, type: UnitType, x: number, z: number, heading = side === 'west' ? Math.PI / 2 : -Math.PI / 2,
   formation: Formation = 'line',
 ): Soldier[] {
   const id = battle.regiments.size + 1;
   const size = STATS[type].men + 1;
+  // Counting on from a different flag every battle, so no two regiments ever carry the same.
+  const banner = battle.firstBanner + [...battle.regiments.values()].filter((r) => r.side === side && bannerKind(r.type) === bannerKind(type)).length;
   battle.regiments.set(id, { id, side, type, size, morale: 100, routing: false, calmFor: 99, lostFlag: false, steady: battle.random() > MAY_BREAK.chance });
   const roles: Role[] = [
     ...Array.from({ length: type === 'artillery' ? GUNS_PER_BATTERY : 0 }, (): Role => 'gun'),
@@ -266,7 +275,7 @@ export function addRegiment(
   ];
   const men = roles.map((role): Soldier => ({
     id: battle.soldiers.reduce((max, s) => Math.max(max, s.id), 0) + 1,
-    side, type, role, regiment: id, x, z, heading,
+    side, type, role, regiment: id, banner, x, z, heading,
     height: role === 'gun' ? 1 : 0.91 + battle.random() * 0.18,
     pace: role === 'gun' ? 1 : 0.88 + battle.random() * 0.24,
     hp: role === 'leader' ? LEADER_HP : STATS[type].hp, formation: 'line', rank: 0, goal: null, chase: null, attacking: false, charging: false, route: null, arriving: false, through: null, momentum: 0, serves: null, task: null,
@@ -632,6 +641,7 @@ export function step(battle: Battle, dt: number): Events {
     if (s.hp > 0 || s.role === 'gun') continue;
     byId.delete(s.id);
     events.deaths.push(s.id);
+    battle.casualties[s.side]++;
     const legion = battle.regiments.get(s.regiment)!;
     if (s.role === 'flag' && !legion.lostFlag) { // only the first time comes as a shock
       legion.lostFlag = true;

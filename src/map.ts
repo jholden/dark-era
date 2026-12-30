@@ -135,8 +135,8 @@ export class Ground {
       const { from, to } = wall, length = distance(from, to), at = ((breach.x - from.x) * (to.x - from.x) + (breach.z - from.z) * (to.z - from.z)) / length;
       const along = (d: number): Point => ({ x: from.x + ((to.x - from.x) * d) / length, z: from.z + ((to.z - from.z) * d) / length });
       const rest: Wall[] = [];
-      if (at - BREACH / 2 > 0.6) rest.push({ from, to: along(at - BREACH / 2) });
-      if (length - at - BREACH / 2 > 0.6) rest.push({ from: along(at + BREACH / 2), to });
+      if (at - BREACH / 2 > 0.6) rest.push({ ...wall, to: along(at - BREACH / 2) });
+      if (length - at - BREACH / 2 > 0.6) rest.push({ ...wall, from: along(at + BREACH / 2) });
       this.walls.splice(this.walls.indexOf(wall), 1, ...rest);
     }
     this.blocks.splice(0, Infinity, ...this.buildings, ...this.walls.map(({ from, to }) => blockAlong(from, to, WALL_HALF_THICKNESS)), ...this.deepWater());

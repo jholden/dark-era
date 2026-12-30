@@ -185,7 +185,7 @@ function viewFor(battle: Battle, player: Player, events: Events): BattleView {
   const ids = new Set(visible.map((s) => s.id));
   const round = (n: number) => Math.round(n * 100) / 100;
   return {
-    recruits: recruits.map(({ id, side, type, role, regiment, height }) => ({ id, side, type, role, regiment, height: round(height) })),
+    recruits: recruits.map(({ id, side, type, role, regiment, banner, height }) => ({ id, side, type, role, regiment, banner, height: round(height) })),
     men: visible.map((s) => [
       s.id, round(s.x), round(s.z), round(s.heading), POSES.indexOf(poseOf(s)), isRouting(battle, s) ? 1 : 0, s.atWill ? 1 : 0, squareDuty(s),
     ]),
@@ -197,7 +197,7 @@ function viewFor(battle: Battle, player: Player, events: Events): BattleView {
     marks: events.marks,
     countdown: battle.countdown, time: battle.time, storm: Math.round(stormNow(battle) * 100) / 100, health: Math.max(0, battle.leaders[player.side]!.hp) / LEADER_HP,
     morale: armyMorale(battle, player.side),
-    legions: [...battle.regiments.values()].filter((r) => r.side === player.side && r.type !== 'general').map((r) => [r.id, Math.round(Math.max(0, r.morale))]), reserves: battle.reserves[player.side].length, winner: battle.winner, reason: battle.reason,
+    legions: [...battle.regiments.values()].filter((r) => r.side === player.side && r.type !== 'general').map((r) => [r.id, Math.round(Math.max(0, r.morale))]), reserves: battle.reserves[player.side].length, casualties: { yours: battle.casualties[player.side], theirs: battle.winner ? battle.casualties[otherSide(player.side)] : null }, winner: battle.winner, reason: battle.reason,
   };
 }
 

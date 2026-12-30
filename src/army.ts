@@ -1,7 +1,7 @@
 // Draws and animates every man, horse, gun and flag. The fallen stay where they drop.
 import * as THREE from 'three';
 import { DEATH_POSES, FIGURE_POSES, FLAG_HEIGHT, FLAG_TILT, FLAG_TOP, LOOKS, SADDLE, WHEELS, WHEEL_RADIUS, isRider, sculptFigure, sculptGun, sculptHorse, sculptWheel, type FigureKind, type FigurePose } from './figures';
-import { FLAGS, makeFlagMesh, wind } from './flags';
+import { flagOf, makeFlagMesh, wind } from './flags';
 import type { FogOfWar } from './fog';
 import { HORSE_WEIGHTS, collapse, ride, type Motion } from './horse';
 import { groundHeight, isOpen, selectionRing } from './landscape';
@@ -188,14 +188,6 @@ export class Army {
   private readonly rings = new THREE.InstancedMesh(selectionRing(), new THREE.MeshBasicMaterial({ depthTest: false, depthWrite: false }), 400);
 
   constructor(private readonly fog: FogOfWar) {
-    for (const nation of Object.keys(FLAGS) as Nation[]) {
-      FLAGS[nation].forEach((design, i) => {
-        const mesh = makeFlagMesh(design, 24);
-        mesh.count = 0;
-        this.flags.set(`${nation} ${i}`, { mesh, used: 0 });
-        this.group.add(mesh);
-      });
-    }
     this.rings.renderOrder = -1; // after the ground, before the men, so it lies under their feet
     this.rings.frustumCulled = false;
     this.contact.frustumCulled = false;
@@ -278,7 +270,7 @@ export class Army {
     let flag = taken;
     if (flag) this.setFlying(flag, 1);
     else if (recruit.role === 'flag') {
-      const design = this.flags.get(`${nation} ${recruit.regiment % FLAGS[nation].length}`)!;
+      const design = this.flagMesh(nation, recruit.type, recruit.banner);
       flag = { mesh: design.mesh, slot: design.used++ };
       design.mesh.count = design.used;
       this.setFlying(flag, 1);
@@ -335,6 +327,16 @@ export class Army {
     return figure;
   }
 
+  /** Flags are painted when a regiment first brings them. */
+  private flagMesh(nation: Nation, type: UnitType, banner: number) {
+    const { design, key } = flagOf(nation, type, banner);
+    let made = this.flags.get(key);
+    if (!made) {
+      this.flags.set(key, made = { mesh: makeFlagMesh(design, 24), used: 0 });
+      this.group.add(made.mesh);
+    }
+    return made;
+  }
   /** Gives a man a place in the picture, and paints it in his colors if someone else had it before. */
   private assign(f: Figure) {
     const { squad, recruit, mix } = f, slot = squad.drawn.length;

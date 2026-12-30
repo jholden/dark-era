@@ -11,7 +11,7 @@ export const NATIONS = {
 export type Nation = keyof typeof NATIONS;
 
 /** What never changes about a man. Sent once, the first time a player sees him. */
-export interface Recruit { id: number; side: Side; type: UnitType; role: Role; regiment: number; height: number }
+export interface Recruit { id: number; side: Side; type: UnitType; role: Role; regiment: number; banner: number; height: number }
 
 export const POSES = ['march', 'ready', 'aim', 'reload', 'empty', 'strike', 'charge', 'haul', 'lift', 'wheel', 'trail', 'stumble'] as const;
 export type Pose = (typeof POSES)[number];
@@ -33,6 +33,7 @@ export interface BattleView {
   morale: number; // your army's, from 0 to 1
   legions: [id: number, morale: number][]; // your own, morale from 0 to 100
   reserves: number; // legions you can still call in
+  casualties: { yours: number; theirs: number | null }; // theirs are only counted once the battle is over
   winner: Side | null;
   reason: string;
 }

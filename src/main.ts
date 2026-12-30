@@ -11,7 +11,7 @@ import { MAPS, MAP_IDS, RANDOM_MAP, type MapId } from './battlefields';
 import { FORECASTS, type Forecast } from './weather';
 import { WALL_SHELTER } from './map';
 import { portraits } from './portraits';
-import { NATIONS, type BattleView, type ClientMessage, type Nation, type ServerMessage } from './protocol';
+import { NATIONS, type BattleView, type ClientMessage, type Nation, type Recruit, type ServerMessage } from './protocol';
 import {
   MOST_BATTERIES, MOST_RESERVE_BATTERIES, RESERVE_SLOTS, SLOTS, SLOT_TYPES, isMounted, isMusketeer, isValidLoadout, middle, type Command, type Loadout, type Side, type SlotType,
 } from './sim';
@@ -281,11 +281,11 @@ const LAUREL = `<svg class="laurel" viewBox="0 0 60 120" aria-hidden="true"><pat
   return [-1, 1].map((side) => `<ellipse cx="0" cy="-10" rx="4.6" ry="11" transform="translate(${x.toFixed(1)} ${y.toFixed(1)}) rotate(${(-62 + t * 78 + side * 40).toFixed(0)})" />`).join('');
 }).join('')}</svg>`;
 /** Shows news across the screen for a few seconds, under the flags of the regiments it is about. */
-function announce(text: string, news: 'good' | 'bad' | 'sky' = 'bad', regiments: number[] = []) {
+function announce(text: string, news: 'good' | 'bad' | 'sky' = 'bad', bearers: Recruit[] = []) {
   const notice = $('notice');
   notice.textContent = text;
-  if (regiments.length) {
-    const flags = regiments.slice(0, 3).map((regiment) => `<span class="colors"><img src="${flagPicture(nations[side], regiment)}" alt=""></span>`).join('');
+  if (bearers.length) {
+    const flags = bearers.slice(0, 3).map(({ type, banner }) => `<span class="colors"><img src="${flagPicture(nations[side], type, banner)}" alt=""></span>`).join('');
     notice.insertAdjacentHTML('afterbegin', `<div class="trophy">${LAUREL}${flags}${LAUREL}</div>`);
   }
   notice.classList.remove('shown');
@@ -336,14 +336,13 @@ function showHud(b: BattleView) {
   if (b.winner) showFinale(b.winner, b);
 }
 function showFinale(winner: Side, b: BattleView) {
-  const { standing, felled } = field.tally(side);
   selected.clear();
   $('hud').hidden = $('orders').hidden = $('general-orders').hidden = $('war-map').hidden = $('legions').hidden = true;
   field.celebrate(winner, side);
   showResult(winner === side ? 'Victory' : 'Defeat', b.reason);
   $('result').classList.add('finale');
   $('result').classList.toggle('won', winner === side);
-  $('tally').textContent = `${$('clock').textContent} fought  ·  ${felled} enemies fallen  ·  ${standing} of your men still standing`;
+  $('tally').textContent = `${$('clock').textContent} fought  ·  Your casualties: ${b.casualties.yours}  ·  Enemy casualties: ${b.casualties.theirs}`;
 }
 function showResult(outcome: string, reason: string) {
   $('result').className = 'panel';
