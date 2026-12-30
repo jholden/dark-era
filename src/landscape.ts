@@ -17,6 +17,15 @@ let current = groundOf('forest');
 export const groundHeight = (x: number, z: number) => current.height(x, z);
 /** Whether a horse galloping loose can pass here. */
 export const isOpen = (p: { x: number; z: number }) => current.outside(p, 0.9) === p && !current.trunkAt(p);
+const HORSE = { tail: 1.8, nose: 1.65, thick: 0.35 }; // how far it reaches behind and ahead of its middle, and half as wide as it is
+/** How far a horse has to stand forward, or back if below zero, to keep its tail and nose out of buildings and walls. */
+export function horseRoom(p: { x: number; z: number }, heading: number): number {
+  const beyond = (reach: number, way: number) => {
+    for (let d = 0.3; d <= reach; d += 0.3) { const at = { x: p.x + Math.sin(heading) * d * way, z: p.z + Math.cos(heading) * d * way }; if (current.outside(at, HORSE.thick) !== at) return reach - d + 0.3; }
+    return 0;
+  };
+  return beyond(HORSE.tail, -1) - beyond(HORSE.nose, 1);
+}
 export const setGround = (ground: Ground) => { current = ground; };
 
 export const sway = (stiffness: string, amount: number) => `

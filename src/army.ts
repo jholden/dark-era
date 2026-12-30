@@ -4,7 +4,7 @@ import { DEATH_POSES, FIGURE_POSES, FLAG_HEIGHT, FLAG_TILT, FLAG_TOP, LOOKS, SAD
 import { WHITE_FLAG, flagOf, makeFlagMesh, wind } from './flags';
 import type { FogOfWar } from './fog';
 import { HORSE_WEIGHTS, collapse, ride, type Motion } from './horse';
-import { groundHeight, isOpen, selectionRing } from './landscape';
+import { groundHeight, horseRoom, isOpen, selectionRing } from './landscape';
 import { MAP } from './map';
 import { POSES, type Nation, type Pose, type Recruit, type Sighting } from './protocol';
 import { withDetail } from './shapes';
@@ -377,8 +377,8 @@ export class Army {
 
   report(men: Sighting[]) {
     for (const figure of this.figures.values()) if (figure.deadFor === null && !figure.struck) figure.visible = false;
-    for (const [id, x, z, heading, pose, routing, atWill, duty] of men) {
-      const f = this.figures.get(id)!;
+    for (const [id, atX, atZ, heading, pose, routing, atWill, duty] of men) {
+      const f = this.figures.get(id)!, room = f.horse ? horseRoom({ x: atX, z: atZ }, heading) : 0, x = atX + Math.sin(heading) * room, z = atZ + Math.cos(heading) * room;
       if (Number.isNaN(f.x) || Math.hypot(f.x - x, f.z - z) > 8) { f.x = x; f.z = z; f.heading = heading; }
       Object.assign(f, { toX: x, toZ: z, toHeading: heading, pose: POSES[pose], routing: routing === 1, atWill: atWill === 1, kneeling: duty === 1, covering: duty === 2, visible: true });
     }

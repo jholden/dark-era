@@ -175,7 +175,7 @@ const WALL_POST = 5; // men sent this close behind a city wall take their places
 const RAMPART_COVER = 0.3; // share of shots that hit a man on a city wall
 const SPLINTERS = { reach: 2.6, hit: 0.3 }; // what stones do to men right behind a city wall that is hit
 const WALL_COVER = 0.4; // share of shots that still hit a man behind a stone wall
-const ELBOW_ROOM = { foot: 0.5, horse: 1, gun: 1.3 }; // how far men keep from a building or wall
+const ELBOW_ROOM = { foot: 0.5, horse: 1.3, gun: 1.3 }; // how far men keep from a building or wall
 /** Close up, cannon fire a tin of musket balls that spreads out like a fan. */
 const CANISTER = { reach: 24, spread: 0.24, hit: 0.6, lostWithRange: 0.55 };
 const WOODS_COVER = 0.6; // share of shots that still hit a man among the trees
