@@ -238,6 +238,7 @@ export class Field {
     this.army.victor = winner;
     const general = [...this.army.figures.values()].find((f) => f.recruit.side === side && f.recruit.role === 'leader');
     if (general) this.focus = { x: general.x, z: general.z };
+    if (winner === side && general && !this.sketch.canvas) this.drawSketch(general); // won almost without a fight: paint the general among his men
     this.zoomGoal = 17;
     if (winner === side) this.sound.victory();
   }
