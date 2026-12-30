@@ -447,7 +447,7 @@ function elbowFor(side: 1 | -1, shoulder: V3, hand: V3, hold: Hold, armor: numbe
 
 interface Trunk { torso: THREE.BufferGeometry[]; head: THREE.BufferGeometry[] }
 /** Torso and head, standing upright. They are the same in every pose, so they are sculpted once and copied. */
-function trunk(u: Outfit, nation: Nation, pack: boolean, streaming: boolean): Trunk {
+function trunk(u: Outfit, nation: Nation, pack: boolean, streaming: boolean, features: Features): Trunk {
   const fine = isDetailed();
   const torso = [
     turned(TORSO, u.coat, { depth: TORSO_DEPTH, steps: 22 }),
@@ -488,9 +488,9 @@ function trunk(u: Outfit, nation: Nation, pack: boolean, streaming: boolean): Tr
     ] : []),
   ];
   const head = [
-    ...face(),
-    ...hair(u.hair),
-    ...hatOf(u, nation),
+    ...face(features),
+    ...hair(u.hair, features),
+    ...hatOf(u, nation, features),
   ];
   return { torso, head };
 }
@@ -542,51 +542,102 @@ function buttons(u: Outfit): THREE.BufferGeometry[] {
 }
 
 const bell = (v: number, at: number, width: number) => Math.exp(-(((v - at) / width) ** 2));
-/** Moves a point on a unit ball to where it belongs on a man's skull. */
-function skullPoint(x: number, y: number, z: number) {
+/** What makes one man's face different from another's. Shares are 1 for an ordinary face, and `age` runs from 0 to 1. */
+interface Features { jaw: number; chin: number; cheekbone: number; hollow: number; nose: number; broad: number; hook: number; brow: number; gap: number; open: number; mouth: number; lips: number; age: number; iris: number }
+const PEOPLE: Features[] = [
+  { jaw: 1, chin: 1, cheekbone: 1, hollow: 0.3, nose: 1, broad: 1, hook: 0.2, brow: 1, gap: 0.0325, open: 1, mouth: 1, lips: 1, age: 0.3, iris: 0x4a3222 },
+  { jaw: 1.35, chin: 1.2, cheekbone: 0.9, hollow: 0.1, nose: 1.05, broad: 1.3, hook: 0, brow: 1.35, gap: 0.034, open: 0.82, mouth: 1.05, lips: 0.8, age: 1, iris: 0x55606a }, // an old soldier
+  { jaw: 0.6, chin: 0.8, cheekbone: 0.8, hollow: 0, nose: 0.78, broad: 0.88, hook: 0, brow: 0.75, gap: 0.033, open: 1.14, mouth: 0.92, lips: 1.2, age: 0, iris: 0x4d6b80 }, // a conscript of eighteen
+  { jaw: 0.75, chin: 1.3, cheekbone: 1.5, hollow: 1, nose: 1.22, broad: 0.86, hook: 1, brow: 1.1, gap: 0.031, open: 0.9, mouth: 0.95, lips: 0.75, age: 0.7, iris: 0x3a2a1e }, // gaunt and hook-nosed
+  { jaw: 1.15, chin: 1.45, cheekbone: 1.35, hollow: 0.5, nose: 1.02, broad: 0.92, hook: 0.35, brow: 1.2, gap: 0.0325, open: 0.94, mouth: 1.05, lips: 0.95, age: 0.15, iris: 0x5a6b4a },
+  { jaw: 1.6, chin: 0.9, cheekbone: 0.7, hollow: 0, nose: 0.98, broad: 1.45, hook: 0.1, brow: 1.45, gap: 0.0345, open: 0.84, mouth: 1.12, lips: 0.9, age: 0.75, iris: 0x4a3222 }, // heavy and broad
+];
+const EYE_LINE = 1.665, NOSE_TOP = 1.685, noseTip = (f: Features) => 1.629 - (f.nose - 1) * 0.018;
+/** How far the nose stands out from the face at this point. */
+function noseAt(x: number, y: number, f: Features): number {
+  const tip = noseTip(f), down = (NOSE_TOP - y) / (NOSE_TOP - tip), t = THREE.MathUtils.clamp(down, 0, 1);
+  const ridge = 0.004 + 0.021 * f.nose * t ** 1.15 + 0.0055 * f.hook * bell(t, 0.42, 0.2);
+  const ends = down > 1 ? 1 - THREE.MathUtils.smoothstep(tip - y, 0.001, 0.0145) : THREE.MathUtils.smoothstep(down, -0.25, 0.12);
+  const wide = 0.0072 + 0.0052 * f.broad * t ** 1.6;
+  return ridge * ends * bell(x, 0, wide) + 0.0085 * bell(Math.abs(x), 0.0118 * f.broad, 0.0052) * bell(y, tip - 0.003, 0.0068);
+}
+const headWidth = (low: number, f: Features) => 0.084 - (0.036 - 0.009 * f.jaw) * low ** (1.3 + 0.35 * f.jaw);
+/** Moves a point on a unit ball to where it belongs on a man's head. */
+function skullPoint(x: number, y: number, z: number, f: Features) {
   const front = Math.max(0, z), low = Math.max(0, -y), side = Math.abs(x);
-  const socket = front * bell(side, 0.4, 0.17) * bell(y, 0.1, 0.15);
-  const cheek = front * bell(side, 0.6, 0.2) * bell(y, -0.16, 0.18);
-  const px = x * (0.084 - 0.03 * low ** 1.5) + Math.sign(x) * 0.006 * cheek;
-  const pz = z * 0.102 + front * (0.008 * bell(y, 0.3, 0.13) - 0.017 * socket + 0.006 * bell(side, 0, 0.3) * bell(y, -0.82, 0.16) + 0.011 * bell(side, 0, 0.36) * bell(y, -0.54, 0.2)) - low ** 2 * 0.018 * (z < 0 ? -1 : 0.4);
-  return { at: [px, 1.655 + y * 0.12, pz + 0.004 + cheek * 0.004] as V3, front, socket, cheek };
+  const socket = front * bell(side, 0.4, 0.17) * bell(y, 0.09, 0.15);
+  const cheek = front * bell(side, 0.62, 0.19) * bell(y, -0.12, 0.16);
+  const hollow = front * bell(side, 0.6, 0.22) * bell(y, -0.46, 0.17) * f.hollow;
+  const px = x * headWidth(low, f) + Math.sign(x) * (0.007 * cheek * f.cheekbone - 0.007 * hollow), py = 1.655 + y * 0.12;
+  const pz = z * 0.102 + front * (0.008 * f.brow * bell(y, 0.29, 0.12) - 0.017 * socket + 0.008 * f.chin * bell(side, 0, 0.27) * bell(y, -0.84, 0.14) + 0.0105 * bell(side, 0, 0.36) * bell(y, -0.54, 0.17) - 0.004 * bell(side, 0, 0.3) * bell(y, -0.7, 0.06))
+    - low ** 2 * 0.018 * (z < 0 ? -1 : 0.4) + 0.004 + cheek * 0.0045 * f.cheekbone - hollow * 0.004 + (z > 0 ? noseAt(px, py, f) : 0);
+  return { at: [px, py, pz] as V3, front, socket, cheek, hollow };
 }
 /** The point on the front of the face at this width and height, `off` meters clear of the skin. */
-function onFace(x: number, y: number, off: number): V3 {
-  const up = (y - 1.655) / 0.12, across = x / (0.084 - 0.03 * Math.max(0, -up) ** 1.5);
-  const [, , z] = skullPoint(across, up, Math.sqrt(Math.max(0, 1 - up * up - across * across))).at;
+function onFace(f: Features, x: number, y: number, off: number): V3 {
+  const up = (y - 1.655) / 0.12, across = x / headWidth(Math.max(0, -up), f);
+  const [, , z] = skullPoint(across, up, Math.sqrt(Math.max(0, 1 - up * up - across * across)), f).at;
   return [x, y, z + off];
 }
-/** A head with brow, eye sockets, cheekbones, jaw and chin, and the features that sit on it. */
-function face(): THREE.BufferGeometry[] {
-  const fine = isDetailed();
-  const skull = paint(new THREE.SphereGeometry(1, fewer(34, 12), fewer(28, 9)), SKIN);
-  const position = skull.attributes.position, color = skull.attributes.color;
-  for (let i = 0; i < position.count; i++) {
-    const x = position.getX(i), y = position.getY(i), z = position.getZ(i);
-    const { at, front, socket, cheek } = skullPoint(x, y, z);
-    position.setXYZ(i, ...at);
-    // Shaded sockets, ruddy cheeks and a shadow of beard along the jaw.
-    const shade = 1 - 0.34 * socket - 0.22 * bell(y, -0.98, 0.2), jaw = front * Math.max(0, Math.min(1, (-y - 0.3) * 3));
-    color.setXYZ(i, color.getX(i) * shade * (1 + 0.05 * cheek - 0.16 * jaw), color.getY(i) * shade * (1 - 0.16 * cheek - 0.17 * jaw), color.getZ(i) * shade * (1 - 0.18 * cheek - 0.1 * jaw));
+/** A point on the head, `turn` radians round from the nose toward his left, `off` meters clear of the skin. */
+function onCheek(f: Features, turn: number, y: number, off: number): V3 {
+  const up = THREE.MathUtils.clamp((y - 1.655) / 0.12, -0.99, 1), c = Math.sqrt(1 - up * up), [x, , z] = skullPoint(Math.sin(turn) * c, up, Math.cos(turn) * c, f).at;
+  return [x + Math.sin(turn) * off, y, z + Math.cos(turn) * off];
+}
+/** A smooth skin over rows of points, each with `around` of them. A closed one wraps all the way round. */
+function sheet(points: V3[], around: number, closed: boolean, color: number): THREE.BufferGeometry {
+  const index: number[] = [], rows = points.length / around;
+  for (let r = 0; r < rows - 1; r++) for (let k = 0; k < (closed ? around : around - 1); k++) {
+    const a = r * around + k, b = r * around + ((k + 1) % around);
+    index.push(a, a + around, b, b, a + around, b + around);
   }
-  skull.computeVertexNormals();
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(points.flat(), 3));
+  g.setIndex(index);
+  g.computeVertexNormals();
+  return paint(g, color);
+}
+/** A head with brow, eye sockets, nose, cheekbones, jaw and chin, and the features that sit on it. */
+function face(f: Features): THREE.BufferGeometry[] {
+  const fine = isDetailed(), around = fewer(42, 14), down = fewer(34, 10);
+  // Most of the polygons go to the front, around the nose and mouth. The back is under his hair.
+  const directions = Array.from({ length: (down + 1) * around }, (_, i): V3 => {
+    const t = ((i % around) / around) * 2 - 1, turn = Math.PI * t * (0.3 + 0.7 * t * t), v = Math.floor(i / around) / down;
+    const polar = 0.02 + (Math.PI - 0.04) * (v + 0.065 * Math.sin(Math.PI * 2 * v));
+    return [Math.sin(turn) * Math.sin(polar), Math.cos(polar), Math.cos(turn) * Math.sin(polar)];
+  });
+  const shaped = directions.map(([x, y, z]) => skullPoint(x, y, z, f));
+  const skull = sheet(shaped.map((p) => p.at), around, true, SKIN), color = skull.attributes.color;
+  shaped.forEach(({ at: [x, y], front, socket, cheek, hollow }, i) => {
+    // Shaded sockets, ruddy cheeks and nose, a shadow of beard along the jaw, and the lines and bags that come with age.
+    const up = directions[i][1], side = Math.abs(x), jaw = front * THREE.MathUtils.clamp((-up - 0.3) * 3, 0, 1) * (0.45 + 0.75 * f.age);
+    const fold = front * bell(side, 0.017 + (1.617 - y) * 0.45, 0.0045) * bell(y, 1.604, 0.014), bag = front * bell(side, f.gap, 0.013) * bell(y, 1.6515, 0.0045);
+    const shade = 1 - 0.3 * socket - 0.22 * bell(up, -0.98, 0.2) - 0.14 * hollow - f.age * (0.2 * fold + 0.16 * bag), red = Math.min(1, cheek + 0.7 * front * bell(side, 0, 0.014) * bell(y, noseTip(f), 0.012));
+    color.setXYZ(i, color.getX(i) * shade * (1 + 0.05 * red - 0.16 * jaw), color.getY(i) * shade * (1 - 0.16 * red - 0.17 * jaw), color.getZ(i) * shade * (1 - 0.18 * red - 0.1 * jaw));
+  });
   const both = (make: (s: 1 | -1) => THREE.BufferGeometry[]) => [...make(-1), ...make(1)];
+  const shared = [
+    skull, limb([[0, 1.55, 0], [0, 1.47, -0.012]], [0.05, 0.054], SKIN, { rings: 3 }),
+    ...both((s) => [ball([s * 0.086, 1.648, -0.004], [0.011, 0.029, 0.018], SKIN, 6)]),
+  ];
+  const eye = f.gap, depth = onFace(f, eye, EYE_LINE, 0)[2];
+  if (!fine) return [...shared, limb([[0, 1.678, 0.098], [0, 1.652, 0.112], [0, noseTip(f), 0.12]], [0.0085, 0.0095, 0.0145], SKIN, { sides: 7, rings: 5 }), ...both((s) => [ball([s * eye, EYE_LINE, depth], [0.011, 0.006, 0.005], 0x2b2119, 5)])];
+  const w = 0.021 * f.mouth, l = f.lips, lid = 0.0052 * f.open;
+  // Points on the eyeball's surface, for the lids to lie on.
+  const onEye = (s: number, x: number, y: number): V3 => [s * (eye + x), EYE_LINE + y, depth - 0.0062 + Math.sqrt(Math.max(0, 0.0128 ** 2 - x * x * 0.8 - y * y)) * 0.98];
   return [
-    skull,
-    limb([[0, 1.678, 0.098], [0, 1.652, 0.112], [0, 1.627, 0.122]], [0.0085, 0.0095, 0.0145], SKIN, { sides: 7, rings: 5 }),
-    limb([[0, 1.55, 0], [0, 1.47, -0.012]], [0.05, 0.054], SKIN, { rings: 3 }),
-    ...both((s) => [ball([s * 0.0125, 1.623, 0.112], [0.0085, 0.0075, 0.011], SKIN, 5), ball([s * 0.086, 1.648, -0.004], [0.011, 0.029, 0.018], SKIN, 6)]),
-    ...(fine ? [
-      limb([onFace(-0.022, 1.589, -0.001), onFace(-0.008, 1.5925, 0), onFace(0, 1.591, 0), onFace(0.008, 1.5925, 0), onFace(0.022, 1.589, -0.001)], [0.0018, 0.0042, 0.0045, 0.0042, 0.0018], LIPS, { sides: 6, rings: 6 }),
-      limb([onFace(-0.019, 1.5865, -0.001), onFace(0, 1.583, 0), onFace(0.019, 1.5865, -0.001)], [0.0018, 0.0052, 0.0018], LIPS, { sides: 6, rings: 6 }),
-      ...both((s) => [
-        ball([s * 0.0335, 1.666, 0.081], [0.0135, 0.0088, 0.0105], EYE, 7),
-        ball([s * 0.0325, 1.666, 0.0885], [0.0056, 0.006, 0.0042], 0x2b2119, 6),
-        limb([[s * 0.0185, 1.669, 0.089], [s * 0.034, 1.676, 0.0915], [s * 0.049, 1.668, 0.082]], [0.003, 0.0044, 0.003], SKIN, { sides: 5, rings: 5 }),
-        limb([[s * 0.0155, 1.687, 0.099], [s * 0.034, 1.693, 0.0965], [s * 0.054, 1.687, 0.082]], [0.004, 0.0052, 0.0025], HAIR, { sides: 5, rings: 5 }),
-      ]),
-    ] : both((s) => [ball([s * 0.034, 1.666, 0.087], [0.011, 0.007, 0.007], 0x2b2119, 5)])),
+    ...shared,
+    limb([onFace(f, -w, 1.5885, -0.001), onFace(f, -w * 0.4, 1.592, 0), onFace(f, 0, 1.5907, 0), onFace(f, w * 0.4, 1.592, 0), onFace(f, w, 1.5885, -0.001)], [0.0016, 0.0036 * l, 0.0038 * l, 0.0036 * l, 0.0016], LIPS, { sides: 6, rings: 8 }),
+    limb([onFace(f, -w * 0.88, 1.5865, -0.001), onFace(f, 0, 1.5828, 0), onFace(f, w * 0.88, 1.5865, -0.001)], [0.0016, 0.005 * l, 0.0016], LIPS, { sides: 6, rings: 7 }),
+    ...both((s) => [
+      ball([s * 0.0062 * f.broad, noseTip(f) - 0.0082, onFace(f, 0.0062, noseTip(f) - 0.0082, 0)[2]], [0.0031, 0.0022, 0.0036], 0x53301f, 4), // nostril
+      ball([s * eye, EYE_LINE, depth - 0.0062], [0.0136, 0.0112, 0.0118], EYE, 8),
+      ball(onEye(s, -0.0004, 0.0004), [0.0053, 0.0055, 0.0018], f.iris, 7), ball(onEye(s, -0.0004, 0.0004).map((v, i) => (i === 2 ? v + 0.0011 : v)) as V3, [0.0025, 0.0026, 0.0011], 0x120d0a, 5),
+      // Heavy upper lids, thinner lower ones.
+      limb([onEye(s, -0.0135, -0.001), onEye(s, -0.006, lid * 0.95), onEye(s, 0.002, lid * 1.12), onEye(s, 0.0095, lid * 0.6), onEye(s, 0.0145, -0.0018)], [0.0024, 0.0037, 0.0042, 0.0038, 0.0024], SKIN, { sides: 6, rings: 9 }),
+      limb([onEye(s, -0.0135, -0.0015), onEye(s, -0.004, -0.0062 * f.open), onEye(s, 0.005, -0.0064 * f.open), onEye(s, 0.0145, -0.002)], [0.002, 0.0026, 0.0027, 0.002], SKIN, { sides: 5, rings: 8 }),
+      limb([onFace(f, s * 0.0135, 1.6845, 0.0008), onFace(f, s * 0.03, 1.691, 0.0012), onFace(f, s * 0.052, 1.685, 0.0008)], [0.0034 * f.brow, 0.0046 * f.brow, 0.0018], HAIR, { sides: 5, rings: 7 }),
+    ]),
   ];
 }
 
@@ -646,15 +697,29 @@ function handAt(at: V3, grasp: Grasp, side: 1 | -1, firing: boolean): THREE.Buff
   return [palm, ...fingers, ...thumb];
 }
 
+/** A full beard that follows the jaw from ear to ear, thickest at the chin, with a ragged edge. */
+function beard(f: Features): THREE.BufferGeometry {
+  const across = fewer(27, 9), rows = fewer(9, 5), points: V3[] = [];
+  for (let r = 0; r < rows; r++) for (let k = 0; k < across; k++) {
+    const t = r / (rows - 1), turn = ((k / (across - 1)) * 2 - 1) * 1.5, middle = bell(turn, 0, 0.5);
+    const top = 1.635 - 0.058 * Math.min(1, bell(turn, 0, 0.62) * 1.12), y = top + (1.54 - top) * Math.min(1, t * 1.15), up = THREE.MathUtils.clamp((y - 1.655) / 0.12, -0.97, 1), c = Math.sqrt(1 - up * up);
+    const [x, , z] = skullPoint(Math.sin(turn) * c, up, Math.cos(turn) * c, f).at;
+    const thick = -0.002 + Math.sin(Math.PI * Math.min(0.75, t * 0.8)) * (0.0115 + 0.006 * middle) + (t > 0.2 ? 0.0016 * Math.sin(k * 2.3) : 0), droop = t ** 3 * (0.006 + 0.02 * middle + 0.004 * Math.sin(k * 2.3));
+    points.push([x + Math.sin(turn) * thick, y - droop, (z + Math.cos(turn) * thick) * (t === 1 ? 0.8 : 1)]);
+  }
+  return sheet(points, across, false, HAIR);
+}
+
 /** Six ways to wear hair and whiskers. */
-function hair(style: number): THREE.BufferGeometry[] {
+function hair(style: number, f: Features): THREE.BufferGeometry[] {
   const both = (make: (s: 1 | -1) => THREE.BufferGeometry[]) => [...make(-1), ...make(1)];
   const crop = ball([0, 1.665, -0.03], [0.099, 0.11, 0.095], HAIR, 9);
-  const sideburns = (length: number) => both((s) => [limb([[s * 0.086, 1.7, 0.03], [s * 0.09, 1.62, 0.035], [s * 0.078, 1.62 - length, 0.05]], [0.016, 0.018, 0.008], HAIR, { sides: 6, rings: 4 })]);
-  const moustache = (width: number, lift: number) => both((s) => [limb([onFace(0, 1.606, 0.003), onFace(s * width * 0.55, 1.6, 0.003), onFace(s * Math.min(width, 0.05), 1.6 + lift, width > 0.05 ? 0.014 : 0.002)], [0.01, 0.009, 0.003], HAIR, { sides: 5, rings: 4 })]);
+  // Whiskers lie on the cheek just in front of the ear.
+  const sideburns = (length: number) => both((s) => [limb([onCheek(f, s * 1.4, 1.705, 0), onCheek(f, s * 1.36, 1.66, 0), onCheek(f, s * 1.3, 1.625, 0), onCheek(f, s * 1.18, 1.622 - length, 0)], [0.012, 0.0125, 0.012, 0.004], HAIR, { sides: 7, rings: 7 })]);
+  const moustache = (width: number, lift: number) => both((s) => [limb([onFace(f, 0, 1.606, 0.003), onFace(f, s * width * 0.55, 1.6, 0.003), onFace(f, s * Math.min(width, 0.05), 1.6 + lift, width > 0.05 ? 0.014 : 0.002)], [0.01, 0.009, 0.003], HAIR, { sides: 5, rings: 4 })]);
   switch (style) {
     case 0: return [crop, ...sideburns(0.04), ...moustache(0.036, -0.004)];
-    case 1: return [crop, ...sideburns(0.04), ...moustache(0.034, -0.01), ball([0, 1.556, 0.047], [0.066, 0.048, 0.054], HAIR, 9)]; // full beard
+    case 1: return [crop, ...sideburns(0.04), ...moustache(0.034, -0.01), beard(f)];
     case 2: return [ // clean shaven, with a ribboned queue
       crop, limb([[0, 1.66, -0.11], [0, 1.54, -0.155], [0, 1.36, -0.15]], [0.034, 0.026, 0.01], HAIR, { rings: 7 }), ball([0, 1.575, -0.15], [0.036, 0.016, 0.026], DARK, 6),
     ];
@@ -668,7 +733,7 @@ function hair(style: number): THREE.BufferGeometry[] {
         const lock = (y: number, out: number, wave: number): V3 => [x * (0.09 + out) + z * wave, y, z * (0.094 + out) - 0.018 - x * wave];
         return limb([lock(1.71, 0, 0), lock(1.67, 0.012, 0.008), lock(1.71 - long * 0.75, 0.008, -0.008), lock(1.71 - long, 0.02, 0.004)], [0.02, 0.023, 0.018, 0.005], HAIR, { sides: 6, rings: 7 });
       }),
-      limb([onFace(0, 1.572, 0), onFace(0, 1.557, 0), [0, 1.532, 0.058]], [0.007, 0.0165, 0.006], HAIR, { sides: 7, rings: 5 }),
+      limb([onFace(f, 0, 1.572, 0), onFace(f, 0, 1.557, 0), [0, 1.532, 0.058]], [0.007, 0.0165, 0.006], HAIR, { sides: 7, rings: 5 }),
     ];
     default: return [crop, ...sideburns(0.02), ...moustache(0.062, 0.03)]; // a grand curled moustache
   }
@@ -690,7 +755,7 @@ const between = (curve: [number, number][]) => (at: number) => {
 };
 const visor = (color = 0x0f0f10) => ball([0, 1.715, 0.085], [0.09, 0.011, 0.068], color, 8);
 
-function hatOf(u: Outfit, nation: Nation): THREE.BufferGeometry[] {
+function hatOf(u: Outfit, nation: Nation, features: Features): THREE.BufferGeometry[] {
   const top = nation === 'britain' ? 0.118 : 0.142;
   const crest = (color: number, size: number) => limb([[0, 1.79, 0.13], [0, 1.95, 0.06], [0, 1.94, -0.08], [0, 1.78, -0.16]], [0.028 * size, 0.05 * size, 0.05 * size, 0.028 * size], color, { rings: 12, flatten: 0.8 });
   const shell = (color: number) => turned([[0.112, 1.68], [0.118, 1.73], [0.108, 1.81], [0.06, 1.87], [0.001, 1.885]], color, { steps: 14, depth: 1.12 });
@@ -705,7 +770,8 @@ function hatOf(u: Outfit, nation: Nation): THREE.BufferGeometry[] {
     case 'covered': return [ // a shako in its oilskin cover, with a pompon
       turned([[0.106, 1.7], [0.112, 1.74], [top - 0.01, 1.88], [top, 1.93], [top - 0.02, 1.955], [0.001, 1.96]], 0x3a372f, { steps: 14 }),
       visor(), ball([0, 1.975, 0.095], [0.032, 0.032, 0.032], u.plume, 7),
-      limb([[-0.09, 1.72, 0.05], [0, 1.548, 0.075], [0.09, 1.72, 0.05]], [0.007, 0.007, 0.007], DARK, { sides: 5, rings: 7 }),
+      // The chin strap runs down in front of the ears and under the jaw.
+      limb([-1.32, -1.25, -1.15, -0.9, -0.45, 0, 0.45, 0.9, 1.15, 1.25, 1.32].map((turn) => { const low = 1 - Math.abs(turn) / 1.32; return onCheek(features, turn, 1.545 + 0.175 * (1 - low) ** 3 - (low > 0.6 ? 0.004 : 0), 0.0015); }), Array(11).fill(0.0048), DARK, { sides: 5, rings: 20 }),
     ];
     case 'bearskin': return [
       turned([[0.105, 1.69], [0.13, 1.75], [0.142, 1.87], [0.128, 1.99], [0.075, 2.06], [0.001, 2.075]], FUR, { steps: 16, depth: 1.05 }),
@@ -877,7 +943,9 @@ export function sculptFigure(nation: Nation, kind: FigureKind, look = 0): THREE.
   const u = outfitFor(nation, kind, look);
   const flag = kind === 'infantryFlag' || kind === 'cavalryFlag';
   const holds: PerPose<Hold> = kind === 'drummer' ? DRUMSTICKS : isMusician(kind) ? HORN : flag ? POLE : kind === 'lancers' ? LANCE : isRider(kind) ? SABER : kind === 'crew' ? RAMMER : MUSKET;
-  const calm = trunk(u, nation, kind === 'infantry', false), galloping = u.cape ? trunk(u, nation, kind === 'infantry', true) : calm;
+  // Each kind of soldier starts at a different face, so that the same one seldom wears the same hair twice.
+  const features = PEOPLE[(Object.keys(LOOKS).indexOf(kind) + look) % PEOPLE.length];
+  const calm = trunk(u, nation, kind === 'infantry', false, features), galloping = u.cape ? trunk(u, nation, kind === 'infantry', true, features) : calm;
   return posable(FIGURE_POSES.map((pose) => {
     const hold = holds[pose] ?? holds.reload;
     const tool = isMusician(kind) ? instrument(kind, hold, nation) : flag ? flagPole(hold, nation) : kind === 'lancers' ? lance(hold) : isRider(kind) ? saber(hold) : kind === 'crew' ? rammer(hold) : musket(hold);
