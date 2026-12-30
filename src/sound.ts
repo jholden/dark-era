@@ -25,7 +25,6 @@ export class Sound {
   private levels = { effects: 0.8, music: 0.6 };
   private voices = 0;
   private nextStep = 0;
-  private nextBird = 0;
   muted = false;
   /** Silences the battlefield, for the battles behind the menus. */
   quiet = false;
@@ -353,11 +352,6 @@ export class Sound {
         if (!v) return;
         this.burst(v.out, v.when, w.mounted ? 0.09 : 0.07, 'lowpass', w.mounted ? 520 : 850, 130, 1);
       }
-    }
-    if (now >= this.nextBird) {
-      this.nextBird = now + 3 + Math.random() * 7;
-      const v = this.at(this.ear.x + (Math.random() - 0.5) * 60, this.ear.z - 20, 0.07, 1);
-      if (v) for (let i = 0; i < 2 + Math.random() * 4; i++) this.tone(v.out, v.when + i * 0.14, 0.09, 'sine', 2900 + Math.random() * 1300, 3700 + Math.random() * 900, 0.6);
     }
   }
 }
