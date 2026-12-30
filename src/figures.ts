@@ -256,8 +256,8 @@ function lockwork(hold: Hold): THREE.BufferGeometry[] {
     limb([at(0.387, 0.055, 0.027), at(0.403, 0.05, 0.026)], [0.0052, 0.003], 0x3a3a3e, { sides: 5, rings: 2 }), // its flint
     limb([at(0.43, 0.02, 0.026), at(0.424, 0.04, 0.026), at(0.417, 0.058, 0.026)], [0.0075, 0.0058, 0.0062], GUN_STEEL, { sides: 6, rings: 3 }), // the steel it strikes
     ball(at(0.411, 0.017, 0.028), [0.0095, 0.0095, 0.0095], GUN_STEEL, 5), // the pan
-    limb([at(0.35, -0.016), at(0.344, -0.034), at(0.35, -0.052)], [0.0042, 0.0036, 0.003], GUN_STEEL, { sides: 5, rings: 5 }), // trigger
-    limb([at(0.325, -0.021), at(0.337, -0.054), at(0.367, -0.066), at(0.4, -0.058), at(0.425, -0.02)], [0.0042, 0.0046, 0.0046, 0.0046, 0.0042], GUN_STEEL, { sides: 6, rings: 14 }),
+    limb([at(0.35, -0.016), at(0.345, -0.03), at(0.349, -0.043)], [0.0038, 0.0032, 0.0027], GUN_STEEL, { sides: 5, rings: 5 }), // trigger
+    limb([at(0.333, -0.02), at(0.338, -0.043), at(0.358, -0.052), at(0.38, -0.045), at(0.392, -0.02)], [0.0034, 0.0036, 0.0036, 0.0036, 0.0034], GUN_STEEL, { sides: 6, rings: 14 }),
   ];
 }
 function flagPole(hold: Hold, nation: Nation): THREE.BufferGeometry[] {
@@ -629,8 +629,8 @@ function handAt(at: V3, grasp: Grasp, side: 1 | -1, firing: boolean): THREE.Buff
     const slant = (i - 1.5) * 0.0012;
     // The first finger reaches along the side of the stock and hooks in front of the trigger.
     if (firing && i === 3) return [
-      limb([place(offset, -0.006, 0.0265), place(0.0285, 0.03, 0.0285), place(0.0255, 0.057, 0.021), place(0.0225, 0.0665, 0.002), place(0.02, 0.062, -0.0155)], [1, 1, 1.03, 0.94, 0.98, 0.88, 0.74].map((r) => r * thick), SKIN, { sides: 7, rings: 11 }),
-      nail([0.021, 0.0645, -0.009], [-0.1, -0.25, -0.95], [0, 0.95, -0.25], thick * 0.8, 0.0043),
+      limb([place(offset, -0.006, 0.0265), place(0.0295, 0.027, 0.0285), place(0.029, 0.051, 0.021), place(0.028, 0.06, 0.002), place(0.0255, 0.0555, -0.0155)], [1, 1, 1.03, 0.94, 0.98, 0.88, 0.74].map((r) => r * thick), SKIN, { sides: 7, rings: 11 }),
+      nail([0.0265, 0.058, -0.009], [-0.1, -0.25, -0.95], [0, 0.95, -0.25], thick * 0.8, 0.0043),
     ];
     return [
       limb([place(offset, -0.006, 0.0265), place(offset + slant * 0.5, 0.034 * long, 0.022), place(offset + slant, 0.04 * long, -0.004), place(offset * 0.95 + slant, 0.026 * long, -0.022), place(offset * 0.92 + slant, 0.01, -0.027)],
