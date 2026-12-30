@@ -9,7 +9,7 @@ const GUNSHOTS = {
   musket: { takes: 8, level: 0.6, seconds: 1.5, delay: 0.09 }, rifle: { takes: 4, level: 0.6, seconds: 1.5, delay: 0.09 }, cannon: { takes: 4, level: 1.4, seconds: 3.6, delay: 0 },
 };
 const RAIN_LEVEL = 0.3; // soft enough to stay behind the battle
-const CLASHES = 16, SCRAPES = 4, DRILLS = 6, SHOUTS = 3, CRIES = 12;
+const CLASHES = 16, SCRAPES = 4, DRILLS = 6, SHOUTS = 3, CRIES = 12, BIRDS = 6;
 /** Each nation's band has its own march, with brass and drums recorded separately. */
 type Stems = Record<'brass' | 'drums', { source: AudioBufferSourceNode; gain: GainNode; pan: StereoPannerNode }>;
 export interface PlayingBand { nation: Nation; x: number; z: number; brass: boolean; drums: boolean }
@@ -25,6 +25,7 @@ export class Sound {
   private levels = { effects: 0.8, music: 0.6 };
   private voices = 0;
   private nextStep = 0;
+  private nextBird = 0;
   muted = false;
   /** Silences the battlefield, for the battles behind the menus. */
   quiet = false;
@@ -61,7 +62,7 @@ export class Sound {
       ...Array.from({ length: CLASHES }, (_, i) => `clash-${i + 1}`), ...Array.from({ length: SCRAPES }, (_, i) => `scrape-${i + 1}`),
       ...(['ready', 'aim'] as const).flatMap((step) => Array.from({ length: DRILLS }, (_, i) => `${step}-${i + 1}`)),
       ...Object.entries(GUNSHOTS).flatMap(([kind, { takes }]) => Array.from({ length: takes }, (_, i) => `${kind}-${i + 1}`)),
-      ...Array.from({ length: CRIES }, (_, i) => `cry-${i + 1}`), 'rain', 'thunder', 'victory', 'cheer', 'horn', 'beat', 'order-roll',
+      ...Array.from({ length: CRIES }, (_, i) => `cry-${i + 1}`), ...Array.from({ length: BIRDS }, (_, i) => `bird-${i + 1}`), 'rain', 'thunder', 'victory', 'cheer', 'horn', 'beat', 'order-roll',
       ...['charge', ...[...new Set(Object.values(NATIONS).map(({ language }) => language))].flatMap((language) => [`march-${language}`, `fire-${language}`])]
         .flatMap((order) => Array.from({ length: SHOUTS }, (_, i) => `order-${order}-${i + 1}`)),
       ...Object.keys(NATIONS).flatMap((nation) => [`band-${nation}-brass`, `band-${nation}-drums`]),
@@ -341,6 +342,16 @@ export class Sound {
   stopBands() {
     for (const stems of this.bands.values()) for (const { source } of Object.values(stems)) source.stop();
     this.bands.clear();
+  }
+
+  /** A bird sings somewhere around you now and then. Call every frame while birds would. */
+  birdsong(now: number) {
+    if (now < this.nextBird) return;
+    if (this.nextBird) {
+      const v = this.at(this.ear.x + (Math.random() - 0.5) * 60, this.ear.z - 20, 0.25, 5);
+      if (v) this.replay(v.out, v.when, `bird-${1 + Math.floor(Math.random() * BIRDS)}`, 1);
+    }
+    this.nextBird = now + 20 + Math.random() * 10;
   }
 
   /** Marching feet and hooves. Call every frame with a few men who are moving nearby. */

@@ -429,6 +429,7 @@ export class Field {
     this.sound.ear = { ...this.focus, zoom: this.zoom, turned: this.turned };
     const walkers = this.living().filter((f) => f.speed > 1.2 && Math.hypot(f.x - this.focus.x, f.z - this.focus.z) < 40);
     this.sound.footsteps(time, walkers.map((f) => ({ x: f.x, z: f.z, mounted: isMounted(f.recruit.type) })));
+    if (!this.night && !this.ground.spec.snowy && this.storm.now < 0.3) this.sound.birdsong(time);
     this.playBands();
     this.renderer.render(this.scene, this.camera);
     if (QUALITY[this.quality].glow) this.glow.draw(this.renderer);

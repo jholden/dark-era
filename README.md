@@ -84,6 +84,7 @@ Everything in `public/audio` comes from public domain (CC0) sources:
 - Sword clashes: "Weapons and Apparel SFX Library" and "Tinysized SFX Library" by Jan Schupke (vehiclemusic.eu).
 - Victory cheer: "Male Grunt/Yelling Sounds" (OpenGameArt), layered into a crowd. The fanfare uses the same instrument recordings as the bands.
 - Rain and thunder: from "Game Sound Effects" by ChrisWu132 (CC0, originally on OpenGameArt).
+- Birdsong: cut from "Ambient Bird Sounds" by isaiah658 (CC0, OpenGameArt).
 - Cries of the fallen: also "Male Grunt/Yelling Sounds".
 - Gunshots: real black powder shots and shotgun and rifle reports from "The Free Firearm Sound Library" and "Gunshots", and the cannon of "Battle at Sea" (all OpenGameArt).
 - Musket drill: layered from "RPG Audio" by Kenney, "100 CC0 metal and wood SFX" (OpenGameArt) and the Weapons and Apparel library above.
