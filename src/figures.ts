@@ -466,8 +466,12 @@ function hair(style: number): THREE.BufferGeometry[] {
       crop, ball([0, 1.59, -0.055], [0.112, 0.125, 0.07], HAIR, 9),
       ...both((s) => [limb([[s * 0.095, 1.7, 0.0], [s * 0.108, 1.58, 0.0], [s * 0.1, 1.49, 0.01]], [0.024, 0.032, 0.012], HAIR, { rings: 6 })]),
     ];
-    case 4: return [ // curls and a goatee
-      crop, ...both((s) => [ball([s * 0.095, 1.68, 0.02], [0.028, 0.03, 0.03], HAIR, 6), ball([s * 0.1, 1.63, -0.02], [0.03, 0.03, 0.03], HAIR, 6), ball([s * 0.07, 1.6, -0.08], [0.032, 0.03, 0.03], HAIR, 6)]),
+    case 4: return [ // wavy hair and a goatee
+      crop, ...Array.from({ length: 13 }, (_, i) => { // wavy locks all around the back, from one temple to the other
+        const a = 1.25 + (i / 12) * (Math.PI * 2 - 2.5), long = 0.1 + 0.03 * Math.sin(i * 2.4), x = Math.sin(a), z = Math.cos(a);
+        const lock = (y: number, out: number, wave: number): V3 => [x * (0.09 + out) + z * wave, y, z * (0.094 + out) - 0.018 - x * wave];
+        return limb([lock(1.71, 0, 0), lock(1.67, 0.012, 0.008), lock(1.71 - long * 0.75, 0.008, -0.008), lock(1.71 - long, 0.02, 0.004)], [0.02, 0.023, 0.018, 0.005], HAIR, { sides: 6, rings: 7 });
+      }),
       limb([[0, 1.575, 0.081], [0, 1.557, 0.07], [0, 1.536, 0.052]], [0.007, 0.0165, 0.006], HAIR, { sides: 7, rings: 5 }),
     ];
     default: return [crop, ...sideburns(0.02), ...moustache(0.062, 0.03)]; // a grand curled moustache
