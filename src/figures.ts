@@ -432,21 +432,31 @@ function buttons(u: Outfit): THREE.BufferGeometry[] {
   return Array.from({ length: 7 }, (_, i) => 1.095 + i * 0.05).flatMap((y) => [-1, 1].map((s) => ball(onChest(s * (wide ? lapelWidth(y) - 0.016 : 0.032), y, wide ? 0.0105 : 0.004), [0.0085, 0.0085, 0.006], BRASS, 5)));
 }
 
+const bell = (v: number, at: number, width: number) => Math.exp(-(((v - at) / width) ** 2));
+/** Moves a point on a unit ball to where it belongs on a man's skull. */
+function skullPoint(x: number, y: number, z: number) {
+  const front = Math.max(0, z), low = Math.max(0, -y), side = Math.abs(x);
+  const socket = front * bell(side, 0.4, 0.17) * bell(y, 0.1, 0.15);
+  const cheek = front * bell(side, 0.6, 0.2) * bell(y, -0.16, 0.18);
+  const px = x * (0.084 - 0.03 * low ** 1.5) + Math.sign(x) * 0.006 * cheek;
+  const pz = z * 0.102 + front * (0.008 * bell(y, 0.3, 0.13) - 0.017 * socket + 0.006 * bell(side, 0, 0.3) * bell(y, -0.82, 0.16) + 0.011 * bell(side, 0, 0.36) * bell(y, -0.54, 0.2)) - low ** 2 * 0.018 * (z < 0 ? -1 : 0.4);
+  return { at: [px, 1.655 + y * 0.12, pz + 0.004 + cheek * 0.004] as V3, front, socket, cheek };
+}
+/** The point on the front of the face at this width and height, `off` meters clear of the skin. */
+function onFace(x: number, y: number, off: number): V3 {
+  const up = (y - 1.655) / 0.12, across = x / (0.084 - 0.03 * Math.max(0, -up) ** 1.5);
+  const [, , z] = skullPoint(across, up, Math.sqrt(Math.max(0, 1 - up * up - across * across))).at;
+  return [x, y, z + off];
+}
 /** A head with brow, eye sockets, cheekbones, jaw and chin, and the features that sit on it. */
 function face(): THREE.BufferGeometry[] {
   const fine = isDetailed();
   const skull = paint(new THREE.SphereGeometry(1, fewer(34, 12), fewer(28, 9)), SKIN);
   const position = skull.attributes.position, color = skull.attributes.color;
-  const bell = (v: number, at: number, width: number) => Math.exp(-(((v - at) / width) ** 2));
   for (let i = 0; i < position.count; i++) {
     const x = position.getX(i), y = position.getY(i), z = position.getZ(i);
-    const front = Math.max(0, z), low = Math.max(0, -y), side = Math.abs(x);
-    const socket = front * bell(side, 0.4, 0.17) * bell(y, 0.1, 0.15);
-    const cheek = front * bell(side, 0.6, 0.2) * bell(y, -0.16, 0.18);
-    let px = x * (0.084 - 0.03 * low ** 1.5), pz = z * 0.102;
-    pz += front * (0.008 * bell(y, 0.3, 0.13) - 0.017 * socket + 0.006 * bell(side, 0, 0.3) * bell(y, -0.82, 0.16)) - low ** 2 * 0.018 * (z < 0 ? -1 : 0.4);
-    px += Math.sign(x) * 0.006 * cheek;
-    position.setXYZ(i, px, 1.655 + y * 0.12, pz + 0.004 + cheek * 0.004);
+    const { at, front, socket, cheek } = skullPoint(x, y, z);
+    position.setXYZ(i, ...at);
     // Shaded sockets, ruddy cheeks and a shadow of beard along the jaw.
     const shade = 1 - 0.34 * socket - 0.22 * bell(y, -0.98, 0.2), jaw = front * Math.max(0, Math.min(1, (-y - 0.3) * 3));
     color.setXYZ(i, color.getX(i) * shade * (1 + 0.05 * cheek - 0.16 * jaw), color.getY(i) * shade * (1 - 0.16 * cheek - 0.17 * jaw), color.getZ(i) * shade * (1 - 0.18 * cheek - 0.1 * jaw));
@@ -459,8 +469,8 @@ function face(): THREE.BufferGeometry[] {
     limb([[0, 1.55, 0], [0, 1.47, -0.012]], [0.05, 0.054], SKIN, { rings: 3 }),
     ...both((s) => [ball([s * 0.0125, 1.623, 0.112], [0.0085, 0.0075, 0.011], SKIN, 5), ball([s * 0.086, 1.648, -0.004], [0.011, 0.029, 0.018], SKIN, 6)]),
     ...(fine ? [
-      limb([[-0.021, 1.59, 0.092], [0, 1.592, 0.104], [0.021, 1.59, 0.092]], [0.0025, 0.0055, 0.0025], LIPS, { sides: 6, rings: 6 }),
-      limb([[-0.018, 1.583, 0.092], [0, 1.581, 0.103], [0.018, 1.583, 0.092]], [0.0025, 0.0062, 0.0025], LIPS, { sides: 6, rings: 6 }),
+      limb([onFace(-0.022, 1.589, -0.001), onFace(-0.008, 1.5925, 0), onFace(0, 1.591, 0), onFace(0.008, 1.5925, 0), onFace(0.022, 1.589, -0.001)], [0.0018, 0.0042, 0.0045, 0.0042, 0.0018], LIPS, { sides: 6, rings: 6 }),
+      limb([onFace(-0.019, 1.5865, -0.001), onFace(0, 1.583, 0), onFace(0.019, 1.5865, -0.001)], [0.0018, 0.0052, 0.0018], LIPS, { sides: 6, rings: 6 }),
       ...both((s) => [
         ball([s * 0.0335, 1.666, 0.081], [0.0135, 0.0088, 0.0105], EYE, 7),
         ball([s * 0.0325, 1.666, 0.0885], [0.0056, 0.006, 0.0042], 0x2b2119, 6),
@@ -495,10 +505,10 @@ function hair(style: number): THREE.BufferGeometry[] {
   const both = (make: (s: 1 | -1) => THREE.BufferGeometry[]) => [...make(-1), ...make(1)];
   const crop = ball([0, 1.665, -0.03], [0.099, 0.11, 0.095], HAIR, 9);
   const sideburns = (length: number) => both((s) => [limb([[s * 0.086, 1.7, 0.03], [s * 0.09, 1.62, 0.035], [s * 0.078, 1.62 - length, 0.05]], [0.016, 0.018, 0.008], HAIR, { sides: 6, rings: 4 })]);
-  const moustache = (width: number, lift: number) => both((s) => [limb([[0, 1.608, 0.112], [s * width * 0.6, 1.6, 0.108], [s * width, 1.6 + lift, 0.09]], [0.01, 0.009, 0.003], HAIR, { sides: 5, rings: 4 })]);
+  const moustache = (width: number, lift: number) => both((s) => [limb([onFace(0, 1.606, 0.003), onFace(s * width * 0.55, 1.6, 0.003), onFace(s * Math.min(width, 0.05), 1.6 + lift, width > 0.05 ? 0.014 : 0.002)], [0.01, 0.009, 0.003], HAIR, { sides: 5, rings: 4 })]);
   switch (style) {
     case 0: return [crop, ...sideburns(0.04), ...moustache(0.036, -0.004)];
-    case 1: return [crop, ...sideburns(0.04), ...moustache(0.034, -0.01), ball([0, 1.567, 0.058], [0.066, 0.052, 0.054], HAIR, 9)]; // full beard
+    case 1: return [crop, ...sideburns(0.04), ...moustache(0.034, -0.01), ball([0, 1.556, 0.047], [0.066, 0.048, 0.054], HAIR, 9)]; // full beard
     case 2: return [ // clean shaven, with a ribboned queue
       crop, limb([[0, 1.66, -0.11], [0, 1.54, -0.155], [0, 1.36, -0.15]], [0.034, 0.026, 0.01], HAIR, { rings: 7 }), ball([0, 1.575, -0.15], [0.036, 0.016, 0.026], DARK, 6),
     ];
@@ -512,7 +522,7 @@ function hair(style: number): THREE.BufferGeometry[] {
         const lock = (y: number, out: number, wave: number): V3 => [x * (0.09 + out) + z * wave, y, z * (0.094 + out) - 0.018 - x * wave];
         return limb([lock(1.71, 0, 0), lock(1.67, 0.012, 0.008), lock(1.71 - long * 0.75, 0.008, -0.008), lock(1.71 - long, 0.02, 0.004)], [0.02, 0.023, 0.018, 0.005], HAIR, { sides: 6, rings: 7 });
       }),
-      limb([[0, 1.575, 0.081], [0, 1.557, 0.07], [0, 1.536, 0.052]], [0.007, 0.0165, 0.006], HAIR, { sides: 7, rings: 5 }),
+      limb([onFace(0, 1.572, 0), onFace(0, 1.557, 0), [0, 1.532, 0.058]], [0.007, 0.0165, 0.006], HAIR, { sides: 7, rings: 5 }),
     ];
     default: return [crop, ...sideburns(0.02), ...moustache(0.062, 0.03)]; // a grand curled moustache
   }
