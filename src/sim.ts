@@ -125,7 +125,7 @@ export const STATS = {
   sabers: { men: 12, hp: 2, speed: 6.5, range: 0, minRange: 0, reload: 0, spacing: 2.1, reach: 2.4, strike: 0.9 },
   lancers: { men: 12, hp: 2, speed: 6.8, range: 0, minRange: 0, reload: 0, spacing: 2.1, reach: 3.4, strike: 1.5 },
   artillery: { men: 8, hp: 1, speed: 1.9, range: 65, minRange: 0, reload: 6, spacing: 1, reach: 1.5, strike: 1.4 },
-  mortars: { men: 8, hp: 1, speed: 1.6, range: 60, minRange: 18, reload: 10, spacing: 1, reach: 1.5, strike: 1.4 },
+  mortars: { men: 8, hp: 1, speed: 1.2, range: 60, minRange: 18, reload: 10, spacing: 1, reach: 1.5, strike: 1.4 },
   band: { men: 8, hp: 1, speed: 2.4, range: 0, minRange: 0, reload: 0, spacing: 1.3, reach: 1.5, strike: 1.4 },
   general: { men: 8, hp: 3, speed: 6.8, range: 0, minRange: 0, reload: 0, spacing: 2.2, reach: 2.4, strike: 1 },
 } satisfies Record<UnitType, object>;
