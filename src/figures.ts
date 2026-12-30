@@ -596,11 +596,60 @@ function paintSquare(color: number) {
   return pad([0, 1.925, 0], [0.24, 0.11, 0.24], color).translate(0, -1.925, 0).rotateY(Math.PI / 4).translate(0, 1.925, 0);
 }
 
-/** A square-toed leather shoe with a heel. */
-function shoe([x, y, z]: V3, color: number): THREE.BufferGeometry[] {
+/** A solid shape along z. Each station is [z, half its width, bottom, top]; `round` runs from 1 for an oval cross-section toward 0 for a box. */
+function loft(stations: [number, number, number, number][], color: number, round: number, sides = 14): THREE.BufferGeometry {
+  sides = fewer(sides, 6);
+  const positions: number[] = [], index: number[] = [], soften = (v: number) => Math.sign(v) * Math.abs(v) ** round;
+  for (const [z, wide, bottom, top] of stations) for (let i = 0; i < sides; i++) {
+    const a = (i / sides) * Math.PI * 2;
+    positions.push(soften(Math.cos(a)) * wide, (top + bottom) / 2 + (soften(Math.sin(a)) * (top - bottom)) / 2, z);
+  }
+  const last = stations.length - 1, caps = positions.length / 3;
+  for (const [z, , bottom, top] of [stations[0], stations[last]]) positions.push(0, (top + bottom) / 2, z);
+  for (let i = 0; i < sides; i++) {
+    const next = (i + 1) % sides;
+    for (let r = 0; r < last; r++) { const a = r * sides + i, b = r * sides + next; index.push(a, b, a + sides, b, b + sides, a + sides); }
+    index.push(caps, next, i, caps + 1, last * sides + i, last * sides + next);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  g.setIndex(index);
+  g.computeVertexNormals();
+  return paint(g, color);
+}
+/** A leather shoe with a stitched toe, a sole and a stacked heel. Left and right were made alike then. */
+function shoe([x, y, z]: V3): THREE.BufferGeometry[] {
+  const leather = 0x33261e, sole = 0x6b4a2e;
   return [
-    limb([[x, y - 0.035, z - 0.045], [x, y - 0.03, z + 0.02], [x, y - 0.05, z + 0.1], [x, y - 0.056, z + 0.165]], [0.036, 0.043, 0.041, 0.028], color, { sides: 10, rings: 9, flatten: 0.8 }),
-    pad([x, y - 0.075, z - 0.035], [0.062, 0.03, 0.06], 0x15100d),
+    loft([[-0.072, 0.02, 0.014, 0.075], [-0.062, 0.034, 0.012, 0.1], [-0.03, 0.04, 0.012, 0.115], [0.02, 0.041, 0.01, 0.106], [0.06, 0.043, 0.008, 0.08], [0.1, 0.047, 0.006, 0.063], [0.135, 0.046, 0.006, 0.056], [0.165, 0.038, 0.006, 0.048], [0.183, 0.02, 0.008, 0.036]], leather, 0.85),
+    loft([[-0.081, 0.024, 0.01, 0.024], [-0.07, 0.038, 0.01, 0.024], [-0.03, 0.043, 0.01, 0.024], [0.015, 0.04, 0.008, 0.022], [0.06, 0.047, 0.001, 0.015], [0.105, 0.053, 0, 0.014], [0.14, 0.052, 0, 0.014], [0.172, 0.043, 0.001, 0.015], [0.192, 0.022, 0.004, 0.017]], sole, 0.4),
+    loft([[-0.08, 0.027, 0, 0.012], [-0.07, 0.037, 0, 0.012], [-0.022, 0.041, 0, 0.012]], 0x1a1310, 0.35),
+    ...(isDetailed() ? [limb([[-0.047, 0.024, 0.088], [-0.034, 0.054, 0.1], [0, 0.0645, 0.106], [0.034, 0.054, 0.1], [0.047, 0.024, 0.088]], [0.0028, 0.0028, 0.0028], 0x14100d, { sides: 4, rings: 10 })] : []),
+  ].map((g) => g.translate(x, y - 0.09, z));
+}
+/** Black cloth gaiters: a skirt spread over the shoe, a strap under the sole, and buttons up the outside of the leg. */
+function gaiter(shin: V3[], radii: number[], [x, y, z]: V3, side: number, color: number): THREE.BufferGeometry[] {
+  const [top, calf, ankle] = shin.map(vec);
+  const button = (share: number): V3 => {
+    const upper = top.distanceTo(calf) / (top.distanceTo(calf) + calf.distanceTo(ankle)), t = share < upper ? (share / upper) * 0.5 : 0.5 + ((share - upper) / (1 - upper)) * 0.5;
+    const at = t * (radii.length - 1), i = Math.min(radii.length - 2, Math.floor(at)), radius = radii[i] + (radii[i + 1] - radii[i]) * (at - i);
+    const p = t < 0.5 ? top.clone().lerp(calf, t * 2) : calf.clone().lerp(ankle, t * 2 - 1);
+    return [p.x + side * (radius + 0.001), p.y, p.z];
+  };
+  // The skirt hugs the leg at the top, so it leans whichever way the shin does.
+  const skirt = turned([[0.066, 0.05], [0.061, 0.075], [0.052, 0.105], [0.044, 0.14], [0.036, 0.185]], color, { sides: 14, steps: 9 });
+  const shinLine = calf.clone().sub(ankle), lean = (v: number) => THREE.MathUtils.clamp(v / Math.max(0.05, shinLine.y), -0.8, 0.8), at = skirt.attributes.position;
+  for (let i = 0; i < at.count; i++) {
+    const h = at.getY(i), low = Math.max(0, (0.185 - h) / 0.135), up = Math.max(0, h - 0.09);
+    at.setXYZ(i, at.getX(i) + lean(shinLine.x) * up, h, at.getZ(i) * (1 + 0.32 * low) + 0.014 * low + lean(shinLine.z) * up);
+  }
+  skirt.computeVertexNormals();
+  return [
+    skirt.translate(x, y - 0.09, z),
+    ...(isDetailed() ? [
+      limb([[-0.05, 0.075, 0.006], [-0.047, 0.012, 0.006], [0, 0.004, 0.006], [0.047, 0.012, 0.006], [0.05, 0.075, 0.006]], [0.006, 0.006, 0.006], 0x14100d, { sides: 5, rings: 12 }).translate(x, y - 0.09, z),
+      ...Array.from({ length: 9 }, (_, i) => ball(button(0.08 + i * 0.1), [0.005, 0.0075, 0.0075], BRASS, 5)),
+    ] : []),
   ];
 }
 
@@ -627,16 +676,17 @@ const CREW_FEET: Partial<Record<FigurePose, { left: V3; right: V3 }>> = {
   bite: { left: [0.1, 0.09, 0.08], right: [-0.1, 0.09, -0.06] }, kick: { left: [0.15, 0.09, 0.12], right: [-0.15, 0.09, -0.12] },
 };
 
+const SHIN = [0.0715, 0.07, 0.058, 0.043, 0.038];
 function legs(u: Outfit, feet: { left: V3; right: V3 }, drop = 0): THREE.BufferGeometry[] {
   return ([[1, feet.left], [-1, feet.right]] as const).flatMap(([side, ankle]) => {
     const hip: V3 = [side * 0.085, 0.9 - drop, 0];
     // Legs are nearly straight when he stands, with only as much length to spare as a long stride needs.
     const half = THREE.MathUtils.clamp(vec(hip).distanceTo(vec(ankle)) / 2 + 0.001, 0.407, 0.42), knee = bend(hip, ankle, half, half, [0, 0, 1]);
-    const calf = vec(knee).lerp(vec(ankle), 0.35).toArray() as V3;
+    const calf = vec(knee).lerp(vec(ankle), 0.35).toArray() as V3, shin = [vec(knee).lerp(vec(ankle), 0.1).toArray() as V3, calf, ankle];
     return [
       limb([hip, vec(hip).lerp(vec(knee), 0.5).toArray() as V3, knee, calf], [0.092, 0.089, 0.075, 0.06, 0.044], u.legs, { sides: 12, rings: 13 }),
-      limb([vec(knee).lerp(vec(ankle), 0.1).toArray() as V3, calf, ankle], [0.0715, 0.07, 0.058, 0.043, 0.038], u.boots, { sides: 12, rings: 12, flatStart: true }),
-      ...shoe(ankle, u.boots),
+      limb(shin, SHIN, u.boots, { sides: 12, rings: 12, flatStart: true }),
+      ...gaiter(shin, SHIN, ankle, side, u.boots), ...shoe(ankle),
     ];
   });
 }
@@ -657,7 +707,7 @@ function riderLegs(u: Outfit, pose: FigurePose): THREE.BufferGeometry[] {
     return [
       limb([hip, thigh, knee], [0.098, 0.096, 0.083, 0.066], u.legs, { sides: 11, rings: 11 }),
       limb([knee, calf, ankle], [0.078, 0.068, 0.068, 0.056, 0.044], u.boots, { sides: 11, rings: 10 }),
-      ...shoe(ankle, u.boots),
+      ...shoe(ankle),
     ];
   });
 }
