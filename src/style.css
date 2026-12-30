@@ -77,12 +77,12 @@ svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width:
 #result.finale h1 { margin: 0; font-size: clamp(64px, 12vw, 160px); color: #aeb4b5; text-shadow: 0 4px 40px #000; animation: arrive 2.6s cubic-bezier(.16, 1, .3, 1) both; }
 #result.finale.won h1 { color: #f0c469; text-shadow: 0 0 60px #d9a44188, 0 4px 30px #000; }
 #result.finale p { margin: 4px 0; font-size: 22px; text-shadow: 0 1px 8px #000; animation: appear 1.4s 1.6s ease-out both; }
-#fallen { margin-top: auto; width: min(960px, 92vw); pointer-events: auto; animation: appear 1s 2.4s ease-out both; }
+#fallen { margin: auto 0 60px; width: min(960px, 92vw); pointer-events: auto; animation: appear 1s 2.4s ease-out backwards; }
 #fallen summary { cursor: pointer; font: 600 18px var(--display); color: var(--bright); text-shadow: 0 1px 8px #000; }
 #fallen ul { max-height: 26vh; margin: 10px 0 0; padding: 12px 20px; overflow-y: auto; list-style: none; display: grid; grid-template-columns: repeat(auto-fill, minmax(270px, 1fr)); gap: 0 16px; text-align: left; background: #0b0e10d0; box-shadow: inset 0 0 0 1px #7a5a2699; }
 #fallen small { font-size: 15px; color: var(--muted); }
-#result.finale #fallen:not([hidden]) + button { margin-top: 18px; }
-#result.finale button { margin-top: auto; padding: 10px 34px; font: 700 18px var(--display); pointer-events: auto; animation: appear 1s 3s ease-out both; }
+/* The button keeps its own place, so that it stays put and in sight while the list above it opens and closes. */
+#result.finale button { position: fixed; bottom: 5vh; left: 50%; z-index: 2; translate: -50%; padding: 10px 34px; font: 700 18px var(--display); pointer-events: auto; animation: appear 1s 3s ease-out backwards; }
 
 #hud { position: fixed; top: 0; left: 50%; transform: translateX(-50%); display: flex; align-items: flex-start; pointer-events: none; }
 .gauge { width: 270px; padding: 7px 30px 11px 20px; font: 500 13px var(--display); letter-spacing: .1em; color: var(--gold); background: var(--plate); clip-path: polygon(0 0, 100% 0, 100% 100%, 26px 100%); }
