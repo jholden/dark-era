@@ -242,8 +242,8 @@ export function createBattle(loadouts: Record<Side, Loadout>, seed = 1, map: Map
 
 /** Draws up legions in columns in their side's own corner of the forest, facing the middle of the map. */
 function deploy(battle: Battle, side: Side, slots: SlotType[]) {
-  // In a siege each side has a place of its own to start from. `toCorner` is then the way to its edge of the map.
-  const start = battle.ground.spec.siege?.starts[side], heading = start?.heading ?? headingTo(CORNER[side], { x: 0, z: 0 });
+  // On an uneven map each side has a place of its own to start from. `toCorner` is then the way to its edge of the map.
+  const start = battle.ground.spec.uneven?.starts[side], heading = start?.heading ?? headingTo(CORNER[side], { x: 0, z: 0 });
   const toCorner = start ? { x: -Math.sin(heading), z: -Math.cos(heading) } : { x: CORNER[side].x / CORNER_DISTANCE, z: CORNER[side].z / CORNER_DISTANCE };
   const home = start?.at ?? { x: 0, z: 0 }, edge = start ? MAP.halfWidth - Math.abs(home.x) : CORNER_DISTANCE;
   let back = 0;

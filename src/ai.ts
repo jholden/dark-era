@@ -71,6 +71,7 @@ export function commandArmy(battle: Battle, side: Side, difficulty: Difficulty =
   for (const group of army) {
     const give = (what: Command) => order(group, what);
     if (battle.ground.spec.siege && besiege(battle, side, group, army, enemies, give)) continue;
+    if (battle.ground.spec.mountain && storm(battle, side, group, army, enemies, give)) continue;
     const target = pickTarget(battle, skill, group, enemies, infantry);
     const moving = group.men.filter((s) => s.goal).length > group.men.length / 3;
 
@@ -114,15 +115,15 @@ export function commandArmy(battle: Battle, side: Side, difficulty: Difficulty =
   }
 
   const general = all.find((g) => g.type === 'general');
-  // A general inside his walls stays there until the enemy is inside too.
-  if (general && battle.ground.spec.siege?.defender === side && army.length && !enemies.some((e) => battle.ground.isInCity(e.at))) return;
+  // A general in his stronghold stays there until the enemy is inside too.
+  if (general && battle.ground.spec.uneven?.defender === side && army.length && !enemies.some((e) => battle.ground.isInCity(e.at) || battle.ground.isAtop(e.at))) return;
   if (general) commandGeneral(general, army, infantry, enemies, side, (what) => order(general, what));
 }
 
 const SIEGE = { camp: -17, storm: 260, oneHole: 115, sortie: 200, sally: 24, inside: 9, wallPosts: [[21, 12], [21, -12], [25, 30], [25, -30], [32, 52], [32, -52]] as [number, number][] };
 /** Orders for a legion at a walled city. Returns false once it should simply fight, as on any other field. */
 function besiege(battle: Battle, side: Side, group: Group, army: Group[], enemies: Group[], give: (what: Command) => void): boolean {
-  const { ground } = battle, { defender, gate } = ground.spec.siege!, moving = group.men.some((s) => s.goal && s.role !== 'crew');
+  const { ground } = battle, { defender, gate } = ground.spec.uneven!, moving = group.men.some((s) => s.goal && s.role !== 'crew');
   const near = nearest(group.at, enemies), isFoot = isMusketeer(group.type), peers = army.filter((g) => isMusketeer(g.type) === isFoot && g.type !== 'artillery' && isMounted(g.type) === isMounted(group.type)), place = peers.indexOf(group);
   if (side === defender) {
     if (enemies.some((e) => ground.isInCity(e.at) && distance(e.at, group.at) < 45)) return false; // they are in: everyone to the breach
@@ -154,6 +155,30 @@ function besiege(battle: Battle, side: Side, group: Group, army: Group[], enemie
   const way = closest(group.at, [...ground.breaches, gate])!, within = ground.onWall(way, SIEGE.inside);
   if (isFoot && group.formation !== 'column') give({ kind: 'form', formation: 'column' });
   if (!group.men.some((s) => s.goal && distance(s.goal, within) < 14)) give({ kind: 'move', x: within.x, z: within.z });
+  return true;
+}
+
+const FORT = {
+  camp: -14, storm: 55, cavalry: 120, sortie: 260, near: 22, shoot: 0.75, inside: 14, // where the attackers wait and until when, and when the defenders come down
+  posts: [[44, -9], [47, 20], [50, 7], [56, -14], [58, 16], [60, 2]] as [number, number][], guns: [[44, 4], [44, 12]] as [number, number][], goats: [[8, -50], [66, -52], [77, -21]] as [number, number][],
+};
+/** Orders for a legion at the mountain fort. Returns false once it should simply fight. */
+function storm(battle: Battle, side: Side, group: Group, army: Group[], enemies: Group[], give: (what: Command) => void): boolean {
+  const { ground } = battle, { defender, gate } = ground.spec.uneven!, moving = group.men.some((s) => s.goal && s.role !== 'crew'), isFoot = isMusketeer(group.type), near = nearest(group.at, enemies);
+  const peers = army.filter((g) => isMusketeer(g.type) === isFoot && isMounted(g.type) === isMounted(group.type)), place = peers.indexOf(group), go = ([x, z]: [number, number]) => { if (distance(group.at, { x, z }) > 5 && !moving) give({ kind: 'move', x, z }); };
+  if (side === defender) {
+    if (battle.time > FORT.sortie || enemies.some((e) => ground.isAtop(e.at)) || (near && distance(near.at, group.at) <= (isMounted(group.type) ? 0 : STATS[group.type].range * FORT.shoot))) return false;
+    if (isFoot && group.formation !== 'line') give({ kind: 'form', formation: 'line' });
+    else if (!isMounted(group.type)) go(isFoot ? FORT.posts[place % FORT.posts.length] : FORT.guns[place % FORT.guns.length]);
+    return true;
+  }
+  if (group.type === 'artillery' || ground.isAtop(group.at) || (near && !ground.isAtop(near.at) && distance(near.at, group.at) < FORT.near)) return false;
+  // One legion on foot slips through the woods to the goat path. The others wait below, then storm the gate.
+  const sneaks = isFoot && peers.length > 2 && place === 0;
+  if (!sneaks && battle.time < (isFoot ? FORT.storm : FORT.cavalry)) { go([FORT.camp - (isFoot ? 0 : 16), (place - (peers.length - 1) / 2) * 15]); return true; }
+  if (isFoot && group.formation !== 'column') give({ kind: 'form', formation: 'column' });
+  const [x, z] = sneaks ? FORT.goats.find(([x]) => group.at.x < x - 6) ?? FORT.goats.at(-1)! : [gate.x + FORT.inside, gate.z], to = { x, z };
+  if (!group.men.some((s) => s.goal && distance(s.goal, to) < 12)) give({ kind: 'move', ...to });
   return true;
 }
 

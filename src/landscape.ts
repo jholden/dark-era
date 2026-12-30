@@ -149,13 +149,14 @@ const PUDDLES = `
     diffuseColor.rgb *= 1.0 - 0.45 * puddle;
     normal = normalize(mix(normal, normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz), puddle));
   }`;
+const CLIFF_ROCK = 0x77736b;
 function buildSurface(fog: FogOfWar, ground: Ground, land: Land): THREE.Mesh {
   const { snowy } = ground.spec, columns = 280, rows = 210;
   const geometry = new THREE.PlaneGeometry(MAP.halfWidth * 2 + 60, MAP.halfDepth * 2 + 60, columns, rows).rotateX(-Math.PI / 2);
   const position = geometry.attributes.position;
   const colors: number[] = [], ice: number[] = [], covers: number[] = [];
   const [open, patchy, woods] = snowy ? [0xc6d1de, 0xa9b8ca, 0x8f9db0] : [0x66753a, 0x8b8648, 0x4a3f2a];
-  const meadow = new THREE.Color(open), dry = new THREE.Color(patchy), soil = new THREE.Color(woods), mud = new THREE.Color(0x3b3524), mixed = new THREE.Color();
+  const meadow = new THREE.Color(open), dry = new THREE.Color(patchy), soil = new THREE.Color(woods), mud = new THREE.Color(0x3b3524), mixed = new THREE.Color(), cliff = new THREE.Color();
   const crest = new THREE.Color(snowy ? 0xe6edf5 : 0x9a9a55), bare = new THREE.Color(snowy ? 0x75746f : 0x776145);
   const heights = Array.from({ length: position.count }, (_, i) => ground.bed(position.getX(i), position.getZ(i)));
   /** The height a number of steps to the side. */
@@ -174,6 +175,7 @@ function buildSurface(fog: FogOfWar, ground: Ground, land: Land): THREE.Mesh {
     // Hilltops are bleached by the sun, and the earth shows through on steep slopes.
     const steep = Math.hypot(near(i, 1, 0) - near(i, -1, 0), near(i, 0, 1) - near(i, 0, -1)) / 1.75;
     mixed.lerp(crest, THREE.MathUtils.smoothstep(ground.rise(p), 1.5, 6.5) * 0.5).lerp(bare, THREE.MathUtils.smoothstep(steep + 0.12 * Math.sin(x * 0.9 + z * 0.4) * Math.sin(z * 1.1), 0.34, 0.72) * 0.7);
+    if (ground.spec.mountain) mixed.lerp(cliff.setHex(CLIFF_ROCK), THREE.MathUtils.smoothstep(steep + 0.25 * Math.sin(x * 1.7 + z) * Math.sin(z * 2.3 - x * 0.6), 0.75, 1.3) * 0.9);
     // Soft shade in hollows, at the foot of hills and under the trees.
     let light = THREE.MathUtils.clamp(1 - (around(i, 5) - height) * 1.3 - (around(i, 12) - height) * 0.22, 0.5, 1.22);
     for (const tree of ground.trees) {
@@ -576,7 +578,7 @@ function buildFarms(fog: FogOfWar, ground: Ground, lamps: boolean): THREE.Mesh[]
     const { x, z, turn, kind } = building;
     for (const part of { house, barn, church, mill, tower }[kind](building)) parts.push(darkenFoot(part).rotateY(turn).translate(x, groundHeight(x, z), z));
   }
-  if (ground.spec.siege) { const { gate } = ground.spec.siege; for (const part of gateArch(5.4)) parts.push(part.translate(gate.x, groundHeight(gate.x, gate.z), gate.z)); }
+  if (ground.spec.siege) { const { gate } = ground.spec.uneven!; for (const part of gateArch(5.4)) parts.push(part.translate(gate.x, groundHeight(gate.x, gate.z), gate.z)); }
   const random = randomFrom(31);
   let first = parts.reduce((sum, part) => sum + part.attributes.position.count, 0);
   for (const { from, to, earth, rampart } of ground.walls) {

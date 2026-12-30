@@ -10,6 +10,7 @@ const WALL_HALF_THICKNESS = 0.3;
 const BREACH = 2.6; // how wide a hole a cannonball knocks in a wall
 /** A city wall: half its thickness, how many hits close together breach it and how wide the hole is, and the bank of earth behind it that defenders stand on. */
 export const RAMPART = { half: 0.95, high: 3.1, hits: 8, spread: 3.5, breach: 5.8, bank: 1.6, step: 3.4, slope: 3.6 };
+const CLIFF = { half: 1.5, wide: 5 }; // half the strip nobody can climb, and how far the slope reaches
 const DEEPEST = 1.5; // however often the same spot is hit
 const ROADSIDE = 3.6; // how far trees keep from the middle of a road, so their branches don't hang over it
 /** Different ways to arrange a farm. The first looks the same from both ends, so it can stand in the middle of a map. */
@@ -96,7 +97,7 @@ export class Ground {
     for (const farm of spec.farms) this.layOut(farm);
     this.buildings.push(...spec.buildings);
     this.walls.push(...spec.walls);
-    this.blocks.push(...this.buildings, ...this.wallBlocks());
+    this.blocks.push(...this.buildings, ...this.wallBlocks(), ...this.cliffs());
     if (spec.river) this.runRiver();
     this.layRoads();
     const random = randomFrom(this.spec.seed);
@@ -152,10 +153,31 @@ export class Ground {
       this.walls.splice(this.walls.indexOf(wall), 1, ...rest);
       ends.push(...rest);
     }
-    this.blocks.splice(0, Infinity, ...this.buildings, ...this.wallBlocks(), ...this.deepWater());
+    this.blocks.splice(0, Infinity, ...this.buildings, ...this.wallBlocks(), ...this.cliffs(), ...this.deepWater());
     if (city) this.openWays(ends);
   }
   private wallBlocks(): Block[] { return this.walls.map(({ from, to, rampart }) => blockAlong(from, to, rampart ? RAMPART.half : WALL_HALF_THICKNESS)); }
+
+  private cliffs(): Block[] { return (this.spec.mountain?.cliffs ?? []).flatMap((line) => line.slice(1).map((to, i) => blockAlong(line[i], to, CLIFF.half))); }
+  /** How high the mountain and the ramps up to it lift this spot. */
+  private mountainAt(p: Point): number {
+    const { height, edge, ramps } = this.spec.mountain!;
+    let inside = false, away = Infinity;
+    edge.forEach((to, i) => {
+      const from = edge[(i || edge.length) - 1];
+      if (i) away = Math.min(away, distanceToLine(p, from, to));
+      if (from.z > p.z !== to.z > p.z && p.x < from.x + ((to.x - from.x) * (p.z - from.z)) / (to.z - from.z)) inside = !inside;
+    });
+    let rise = height * (1 - smooth(((inside ? -away : away) + CLIFF.wide / 2) / CLIFF.wide));
+    for (const { line, half } of ramps) for (let i = 1; i < line.length; i++) {
+      const from = line[i - 1], to = line[i], dx = to.x - from.x, dz = to.z - from.z, t = Math.max(0, Math.min(1, ((p.x - from.x) * dx + (p.z - from.z) * dz) / (dx * dx + dz * dz)));
+      const aside = Math.hypot(p.x - from.x - t * dx, p.z - from.z - t * dz);
+      rise = Math.max(rise, (from.up + (to.up - from.up) * t) * (1 - smooth((aside - half) / CLIFF.wide)));
+    }
+    return rise;
+  }
+  /** Whether `p` is up on the mountaintop. */
+  isAtop(p: Point): boolean { return !!this.spec.mountain && this.mountainAt(p) > this.spec.mountain.height * 0.9; }
 
   // --- A walled city
 
@@ -198,7 +220,7 @@ export class Ground {
   private bank(p: Point): number {
     const { away, inside } = this.ringAt(p);
     if (!inside || away > RAMPART.step + RAMPART.slope) return 0;
-    const gaps = this.breaches.reduce((room, breach) => Math.min(room, smooth((distance(breach, p) - 3) / 2)), smooth((distance(this.spec.siege!.gate, p) - 5.5) / 3));
+    const gaps = this.breaches.reduce((room, breach) => Math.min(room, smooth((distance(breach, p) - 3) / 2)), smooth((distance(this.spec.uneven!.gate, p) - 5.5) / 3));
     return RAMPART.bank * (1 - smooth((away - RAMPART.step + 0.6) / RAMPART.slope)) * gaps;
   }
 
@@ -412,7 +434,7 @@ export class Ground {
 
   /** How high a hill lifts this spot above the plain. This is the height that matters in a fight. */
   rise(p: Point): number {
-    let rise = this.spec.siege ? this.bank(p) : 0;
+    let rise = this.spec.siege ? this.bank(p) : this.spec.mountain ? this.mountainAt(p) : 0;
     for (const hill of this.spec.hills) {
       const dx = p.x - hill.x, dz = p.z - hill.z, cos = Math.cos(hill.turn ?? 0), sin = Math.sin(hill.turn ?? 0);
       const t = Math.hypot((dx * cos - dz * sin) / (hill.stretch ?? 1), dx * sin + dz * cos) / hill.radius;

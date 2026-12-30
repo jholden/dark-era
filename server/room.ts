@@ -94,8 +94,8 @@ export class Room {
       if (!opponent?.socket || opponent.nation !== message.nation) player.nation = message.nation;
       this.sendLobby(); // also puts a refused pick back
     } else if (message.type === 'chooseRole') {
-      const siege = this.map === 'random' ? undefined : MAPS[this.map].siege;
-      if (!this.mayChooseField(player) || !siege || (player.side === siege.defender) === (message.role === 'defend')) return;
+      const uneven = this.map === 'random' ? undefined : MAPS[this.map].uneven;
+      if (!this.mayChooseField(player) || !uneven || (player.side === uneven.defender) === (message.role === 'defend')) return;
       for (const p of this.players) p.side = otherSide(p.side);
       this.sendLobby();
     } else if (message.type === 'unready') {

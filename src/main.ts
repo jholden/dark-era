@@ -218,7 +218,7 @@ async function drawMaps() {
 const FORECAST_NAMES: Record<Forecast, string> = { surprise: 'Surprise me', clear: 'Clear', stormy: 'Stormy' };
 const forecastButtons = FORECASTS.map((id) => [id, choice('weather', FORECAST_NAMES[id], () => send({ type: 'chooseWeather', forecast: id }))] as const);
 const hourButtons = [false, true].map((night) => [night, choice('hours', night ? 'Night' : 'Day', () => send({ type: 'chooseNight', night }))] as const);
-const roleButtons = (['attack', 'defend'] as const).map((role) => [role, choice('roles', { attack: 'Attack the city', defend: 'Defend the city' }[role], () => send({ type: 'chooseRole', role }))] as const);
+const roleButtons = (['attack', 'defend'] as const).map((role) => [role, choice('roles', { attack: 'Attack', defend: 'Defend' }[role], () => send({ type: 'chooseRole', role }))] as const);
 const DIFFICULTY_NAMES: Record<Difficulty, string> = { easy: 'Easy', medium: 'Medium', hard: 'Hard', idle: 'Does nothing' };
 const difficultyButtons = DIFFICULTIES.map((id) => [id, choice('computer', DIFFICULTY_NAMES[id], () => send({ type: 'addComputer', difficulty: id }))] as const);
 
@@ -272,10 +272,10 @@ function showLobby(lobby: Extract<ServerMessage, { type: 'lobby' }>) {
   map = lobby.map;
   taken = lobby.taken;
   if (nation !== lobby.nation) { nation = lobby.nation; field.prepare(nation); wearColors(nation); }
-  const siege = map === 'random' ? undefined : MAPS[map].siege;
-  $('role-choice').hidden = !siege;
+  const uneven = map === 'random' ? undefined : MAPS[map].uneven;
+  $('role-choice').hidden = !uneven;
   for (const [role, button] of roleButtons) {
-    button.setAttribute('aria-pressed', String((role === 'defend') === (lobby.side === siege?.defender)));
+    button.setAttribute('aria-pressed', String((role === 'defend') === (lobby.side === uneven?.defender)));
     button.disabled = !lobby.host || ready || lobby.opponentNation !== null;
   }
   $('map-about').textContent = mapInfo(map).about;
@@ -584,7 +584,7 @@ canvas.addEventListener('pointerdown', (event) => {
       if (!destination) return;
       // Cannons sent to a city wall break it down, unless it is their own.
       const { ground } = field;
-      if (ground.spec.siege && ground.spec.siege.defender !== side && ground.toRampart(destination) < 5 && chosen().some((f) => f.recruit.type === 'artillery')) {
+      if (ground.spec.siege && ground.spec.uneven!.defender !== side && ground.toRampart(destination) < 5 && chosen().some((f) => f.recruit.type === 'artillery')) {
         orderSelected({ kind: 'bombard', ...destination });
         field.sound.order('march', nations[side]);
         return;
