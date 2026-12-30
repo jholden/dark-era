@@ -487,6 +487,7 @@ function elbowFor(side: 1 | -1, shoulder: V3, hand: V3, hold: Hold, armor: numbe
 
 interface Trunk { torso: THREE.BufferGeometry[]; head: THREE.BufferGeometry[] }
 /** Torso and head, standing upright. They are the same in every pose, so they are sculpted once and copied. */
+const ON_HEAD = 16;
 function trunk(u: Outfit, nation: Nation, pack: boolean, streaming: boolean, features: Features): Trunk {
   const fine = isDetailed();
   const torso = [
@@ -532,7 +533,11 @@ function trunk(u: Outfit, nation: Nation, pack: boolean, streaming: boolean, fea
     ...hair(u.hair, features).map(tuckHair),
     ...hatOf(u, nation, features),
   ];
-  for (const g of head) stretchHead(g, features);
+  for (const g of head) {
+    stretchHead(g, features);
+    const finish = g.attributes.finish;
+    for (let i = 0; i < finish.count; i++) finish.setX(i, finish.getX(i) + ON_HEAD); // the shader turns these when he looks around
+  }
   return { torso, head };
 }
 /** Body from the waist up, with arms reaching for whatever is held. */

@@ -153,17 +153,22 @@ export class FogOfWar {
       Object.assign(shader.uniforms, this.uniforms, extra.uniforms);
       shader.vertexShader = shader.vertexShader
         .replace('#include <common>', `#include <common>\nvarying vec3 vField;\n${wind}\n${extra.declare ?? ''}
-          ${extra.figure ? 'attribute float finish; attribute vec4 person; varying float vShine; varying float vCloth; varying float vSkin; varying float vWear; varying vec3 vBody;' : ''}`)
+          ${extra.figure ? 'attribute float finish; attribute vec4 person; attribute float glance; varying float vShine; varying float vCloth; varying float vSkin; varying float vWear; varying vec3 vBody;' : ''}`)
         .replace('#include <begin_vertex>', `#include <begin_vertex>\n${extra.vertex ?? ''}
           ${extra.figure ? `
+          float part = mod(finish, 16.0);
           vBody = position;
-          vCloth = finish < 0.5 ? 1.0 : 0.0;
-          vSkin = finish > 2.5 && finish < 3.5 ? 1.0 : 0.0;
+          vCloth = part < 0.5 ? 1.0 : 0.0;
+          vSkin = part > 2.5 && part < 3.5 ? 1.0 : 0.0;
           vWear = fract(sin(float(gl_InstanceID) * 12.9898) * 43758.5453);
-          vShine = finish > 1.5 && finish < 2.5 ? 1.0 : 0.0;
-          if (finish > 0.5 && finish < 1.5) vColor.rgb = person.rgb;
+          vShine = part > 1.5 && part < 2.5 ? 1.0 : 0.0;
+          if (part > 0.5 && part < 1.5) vColor.rgb = person.rgb;
           if (vSkin > 0.5) vColor.rgb *= person.a;` : ''}`)
-        .replace('#include <project_vertex>', `#include <project_vertex>
+        // Heads, marked in `finish`, turn to look around.
+        .replace('#include <morphnormal_vertex>', `#include <morphnormal_vertex>
+          ${extra.figure ? 'float look = finish > 8.0 ? glance : 0.0; mat2 looking = mat2(cos(look), -sin(look), sin(look), cos(look)); objectNormal.xz = looking * objectNormal.xz;' : ''}`)
+        .replace('#include <project_vertex>', `${extra.figure ? 'transformed.xz = looking * transformed.xz;' : ''}
+          #include <project_vertex>
           vec4 fieldPosition = vec4(transformed, 1.0);
           #ifdef USE_INSTANCING
             fieldPosition = instanceMatrix * fieldPosition;
