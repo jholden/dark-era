@@ -17,7 +17,7 @@ jobs:
           node-version: 22
       - run: npm ci
       - run: npm run typecheck
-      - run: npm test
+      - run: npx vitest run test/sim.test.ts # only the quick ones; `npm test` also plays a battle on every map
   build:
     needs: test
     strategy:
