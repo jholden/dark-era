@@ -21,7 +21,7 @@ export const LOOKS: Record<FigureKind, number> = { infantry: 6, infantryFlag: 1,
 export const isRider = (kind: FigureKind) => ['sabers', 'lancers', 'cavalryFlag', 'leader', 'guard'].includes(kind);
 const isMusician = (kind: FigureKind): kind is Musician => (MUSICIANS as readonly string[]).includes(kind);
 
-type Hat = 'shako' | 'bearskin' | 'covered' | 'dragoon' | 'tarleton' | 'czapka' | 'colpack' | 'guardHelmet' | 'bicorne' | 'mitre';
+type Hat = 'shako' | 'bearskin' | 'covered' | 'dragoon' | 'tarleton' | 'czapka' | 'colpack' | 'guardHelmet' | 'bicorne';
 interface Outfit {
   coat: number; front: number; trim: number; legs: number; boots: number; plume: number; cloth: number; horse: number;
   hat: Hat; fringed: boolean; armor: number; cape: number; hair: number; belts: number; sidearm: boolean;
@@ -42,7 +42,7 @@ const INFANTRY: Record<Nation, Partial<Outfit>[]> = {
   france: [{}, { hat: 'bearskin', fringed: true }, { hat: 'covered', trim: 0x3f7a3a, legs: 0xcfc7b2, plume: 0x3f7a3a }],
   britain: [{}, { hat: 'bearskin', fringed: true, trim: 0x2b3f77, plume: 0xf3efe4 }, { hat: 'covered', trim: 0x2f5a3a, legs: 0xe4dfd0, plume: 0x3f7a3a }],
   prussia: [{}, { hat: 'shako', plume: 0xf3efe4, fringed: true }, { trim: 0xe0b040, legs: 0x5f666d }],
-  russia: [{}, { hat: 'mitre', plume: 0xb3262b, fringed: true }, { hat: 'covered', trim: 0x3a5f94, legs: 0x23492f }], // the Pavlovsk Grenadiers kept their old tall caps
+  russia: [{}, { fringed: true }, { hat: 'covered', trim: 0x3a5f94, legs: 0x23492f }],
   austria: [{}, { hat: 'bearskin', trim: 0x3a5f94 }, { hat: 'covered', trim: 0x3f7a3a, legs: 0x4a78a8, plume: 0x3f7a3a }], // Hungarian regiments wore sky-blue breeches
 };
 const SABERS: Record<Nation, Partial<Outfit>[]> = {
@@ -940,11 +940,6 @@ function hatOf(u: Outfit, nation: Nation, features: Features): THREE.BufferGeome
       limb([[0, 1.84, 0.12], [0, 1.98, 0.02], [0, 1.88, -0.13]], [0.022, 0.03, 0.02], BRASS, { rings: 8, flatten: 0.6 }),
       limb([[0, 1.93, 0.13], [0, 2.05, 0.03], [0, 1.99, -0.12], [0, 1.7, -0.23], [0, 1.44, -0.24]], [0.035, 0.055, 0.055, 0.045, 0.01], 0x9c1f28, { rings: 14, flatten: 0.75 }),
       upright([0.13, 1.78, 0], 0.32, 0.034, 0xf3efe4), ...hatPlate(EMBLEM[nation], SHIELD, 1.782, 0.034, roundFront(between([[1.68, 0.113], [1.73, 0.12], [1.81, 0.111], [1.87, 0.075]]), 1.12)),
-    ];
-    case 'mitre': return [ // a tall stiff cloth front, in the color of the coat, on a red cloth cap
-      turned([[0.106, 1.69], [0.112, 1.75], [0.09, 1.9], [0.045, 2.03], [0.001, 2.07]], u.plume, { steps: 14 }),
-      limb([[0, 1.7, 0.075], [0, 1.8, 0.09], [0, 1.95, 0.066], [0, 2.09, 0.026], [0, 2.13, 0.012]], [0.1, 0.112, 0.088, 0.036, 0.008], u.coat, { sides: 16, rings: 14, flatten: 0.3, flatStart: true }),
-      hoop([0, 1.715, 0], 0.108, 0.018, u.trim), ball([0, 2.14, 0.01], [0.026, 0.026, 0.026], 0xf3efe4, 6),
     ];
     case 'bicorne': {
       const lace = (z: number) => limb([[-0.3, 1.745, z], [-0.15, 1.89, z * 1.2], [0, 1.955, z * 1.3], [0.15, 1.89, z * 1.2], [0.3, 1.745, z]], [0.008, 0.013, 0.013, 0.013, 0.008], BRASS, { sides: 5, rings: 14 });
