@@ -23,6 +23,7 @@ export interface BattleView {
   men: Sighting[]; // your own men, and the enemies they can see
   shots: Shot[];
   deaths: number[];
+  kills: number[]; // your men who took down an enemy they could see, once for each
   clashes: Point[];
   flags: Events['flags'];
   marks: Events['marks']; // everywhere, so the ground is the same for both armies

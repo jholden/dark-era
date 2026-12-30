@@ -69,7 +69,7 @@ export type Command =
   | { kind: (typeof PLAIN_ORDERS)[number] };
 
 export interface Shot { from: number; kind: 'musket' | 'cannon' | 'canister'; x: number; z: number; heading: number; reach: number }
-export interface Events { shots: Shot[]; deaths: number[]; clashes: Point[]; flags: { by: number; from: number }[]; marks: Mark[] } // flags: who took one up, and which fallen man had it
+export interface Events { shots: Shot[]; deaths: number[]; clashes: Point[]; flags: { by: number; from: number }[]; marks: Mark[]; kills: { by: number; of: number }[] } // flags: who took one up, and which fallen man had it
 
 export interface Battle {
   weather: Weather;
@@ -660,7 +660,7 @@ function arrange(men: Soldier[], center: Point, heading: number, formation: Form
 // --- Advancing time
 
 export function step(battle: Battle, dt: number): Events {
-  const events: Events = { shots: [], deaths: [], clashes: [], flags: [], marks: [] };
+  const events: Events = { shots: [], deaths: [], clashes: [], flags: [], marks: [], kills: [] };
   if (battle.winner) return events;
   if (battle.countdown > 0) {
     battle.countdown = Math.max(0, battle.countdown - dt);
@@ -669,8 +669,8 @@ export function step(battle: Battle, dt: number): Events {
   battle.time += dt;
   const byId = new Map(battle.soldiers.map((s) => [s.id, s]));
   const grid = battle.crowd = new Grid(battle.soldiers);
-  const wounds = new Map<Soldier, number>();
-  const wound = (s: Soldier) => wounds.set(s, (wounds.get(s) ?? 0) + 1);
+  const wounds = new Map<Soldier, { hits: number; by: number }>(); // whoever hit him last gets the credit
+  const woundBy = (by: Soldier) => (s: Soldier) => wounds.set(s, { hits: (wounds.get(s)?.hits ?? 0) + 1, by: by.id });
 
   updateMorale(battle, dt, playingBands(battle));
   attend(battle, false);
@@ -691,7 +691,7 @@ export function step(battle: Battle, dt: number): Events {
       continue;
     }
     if (isDown(s) && !s.chase && !s.goal) continue; // flat on his back
-    if (melee(battle, s, grid, wound, events)) {
+    if (melee(battle, s, grid, woundBy(s), events)) {
       if (!isMounted(s.type)) continue; // foot soldiers stand and fight
     }
     if (s.through) { breakThrough(battle, s, s.through, grid, dt); continue; }
@@ -712,17 +712,18 @@ export function step(battle: Battle, dt: number): Events {
       }
     } else {
       standAside(battle, s, dt);
-      if (hasGun(s)) workGun(battle, s, dt, wound, events);
+      if (hasGun(s)) workGun(battle, s, dt, woundBy(s), events);
     }
   }
   separate(battle, new Grid(battle.soldiers));
 
   // Applied together, so neither side gains from being earlier in the list.
-  for (const [s, hits] of wounds) {
+  for (const [s, { hits, by }] of wounds) {
     s.hp -= hits;
     if (s.hp > 0 || s.role === 'gun') continue;
     byId.delete(s.id);
     events.deaths.push(s.id);
+    events.kills.push({ by, of: s.id });
     battle.casualties[s.side]++;
     const legion = battle.regiments.get(s.regiment)!;
     if (s.role === 'flag' && !legion.lostFlag) { // only the first time comes as a shock

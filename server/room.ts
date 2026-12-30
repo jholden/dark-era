@@ -9,7 +9,7 @@ import {
 } from '../src/sim';
 import { FORECASTS, forecastWeather, type Forecast } from '../src/weather';
 
-const QUIET: Events = { shots: [], deaths: [], clashes: [], flags: [], marks: [] };
+const QUIET: Events = { shots: [], deaths: [], clashes: [], flags: [], marks: [], kills: [] };
 
 interface Player {
   socket: WebSocket | null; // null for the computer
@@ -197,7 +197,7 @@ function viewFor(battle: Battle, player: Player, events: Events): BattleView {
   const visible = battle.soldiers.filter((s) => s.side === player.side || battle.seen[player.side].has(s.id));
   const recruits = visible.filter((s) => !player.introduced.has(s.id));
   for (const s of recruits) player.introduced.add(s.id);
-  const ids = new Set(visible.map((s) => s.id));
+  const ids = new Set(visible.map((s) => s.id)), own = new Set(visible.filter((s) => s.side === player.side).map((s) => s.id));
   const round = (n: number) => Math.round(n * 100) / 100;
   return {
     recruits: recruits.map(({ id, side, type, role, regiment, banner, height }) => ({ id, side, type, role, regiment, banner, height: round(height) })),
@@ -207,6 +207,7 @@ function viewFor(battle: Battle, player: Player, events: Events): BattleView {
     shots: events.shots.filter((shot) => ids.has(shot.from))
       .map((shot) => ({ ...shot, x: round(shot.x), z: round(shot.z), heading: round(shot.heading), reach: round(shot.reach) })),
     deaths: events.deaths.filter((id) => player.introduced.has(id)),
+    kills: events.kills.filter(({ by, of }) => own.has(by) && player.introduced.has(of)).map(({ by }) => by),
     clashes: events.clashes.slice(0, 6),
     flags: events.flags.filter(({ by }) => player.introduced.has(by)),
     marks: events.marks,

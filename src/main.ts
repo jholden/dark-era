@@ -10,6 +10,7 @@ import { ICONS } from './icons';
 import { MAPS, MAP_IDS, RANDOM_MAP, type MapId } from './battlefields';
 import { FORECASTS, type Forecast } from './weather';
 import { WALL_SHELTER } from './map';
+import { namesFor } from './names';
 import { portraits } from './portraits';
 import { NATIONS, type BattleView, type ClientMessage, type Nation, type Recruit, type ServerMessage } from './protocol';
 import {
@@ -64,6 +65,9 @@ let side: Side = 'west';
 let battle: BattleView | null = null; // the latest news, or null outside battle
 let nations: Record<Side, Nation> = { west: 'france', east: 'britain' };
 const groups = new Map<string, number[]>(); // Ctrl+number selections
+/** Your own men this battle, living and dead. */
+let nameOf = namesFor(0);
+const army = new Map<number, Recruit>(), kills = new Map<number, number>(), fallen: Recruit[] = [];
 let fatalError = false;
 let justStarted = false;
 
@@ -82,6 +86,10 @@ socket.onmessage = (event) => {
     nations = message.nations;
     groups.clear();
     selected.clear();
+    nameOf = namesFor(message.mapSeed);
+    army.clear();
+    kills.clear();
+    fallen.length = 0;
     title.end();
     field.clear();
     field.setMap(message.map, message.mapSeed);
@@ -98,9 +106,11 @@ socket.onmessage = (event) => {
   } else if (message.type === 'state') {
     battle = message.view;
     field.show(battle, side, nations);
+    const hero = keepRoll(battle);
     const lost = field.flagsAmong(battle.deaths, side), raised = field.flagsAmong(battle.flags.map(({ by }) => by), side);
-    if (lost.length && !battle.winner) announce(lost.length > 1 ? `You have lost ${lost.length} flag bearers` : 'You have lost a flag bearer', 'bad', lost);
-    else if (raised.length && !battle.winner) announce('Your flag is flying again', 'good', raised);
+    if (lost.length && !battle.winner) announce(lost.length > 1 ? `You have lost ${lost.length} flag bearers` : `${called(lost[0])}, your flag bearer, has fallen`, 'bad', lost);
+    else if (raised.length && !battle.winner) announce(`${called(raised[0])} raises your flag again`, 'good', raised);
+    else if (hero && !battle.winner) announce(`${called(hero)} has fallen. He took down ${kills.get(hero.id)}`);
     const you = field.leader(side);
     if (justStarted && you) {
       field.lookAt(you, 26);
@@ -291,6 +301,36 @@ const LAUREL = `<svg class="laurel" viewBox="0 0 60 120" aria-hidden="true"><pat
   const x = u ** 3 * 56 + 3 * u * u * t * 22 + 3 * u * t * t * 8 + t ** 3 * 26, y = u ** 3 * 114 + 3 * u * u * t * 104 + 3 * u * t * t * 66 + t ** 3 * 10;
   return [-1, 1].map((side) => `<ellipse cx="0" cy="-10" rx="4.6" ry="11" transform="translate(${x.toFixed(1)} ${y.toFixed(1)}) rotate(${(-62 + t * 78 + side * 40).toFixed(0)})" />`).join('');
 }).join('')}</svg>`;
+const called = (man: Recruit) => nameOf(man, nations[side]).name;
+const from = (man: Recruit) => `${called(man)}, from ${nameOf(man, nations[side]).town}`;
+const jobOf = ({ role, type }: Recruit) => role === 'guard' ? 'bodyguard' : role === 'flag' ? 'flag bearer' : role === 'crew' ? 'gunner'
+  : type === 'riflemen' ? 'rifleman' : type === 'mercenaries' ? 'mercenary' : type === 'sabers' ? 'swordsman' : type === 'lancers' ? 'lancer' : type === 'band' ? 'bandsman' : 'infantryman';
+const HERO = 4; // enemies a man must take down before his death is news
+/** Your man who has taken down the most enemies. You and the cannon don't count. */
+function bravest(): Recruit | undefined {
+  return [...army.values()].filter((man) => man.role !== 'gun' && man.role !== 'leader' && kills.has(man.id)).sort((a, b) => kills.get(b.id)! - kills.get(a.id)!)[0];
+}
+/** Writes down who fought and who fell. Returns your bravest man if he is one of the newly fallen. */
+function keepRoll({ recruits, kills: made, deaths }: BattleView): Recruit | undefined {
+  for (const man of recruits) if (man.side === side) army.set(man.id, man);
+  for (const id of made) kills.set(id, (kills.get(id) ?? 0) + 1);
+  const best = bravest(), dead = deaths.map((id) => army.get(id)).filter((man) => man !== undefined);
+  fallen.push(...dead);
+  return best && kills.get(best.id)! >= HERO && dead.includes(best) ? best : undefined;
+}
+/** The end of the battle: your bravest man, and everyone who didn't come back. */
+function showRoll() {
+  const best = bravest(), count = best && kills.get(best.id)!;
+  $('bravest').textContent = best ? `Your bravest: ${from(best)}, ${jobOf(best)}. He took down ${count} ${count === 1 ? 'enemy' : 'enemies'} and ${fallen.includes(best) ? 'did not come back' : 'lived to tell of it'}.` : '';
+  $('fallen').hidden = !fallen.length;
+  $('fallen').querySelector('summary')!.textContent = `The men you lost (${fallen.length})`;
+  $('fallen').querySelector('ul')!.replaceChildren(...fallen.map((man) => {
+    const line = document.createElement('li'), about = document.createElement('small');
+    about.textContent = man.role === 'leader' ? ' the general' : ` ${jobOf(man)}, ${nameOf(man, nations[side]).town}`;
+    line.append(man.role === 'leader' ? 'You,' : called(man), about);
+    return line;
+  }));
+}
 /** Shows news across the screen for a few seconds, under the flags of the regiments it is about. */
 function announce(text: string, news: 'good' | 'bad' | 'sky' = 'bad', bearers: Recruit[] = []) {
   const notice = $('notice');
@@ -354,10 +394,12 @@ function showFinale(winner: Side, b: BattleView) {
   $('result').classList.add('finale');
   $('result').classList.toggle('won', winner === side);
   $('tally').textContent = `${$('clock').textContent} fought  ·  Your casualties: ${b.casualties.yours}  ·  Enemy casualties: ${b.casualties.theirs}`;
+  showRoll();
 }
 function showResult(outcome: string, reason: string) {
   $('result').className = 'panel';
-  $('tally').textContent = '';
+  $('tally').textContent = $('bravest').textContent = '';
+  $('fallen').hidden = true;
   $('outcome').textContent = outcome;
   $('reason').textContent = reason;
   $('result').hidden = false;
@@ -454,6 +496,13 @@ function groundUnder(men: Figure[]): string {
   const { ground } = field, most = (test: (f: Figure) => boolean) => men.filter(test).length > men.length / 2;
   return most((f) => ground.rise(f) > HIGH_GROUND) ? '. On high ground' : most((f) => ground.footing(f) === 'ford') ? '. Wading the ford' : most((f) => ground.footing(f) === 'marsh') ? '. Slowed by the marsh' : most((f) => ground.inWoods(f)) ? '. Under cover of the woods' : most((f) => ground.wallsNear(f, WALL_SHELTER).length > 0) ? '. At a stone wall' : '';
 }
+/** Who the one selected man is. A cannon has no name, but it does have a score. */
+function aboutOne({ recruit, pose }: Figure): string {
+  const down = kills.get(recruit.id) ?? 0, score = down ? `. Enemies down: ${down}` : '';
+  if (recruit.role === 'gun') return `1 cannon${score}`;
+  const doing = pose === 'aim' ? ', aiming' : pose === 'reload' ? ', reloading' : pose === 'empty' ? ', needs to reload' : '';
+  return `${from(recruit)}: ${jobOf(recruit)}${doing}${score}`;
+}
 function showSelection() {
   const men = chosen();
   const guns = men.filter(armed);
@@ -466,7 +515,7 @@ function showSelection() {
   ].filter(([n]) => n).map(([n, name]) => `${n} ${name}`);
   const doing = (['ready', 'aim', 'empty', 'reload'] as const).map((pose) => [guns.filter((f) => f.pose === pose).length, { ready: 'ready', aim: 'aiming', empty: 'need to reload', reload: 'reloading' }[pose]] as const)
     .filter(([n]) => n).map(([n, name]) => `${n} ${name}`);
-  $('chosen').textContent = men.length === 1 && men[0].recruit.role === 'leader' ? 'You, the general. Your bodyguards follow you.' : men.length ? parts.join(', ') + (doing.length ? `: ${doing.join(', ')}` : '') + groundUnder(men) : 'Drag to select soldiers. Double-click a flag bearer to select his whole legion.';
+  $('chosen').textContent = men.length === 1 && men[0].recruit.role === 'leader' ? 'You, the general. Your bodyguards follow you.' : men.length === 1 ? aboutOne(men[0]) + groundUnder(men) : men.length ? parts.join(', ') + (doing.length ? `: ${doing.join(', ')}` : '') + groundUnder(men) : 'Drag to select soldiers. Double-click a flag bearer to select his whole legion.';
   $('help').hidden = men.length > 0;
   const most = (pose: string) => guns.length > 0 && guns.filter((f) => f.pose === pose).length > guns.length / 2;
   const next: Action | null = most('march') ? 'ready' : most('ready') ? 'aim' : most('aim') ? 'fire' : most('empty') ? 'reload' : null;
