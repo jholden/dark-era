@@ -69,6 +69,8 @@ const groups = new Map<string, number[]>(); // Ctrl+number selections
 /** Your own men this battle, living and dead. */
 let nameOf = namesFor(0);
 const army = new Map<number, Recruit>(), kills = new Map<number, number>(), fallen: Recruit[] = [];
+let leaving = false, lobbyWaits = false; // on your way out of a finished battle, and whether the lobby is open again already
+let battleMap: MapId = 'forest';
 let fatalError = false;
 let justStarted = false;
 
@@ -76,13 +78,11 @@ socket.onmessage = (event) => {
   const message: ServerMessage = JSON.parse(event.data);
   if (message.type === 'lobby') {
     showLobby(message);
-    if (battle) {
-      battle = null;
-      selected.clear();
-      void title.begin();
-      goTo('lobby');
-    }
+    if (battle && leaving) returnToLobby();
+    else if (battle) lobbyWaits = true; // the other player has left the end screen, but you are still looking at yours
   } else if (message.type === 'start') {
+    leaving = lobbyWaits = false;
+    battleMap = message.map;
     side = message.side;
     nations = message.nations;
     groups.clear();
@@ -267,18 +267,31 @@ $('join').onsubmit = (event) => {
   else $('status').textContent = 'That is not a Dark Era invite.';
 };
 $('ready').onclick = () => send(ready ? { type: 'unready' } : { type: 'ready', nation, loadout, reserves });
-$('rematch').onclick = () => (field.bestMoment && $('result').classList.contains('won') ? showGallery(field.bestMoment) : send({ type: 'rematch' }));
+$('rematch').onclick = () => (field.bestMoment && $('result').classList.contains('won') ? showGallery(field.bestMoment) : backToLobby());
+/** Each player leaves the end of the battle in his own time. */
+function backToLobby() {
+  if (lobbyWaits) return returnToLobby();
+  leaving = true;
+  send({ type: 'rematch' });
+}
+function returnToLobby() {
+  leaving = lobbyWaits = false;
+  battle = null;
+  selected.clear();
+  void title.begin();
+  goTo('lobby');
+}
 /** The winner's reward: the best moment of the battle in oil, with the general who won it standing beside. */
 function showGallery(moment: HTMLCanvasElement) {
   paintBattle(moment, $<HTMLCanvasElement>('painting'));
   $<HTMLImageElement>('victor').src = standingGeneral(nations[side]);
-  $('plaque').querySelector('h2')!.textContent = map === 'random' ? 'A nameless field' : mapInfo(map).name;
+  $('plaque').querySelector('h2')!.textContent = battleMap === 'random' ? 'A nameless field' : mapInfo(battleMap).name;
   $('plaque').querySelector('p')!.textContent = `${NATIONS[nations[side]].name} victorious over ${NATIONS[nations[side === 'west' ? 'east' : 'west']].name}, after ${$('clock').textContent}`;
   $('gallery').hidden = false;
 }
 $('leave').onclick = () => {
   $('gallery').hidden = true;
-  if ($('lobby').hidden) send({ type: 'rematch' }); // unless a friend has already gone back there
+  backToLobby();
 };
 
 function showLobby(lobby: Extract<ServerMessage, { type: 'lobby' }>) {
