@@ -204,7 +204,8 @@ const SABER: PerPose<Hold> = (() => {
     march: carry, ready: carry, aim: carry, reload: carry, kick: carry, strideLeft: carry, strideRight: carry, ...limp({ butt: [-0.26, 0.55, 0.08], along: [-0.03, 1, 0] }),
     charge: { butt: [-0.27, 1.5, 0.52], along: [0.02, 0.06, 1], right: 0.02, left: [0.08, 1.06, 0.38], lean: 0.18 },
     cheer: { butt: [-0.34, 1.88, 0.14], along: [-0.05, 1, 0.08], right: 0.02, left: [0.08, 1.06, 0.34] },
-    strike: { butt: [-0.34, 1.62, 0.42], along: [0.1, 0.25, 1], right: 0.02, left: [0.08, 1.06, 0.34], lean: 0.16 },
+    // The cut comes down on the shoulders of a man on foot, clear of the horse's neck.
+    strike: { butt: [-0.37, 1.2, 0.6], along: [-0.03, -0.42, 1], right: 0.02, left: [0.08, 1.06, 0.38], lean: 0.3 },
   };
 })();
 

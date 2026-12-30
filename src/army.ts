@@ -14,6 +14,8 @@ import { GUN_WORK, MUSICIANS, SLOT_TYPES, isMounted, isMusketeer, type Side, typ
 
 const CAPACITY = 210; // men who share one look
 const FEW = 110;
+/** How far a man throws himself forward as he strikes, so that his weapon lands. A saber is short, so its rider has to come closest. */
+const LUNGE = { foot: 0.12, lance: 0.25, saber: 0.55 };
 /** What men do while they stand around. Meant to be barely noticeable: the angles are in radians, and `breath` is a share of his height. */
 const IDLE = { after: 3, often: 0.35, look: 0.4, sway: 0.009, breath: 0.0025 };
 const TORCH_EVERY = 5; // one man in so many carries one at night
@@ -36,9 +38,10 @@ const READY = poseSlot('ready'), AIM = poseSlot('aim'), KICK = poseSlot('kick'),
 const KICK_SECONDS = 0.45;
 /** Loading a musket: bite the cartridge, pour, then ram it home. Times are in seconds from the start. */
 const BITE = poseSlot('bite'), POUR = poseSlot('reload'), RAM_UP = poseSlot('ramUp'), RAM_DOWN = poseSlot('ramDown');
+const STRIKE = poseSlot('strike');
 const KNEEL = poseSlot('kneel'), KNEEL_AIM = poseSlot('kneelAim');
 /** Poses with the musket held out in both hands. On the way there from the shoulder, or back, he takes it across his chest first, so his hands can move along it. */
-const LEVELED = [AIM, KICK, KNEEL, KNEEL_AIM, poseSlot('strike'), poseSlot('charge')];
+const LEVELED = [AIM, KICK, KNEEL, KNEEL_AIM, STRIKE, poseSlot('charge')];
 const HALFWAY = 0.2;
 /** Crewmen at work borrow poses of the musket drill, which they never do themselves. See RAMMER in figures.ts. */
 const CREW_WORK: Partial<Record<Pose, number>> = { haul: READY, lift: AIM, wheel: BITE, trail: KICK };
@@ -67,6 +70,7 @@ export interface Figure {
   stride: number;
   speed: number;
   deadFor: number | null;
+  struck: boolean; // a blade is about to land on him
   fall: Fall | null;
   horseAt: { x: number; z: number } | null; // where his horse went down
   runaway: Runaway | null; // his horse, if it galloped off without him
@@ -84,7 +88,7 @@ export interface Figure {
   flag: { mesh: THREE.InstancedMesh; slot: number } | null;
 }
 /** The blow that killed a man: which way it pushed him, and how hard it threw him up. */
-export interface Blow { x: number; z: number; up: number }
+export interface Blow { x: number; z: number; up: number; blade?: boolean }
 interface Runaway { x: number; z: number; heading: number; speed: number; seconds: number; gone: boolean }
 /** A body tumbling under its own weight. */
 interface Fall {
@@ -327,7 +331,7 @@ export class Army {
       recruit, nation, squad, slot: -1, mix, flag, x: NaN, y: 0, z: 0, heading: 0, toX: 0, toZ: 0, toHeading: 0, pose: 'march',
       routing: false, atWill: false, kneeling: false, covering: false, visible: false, weights: new Float32Array(BLENDED),
       horse: squad.horse && { weights: new Float32Array(HORSE_WEIGHTS), motion: { cycle: (recruit.id * 0.37) % 1, rise: 0, pitch: 0 } }, flagTurn: NaN, stride: recruit.id * 1.7, speed: 0,
-      deadFor: null, fall: null, horseAt: null, settled: false, recoil: 0, grip: 0, rolled: 0, loading: 0, lifted: 0, kick: 0, ducking: 0, idle: 0, glance: 0, bow: 0, runaway: null,
+      deadFor: null, struck: false, fall: null, horseAt: null, settled: false, recoil: 0, grip: 0, rolled: 0, loading: 0, lifted: 0, kick: 0, ducking: 0, idle: 0, glance: 0, bow: 0, runaway: null,
     });
   }
 
@@ -354,7 +358,7 @@ export class Army {
   }
 
   report(men: Sighting[]) {
-    for (const figure of this.figures.values()) if (figure.deadFor === null) figure.visible = false;
+    for (const figure of this.figures.values()) if (figure.deadFor === null && !figure.struck) figure.visible = false;
     for (const [id, x, z, heading, pose, routing, atWill, duty] of men) {
       const f = this.figures.get(id)!;
       if (Number.isNaN(f.x) || Math.hypot(f.x - x, f.z - z) > 8) { f.x = x; f.z = z; f.heading = heading; }
@@ -362,12 +366,12 @@ export class Army {
     }
   }
 
-  kill(id: number, blowTo: (f: Figure) => Blow | null): Figure | undefined {
+  kill(id: number, blow: Blow | null): Figure | undefined {
     const figure = this.figures.get(id);
     if (!figure || Number.isNaN(figure.x)) return undefined;
     figure.deadFor = 0;
     if (figure.flag) this.expectBearer(figure);
-    figure.fall = startFall(figure, blowTo(figure), figure.squad.horse !== null);
+    figure.fall = startFall(figure, blow, figure.squad.horse !== null);
     if (figure.horse && Math.random() < RUNAWAY.chance) {
       figure.runaway = { x: figure.x, z: figure.z, heading: figure.heading + (Math.random() - 0.5) * 3, speed: figure.speed, seconds: 0, gone: false };
     }
@@ -552,6 +556,10 @@ export class Army {
     turn.setFromAxisAngle(UP, f.heading);
     position.set(f.x, f.y, f.z);
     if (f.recoil > 0.01) { position.x -= Math.sin(f.heading) * f.recoil; position.z -= Math.cos(f.heading) * f.recoil; }
+    if (f.weights[STRIKE] > 0.01 && f.deadFor === null) {
+      const lunge = f.weights[STRIKE] * (!f.horse ? LUNGE.foot : f.recruit.type === 'lancers' ? LUNGE.lance : LUNGE.saber);
+      position.x += Math.sin(f.heading) * lunge; position.z += Math.cos(f.heading) * lunge;
+    }
     if (f.grip > 0.01 && f.deadFor === null) this.holdOntoGun(f);
     let fallen = 0;
     if (f.deadFor === null) {

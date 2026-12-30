@@ -25,6 +25,7 @@ const THUNDER_AFTER = 1.1; // seconds behind the lightning
 const STILL = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const HAZE = 0.5; // how much of the distance fades away
 const NOBODY = new Set<number>();
+const BLADE_LANDS = 0.2; // seconds after a man starts to strike
 /** What is worth painting: a moment's length, how close together it has to happen, how much, and how much more than the last sketch. `wait` gives the smoke a few frames to spread. */
 const SKETCH = { moment: 1.5, reach: 13, least: 8, better: 1.2, every: 5, wait: 14, away: 15, up: 3.4 };
 const EDGE = 12;
@@ -215,8 +216,19 @@ export class Field {
   sculptOne(): boolean { return this.army.sculptOne(); }
   /** Moves the men and smoke on without drawing them. */
   catchUp(dt: number) {
+    this.landBlows(dt);
     this.army.animate(dt, NOBODY, 'near', null, null);
     this.smoke.animate(dt, this.renderer.domElement.height, FIELD_OF_VIEW);
+  }
+  private struck: { id: number; blow: Blow | null; cries: boolean; left: number }[] = [];
+  /** Men hit by a blade fall when the swing reaches them, not when it starts. */
+  private landBlows(dt: number) {
+    for (const hit of this.struck) if ((hit.left -= dt) <= 0) this.fell(hit);
+    this.struck = this.struck.filter((hit) => hit.left > 0);
+  }
+  private fell({ id, blow, cries }: { id: number; blow: Blow | null; cries: boolean }) {
+    const fallen = this.army.kill(id, blow);
+    if (fallen) this.sound.fall(fallen.x, fallen.z, cries);
   }
   /** The end of the battle: the camera circles a general while the victors cheer and the beaten run. */
   celebrate(winner: Side, side: Side) {
@@ -292,6 +304,7 @@ export class Field {
 
   clear() {
     this.finale = null;
+    this.struck = [];
     this.action = [];
     this.sketch = { score: 0, at: 0, canvas: null };
     this.toSketch = null;
@@ -348,8 +361,8 @@ export class Field {
     for (const mark of marks) this.leaveMark(mark); // from guns out of sight
     let cries = 0; // a few voices say enough when a whole rank goes down
     for (const id of view.deaths) {
-      const fallen = this.army.kill(id, (f) => blowFrom(view, f));
-      if (fallen) this.sound.fall(fallen.x, fallen.z, cries++ < MOST_CRIES);
+      const f = this.army.figures.get(id), blow = f ? blowFrom(view, f) : null, hit = { id, blow, cries: cries++ < MOST_CRIES };
+      if (f && blow?.blade) { f.struck = true; this.struck.push({ ...hit, left: BLADE_LANDS }); } else this.fell(hit);
     }
     for (const at of view.clashes) this.sound.clash(at.x, at.z);
     let clicks = 0;
@@ -371,6 +384,7 @@ export class Field {
     dt = Math.min(dt, 0.1);
     const pace = dt * (this.scenic ? SLOW_MOTION : 1);
     this.clock += pace;
+    this.landBlows(pace);
     blow(this.clock, pace);
     this.zoom += (this.zoomGoal - this.zoom) * (1 - Math.exp(-dt * 10));
     if (this.finale) {
@@ -607,7 +621,7 @@ function blowFrom(view: BattleView, f: Figure): Blow | null {
   }
   for (const clash of view.clashes) {
     const dx = f.x - clash.x, dz = f.z - clash.z, d = Math.hypot(dx, dz);
-    if (d > 0.1 && d < 4) return { x: (dx / d) * 1.6, z: (dz / d) * 1.6, up: 0.4 };
+    if (d > 0.1 && d < 4) return { x: (dx / d) * 1.6, z: (dz / d) * 1.6, up: 0.4, blade: true };
   }
   return null;
 }
