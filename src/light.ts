@@ -22,6 +22,9 @@ const LIGHTS: Record<Exclude<MapId, 'random'>, Light> = {
   stronghold: { sun: 0xffe3b4, sunlight: 3.4, from: [-54, 50, 24], sky: 0xadc0d8, bounce: 0x565a38, daylight: 1, mist: 0x98a096, clouds: { cover: 0.62, shade: 0.55 } }, // the morning after rain
   siege: { sun: 0xffc98e, sunlight: 3.7, from: [-64, 40, 26], sky: 0xb4c4e4, bounce: 0x5f5236, daylight: 1, mist: 0xaea18a, clouds: { cover: 0.58, shade: 0.58 }, lamps: true }, // late afternoon, smoke in the air
   fort: { sun: 0xffd8a8, sunlight: 3.9, from: [-58, 44, 34], sky: 0xa8c6f2, bounce: 0x655a42, daylight: 1.02, mist: 0xa3acb4, clouds: { cover: 0.56, shade: 0.6 }, lamps: true }, // late light on the rock
+  bridgehead: { sun: 0xffb978, sunlight: 3.6, from: [-66, 34, 24], sky: 0xb0bfe2, bounce: 0x5a5034, daylight: 0.98, mist: 0xb0a48e, clouds: FAIR, lamps: true }, // early morning on the river
+  shore: { sun: 0xffc9b4, sunlight: 2.8, from: [62, 28, -26], sky: 0xa6b4e4, bounce: 0x7a809f, daylight: 1.05, mist: 0xb7b0bf, clouds: { cover: 0.6, shade: 0.68 } }, // a winter sun coming up over the lake
+  swamp: { sun: 0xe6e2b4, sunlight: 2.7, from: [-54, 42, -22], sky: 0xa2b8b4, bounce: 0x4d573a, daylight: 1, mist: 0x8d9c8c, clouds: { cover: 0.64, shade: 0.55 } }, // gray and damp
   retreat: { sun: 0xdfe8ff, sunlight: 2, from: [-60, 34, -26], sky: 0x9db7e6, bounce: 0x74859f, daylight: 1.1, mist: 0xa5b3c4, clouds: { cover: 0.62, shade: 0.7 } }, // bitter cold
 };
 

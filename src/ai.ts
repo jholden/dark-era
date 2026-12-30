@@ -1,8 +1,9 @@
 // The computer commander. It only knows about enemies its men can see, and gives the same orders as a player.
 import type { Formation } from './formation';
+import type { Plan } from './battlefields';
 import { MAP, clampToMap, distance, type Point } from './map';
 import {
-  CORNER, STATS, atTruce, closest, crewOf, giveOrder, hasGun, armyMorale, isMounted, isMusketeer, isRouting, middle,
+  CORNER, STATS, atTruce, closest, crewOf, giveOrder, hasGun, armyMorale, isBattery, isMounted, isMusketeer, isRouting, middle,
   type Battle, type Command, type Loadout, type Side, type Soldier, type UnitType,
 } from './sim';
 
@@ -83,6 +84,7 @@ export function commandArmy(battle: Battle, side: Side, difficulty: Difficulty =
     const give = (what: Command) => order(group, what);
     if (battle.ground.spec.siege && besiege(battle, side, group, army, enemies, give)) continue;
     if (battle.ground.spec.mountain && storm(battle, side, group, army, enemies, give)) continue;
+    if (battle.ground.spec.uneven?.plan && keepTo(battle, battle.ground.spec.uneven.plan, side, group, army, enemies, give)) continue;
     const target = pickTarget(battle, skill, group, enemies, infantry);
     const moving = group.men.filter((s) => s.goal).length > group.men.length / 3;
 
@@ -133,8 +135,11 @@ export function commandArmy(battle: Battle, side: Side, difficulty: Difficulty =
   }
 
   const general = all.find((g) => g.type === 'general');
+  // A general whose army holds its ground stays behind it, until the enemy gets close.
+  const { uneven } = battle.ground.spec;
+  if (general && uneven?.plan) { if (uneven.plan.holder === side && army.length && battle.time < uneven.plan.until && !enemies.some((e) => distance(e.at, general.at) < DANGER)) return; }
   // A general in his stronghold stays there until the enemy is inside too.
-  if (general && battle.ground.spec.uneven?.defender === side && army.length && !enemies.some((e) => battle.ground.isInCity(e.at) || battle.ground.isAtop(e.at))) return;
+  else   if (general && uneven?.defender === side && army.length && !enemies.some((e) => battle.ground.isInCity(e.at) || battle.ground.isAtop(e.at))) return;
   if (general) commandGeneral(general, army, infantry, enemies, side, (what) => order(general, what));
 }
 
@@ -197,6 +202,25 @@ function storm(battle: Battle, side: Side, group: Group, army: Group[], enemies:
   if (isFoot && group.formation !== 'column') give({ kind: 'form', formation: 'column' });
   const [x, z] = sneaks ? FORT.goats.find(([x]) => group.at.x < x - 6) ?? FORT.goats.at(-1)! : [gate.x + FORT.inside, gate.z], to = { x, z };
   if (!group.men.some((s) => s.goal && distance(s.goal, to) < 12)) give({ kind: 'move', ...to });
+  return true;
+}
+
+/** Orders for a legion on an uneven map with a plan. Returns false once it should simply fight. */
+function keepTo(battle: Battle, plan: Plan, side: Side, group: Group, army: Group[], enemies: Group[], give: (what: Command) => void): boolean {
+  if (battle.time > plan.until) return false;
+  const near = nearest(group.at, enemies), away = near ? distance(near.at, group.at) : Infinity, isFoot = isMusketeer(group.type), isGun = isBattery(group.type);
+  if (away <= (isMounted(group.type) ? 26 : STATS[group.type].range * 0.75)) return false;
+  const peers = army.filter((g) => isMusketeer(g.type) === isFoot && isBattery(g.type) === isGun), place = peers.indexOf(group), moving = group.men.some((s) => s.goal && s.role !== 'crew');
+  const go = (to: Point) => { if (distance(group.at, to) > 6 && !moving) give({ kind: 'move', x: to.x, z: to.z }); return true; };
+  const pick = <T>(posts: T[]) => posts[place % posts.length];
+  if (isGun) return go(pick(plan.guns[side]));
+  if (side === plan.holder) return go(pick(isFoot ? plan.foot : plan.horse));
+  if (!plan.ways.length) return false;
+  // On to the last place along the way that is no farther off than it is from the one before.
+  const way = pick(plan.ways);
+  let next = 0;
+  way.forEach((p, i) => { if (i && distance(group.at, p) < distance(way[i - 1], p) + 5) next = i; });
+  if (!group.men.some((s) => s.goal && distance(s.goal, way[next]) < 14) && distance(group.at, way[next]) > 6) give({ kind: 'move', x: way[next].x, z: way[next].z });
   return true;
 }
 

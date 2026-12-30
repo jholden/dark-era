@@ -1,4 +1,4 @@
-// What each battlefield is made of. Everything is laid out the same seen from either army's corner, so the ground is fair. Only the siege and the mountain fort are not.
+// What each battlefield is made of. Everything is laid out the same seen from either army's corner, so the ground is fair. Only the maps with an `uneven` are not.
 import { distance, randomFrom, type Point } from './map';
 
 /** A hill, or a ridge if it is stretched. `turn` is the direction of its long side. */
@@ -13,7 +13,9 @@ export interface Building extends Block { kind: 'house' | 'barn' | 'church' | 'm
 /** A dry stone wall, or a bank of earth thrown up by soldiers. Both give cover, and cannonballs break both. A rampart is a city wall: too high to shoot or see over, except from the bank behind it, and it takes several hits to breach. */
 export interface Wall { from: Point; to: Point; earth?: boolean; rampart?: boolean }
 /** A map where one side has a stronghold to defend, with a `gate` into it. Each side has a place of its own to start from. */
-export interface Uneven { defender: 'west' | 'east'; gate: Point; starts: Record<'west' | 'east', { at: Point; heading: number }> }
+export interface Uneven { defender: 'west' | 'east'; gate: Point; starts: Record<'west' | 'east', { at: Point; heading: number }>; plan?: Plan }
+/** What a computer does on an uneven map: the `holder` waits at his posts for so many seconds, and the other side comes by these ways, some legions on each. Guns of both sides have posts. */
+export interface Plan { holder: 'west' | 'east'; until: number; foot: Point[]; horse: Point[]; guns: Record<'west' | 'east', Point[]>; ways: Point[][] }
 /** A walled city. `ring` is the line of its walls, and `heart` a place inside them. */
 export interface Siege { heart: Point; ring: Point[] }
 /** A flat mountaintop that runs off the east side of the map. `edge` goes around it from north to south, `cliffs` are where nobody can climb, and ramps lead up through the gaps between them. A ramp is a line of places with their heights. */
@@ -37,7 +39,7 @@ const ALONG_THE_MIDDLE = Math.atan2(-ACROSS.z, ACROSS.x), TOWARD_THE_ENEMY = Mat
 const twins = <T extends Point>(thing: T): T[] => [thing, { ...thing, x: -thing.x, z: -thing.z, ...('turn' in thing ? { turn: (thing.turn as number) + Math.PI } : {}) }];
 const oval = (halfWidth: number, halfDepth: number, at: Point = { x: 0, z: 0 }): Oval => ({ ...at, halfWidth, halfDepth });
 
-export const MAP_IDS = ['forest', 'snow', 'lake', 'river', 'ridge', 'village', 'redoubt', 'causeway', 'pass', 'stronghold', 'retreat', 'siege', 'fort', 'random'] as const;
+export const MAP_IDS = ['forest', 'snow', 'lake', 'river', 'ridge', 'village', 'redoubt', 'causeway', 'pass', 'stronghold', 'retreat', 'siege', 'fort', 'bridgehead', 'shore', 'swamp', 'random'] as const;
 export type MapId = (typeof MAP_IDS)[number];
 const plain = { snowy: false, treeSpacing: 4.6, relief: 1, hills: [], farms: [], buildings: [], walls: [], copses: [], marshes: [], roads: [] };
 /** A road and its twin, through these places across and forward from the middle. */
@@ -118,6 +120,58 @@ const fort = ((): Pick<MapSpec, 'uneven' | 'mountain' | 'walls' | 'buildings' | 
     roads: [[...line([-100, -3], [-66, 2], [-34, -8]), ...onFoot(road), ...line([52, 7], [100, 4])], [...line([30, -58], [48, -58]), ...onFoot(goats), { x: 76, z: -24 }]],
   };
 })();
+const places = (...list: [number, number][]): Point[] => list.map(([x, z]) => ({ x, z }));
+const EAST = Math.PI / 2, WEST = -Math.PI / 2;
+/** A village behind a river, with a narrow bridge in front of it and a ford far upstream. */
+const bridgehead = ((): Pick<MapSpec, 'uneven' | 'river' | 'walls' | 'buildings' | 'hills' | 'copses' | 'roads'> => {
+  const spots = (...list: [number, number][]) => list.map(([across, forward]) => spot(across, forward)), heading = Math.atan2(FORWARD.x, FORWARD.z);
+  const houses: [number, number, number, number, number, Building['kind']][] = [
+    [-13, 17, 3.6, 2.4, 0.04, 'house'], [12, 17, 3.4, 2.4, -0.05, 'house'], [-24, 19, 3.2, 2.3, 0.1, 'house'], [23, 19, 4.2, 2.6, -0.08, 'barn'],
+    [-14, 28, 6.4, 2.9, 0, 'church'], [12, 27, 3.8, 2.5, 0.06, 'house'], [24, 30, 3.2, 2.3, -0.2, 'house'], [-28, 30, 4, 2.5, 0.25, 'barn'],
+  ];
+  return {
+    river: { bend: 3, crossings: [{ at: 0, kind: 'bridge' }, { at: 40, kind: 'ford' }] },
+    uneven: {
+      defender: 'east', gate: spot(0, 6), starts: { west: { at: spot(0, -44), heading }, east: { at: spot(0, 40), heading: heading + Math.PI } },
+      plan: {
+        holder: 'east', until: 240, foot: spots([-13, 11], [13, 12], [0, 22], [34, 14], [-26, 12]), horse: spots([34, 26], [0, 34]),
+        guns: { west: spots([-20, -24], [16, -24]), east: spots([5, 27], [-4, 28]) }, ways: [spots([0, -9], [0, 14]), spots([40, -12], [40, 12], [20, 24])],
+      },
+    },
+    walls: ([[-20, 8.5, -7, 8.5], [7, 9.5, 20, 9.5], [30, 11, 36, 10]] as const).map(([a, f, a2, f2]) => ({ from: spot(a, f), to: spot(a2, f2) })),
+    buildings: houses.map(([across, forward, halfWidth, halfDepth, crooked, kind], i) => ({ ...spot(across, forward), halfWidth, halfDepth, turn: ALONG_THE_MIDDLE + crooked, kind, look: i * 3 + 1 })),
+    hills: [{ ...spot(-20, -25), radius: 14, height: 5 }], copses: [oval(9, 6, spot(37, -22)), oval(6, 5, spot(-36, -16))],
+    roads: [spots([40, -4], [36, -14], [20, -34], [0, -44]), spots([40, 4], [34, 18], [18, 23], [0, 23])],
+  };
+})();
+/** An army with a frozen lake behind it, and the enemy on the ridge above. */
+const shore: Pick<MapSpec, 'uneven' | 'ice' | 'hills' | 'walls' | 'farms' | 'copses' | 'roads'> = {
+  uneven: {
+    defender: 'east', gate: { x: 0, z: 0 }, starts: { west: { at: { x: -47, z: 0 }, heading: EAST }, east: { at: { x: 5, z: 0 }, heading: WEST } },
+    plan: { holder: 'west', until: 75, foot: places([-45, 0], [-45, -21], [-45, 21], [-46, -33], [-46, 33]), horse: places([-58, -30], [-58, 30]), guns: { west: places([-45, -10], [-45, 10]), east: places([4, -12], [4, 12]) }, ways: [] },
+  },
+  ice: { x: 76, z: 0, halfWidth: 40, halfDepth: 54 },
+  hills: [{ x: -48, z: 0, radius: 16, height: 7, stretch: 2.6, turn: Math.PI / 2 }, { x: -16, z: -39, radius: 12, height: 4.5 }, { x: -16, z: 39, radius: 12, height: 4.5 }],
+  walls: [[-3, -17, -4, -8], [-4, 7, -3, 17]].map(([x, z, x2, z2]) => ({ from: { x, z }, to: { x: x2, z: z2 }, earth: true })),
+  farms: [{ x: 17, z: -34, turn: 0.2, yard: 1, look: 12 }], copses: [{ x: 10, z: 36, halfWidth: 9, halfDepth: 7 }],
+  roads: [places([-100, 4], [-66, 2], [-48, 0], [-24, -3], [2, 0], [30, 2])],
+};
+/** An earth fort on dry ground behind a great marsh, with two dry paths through it. */
+const swamp: Pick<MapSpec, 'uneven' | 'marshes' | 'hills' | 'walls' | 'buildings' | 'copses' | 'roads'> = {
+  uneven: {
+    defender: 'east', gate: { x: 28, z: 0 }, starts: { west: { at: { x: -48, z: 0 }, heading: EAST }, east: { at: { x: 40, z: 0 }, heading: WEST } },
+    plan: {
+      holder: 'east', until: 240, foot: places([31, 0], [37, 17], [37, -17], [42, 7], [42, -8]), horse: places([52, -22], [52, 22]),
+      guns: { west: places([-17, -9], [-17, 9]), east: places([37, -6], [37, 6]) }, ways: [places([-20, -21], [4, -21], [26, -20], [44, -14]), places([-20, 21], [4, 21], [26, 20], [44, 14])],
+    },
+  },
+  marshes: [[4, 0, 21, 15], [4, -44, 23, 18], [4, 44, 23, 18], [26, -47, 16, 15], [27, 46, 16, 14], [-14, -46, 13, 14], [-15, 47, 12, 13]].map(([x, z, halfWidth, halfDepth]) => ({ x, z, halfWidth, halfDepth })),
+  hills: [{ x: 50, z: 0, radius: 30, height: 3 }],
+  walls: [[28, -9, 28, 9], [28, 9, 32, 13], [28, -9, 32, -13], [38, 23, 48, 26], [38, -23, 48, -26], [48, 26, 60, 24], [48, -26, 60, -24]].map(([x, z, x2, z2]) => ({ from: { x, z }, to: { x: x2, z: z2 }, earth: true })),
+  buildings: [{ x: 68, z: 29, halfWidth: 4, halfDepth: 2.5, turn: 0.1, kind: 'barn', look: 6 }, { x: 69, z: -29, halfWidth: 3.6, halfDepth: 2.4, turn: -0.08, kind: 'house', look: 17 }],
+  copses: [{ x: -38, z: -38, halfWidth: 9, halfDepth: 7 }],
+  roads: [1, -1].map((side) => places([-100, 2 * side], [-60, 3 * side], [-34, 14 * side], [-20, 21 * side], [4, 20.5 * side], [26, 20 * side], [38, 15 * side], [60, 3 * side], [100, 0])),
+};
 export const MAPS: Record<Exclude<MapId, 'random'>, MapSpec> = {
   siege: {
     ...plain, ...siege, name: 'Siege of the city', about: 'Unfair on purpose. Storm a walled city out of the forest, or hold it. Right-click a wall with cannons selected to break through', clearing: { x: 46, z: 0, halfWidth: 70, halfDepth: 118 }, seed: 1811, treeSpacing: 4.9, relief: 0.6,
@@ -127,6 +181,9 @@ export const MAPS: Record<Exclude<MapId, 'random'>, MapSpec> = {
     ...plain, ...fort, name: 'The mountain fort', about: 'Unfair on purpose. One steep road leads up to the fort. Behind it, in the north, is a goat path that only men on foot can climb', clearing: { x: 24, z: 0, halfWidth: 104, halfDepth: 74 }, seed: 1809, treeSpacing: 4.8, relief: 0.5,
     hills: [{ x: -16, z: 34, radius: 14, height: 4 }], farms: [{ x: -30, z: -34, turn: 0.3, yard: 1, look: 5 }], copses: [{ x: 20, z: -48, halfWidth: 26, halfDepth: 7 }, { x: 16, z: 46, halfWidth: 13, halfDepth: 8 }],
   },
+  bridgehead: { ...plain, ...bridgehead, name: 'The bridgehead', about: 'Unfair on purpose. Take a village behind a river, over one narrow bridge or a ford far off to the side', clearing: oval(78, 52), seed: 1813, relief: 0.6 },
+  shore: { ...plain, ...shore, name: 'Backs to the lake', about: 'Unfair on purpose. One army is trapped against a frozen lake, with the enemy on the ridge above. Break out, or finish them', clearing: oval(86, 52), snowy: true, seed: 1806, relief: 0.6 },
+  swamp: { ...plain, ...swamp, name: 'The swamp fort', about: 'Unfair on purpose. Two dry paths lead through a great marsh to an earth fort. Everywhere else is slow going', clearing: oval(88, 60), seed: 1814, relief: 0.4 },
   forest: {
     ...plain, name: 'Forest clearing', about: 'One big hill in the middle', clearing: oval(70, 45), seed: 1805,
     hills: [{ x: 0, z: 0, radius: 20, height: 6 }, ...twins({ x: -36, z: 21, radius: 15, height: 4.5 })], farms: [{ x: 20, z: -30, turn: 0.2, yard: 2, look: 7 }],
