@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { paintHorse } from './horse';
 import type { Nation } from './protocol';
 import { MUSICIANS } from './sim';
-import { BLADE, BRASS, BRONZE, EYE, HAIR, KNUCKLE, LIPS, NAIL, SKIN, STEEL, ball, bend, fewer, hoop, isDetailed, limb, merge, pad, paint, posable, turned, vec, type V3 } from './shapes';
+import { BLADE, BRASS, BRONZE, EYE, HAIR, LIPS, NAIL, SKIN, STEEL, ball, bend, fewer, hoop, isDetailed, limb, merge, pad, paint, posable, turned, vec, type V3 } from './shapes';
 
 /** Every figure has these poses, in this order. The first is the base; the rest are blended in. */
 export const FIGURE_POSES = ['march', 'ready', 'aim', 'reload', 'bite', 'ramUp', 'ramDown', 'strike', 'charge', 'kick', 'cheer', 'kneel', 'kneelAim', 'strideLeft', 'strideRight', 'sprawled', 'crumpled', 'spread', 'twisted'] as const;
@@ -581,7 +581,7 @@ function handAt(at: V3, reach: THREE.Vector3, axis: THREE.Vector3, side: 1 | -1)
   const v = u.clone().cross(w).multiplyScalar(side);
   const place = (a: number, b: number, c: number): V3 => vec(at).addScaledVector(u, a).addScaledVector(w, b).addScaledVector(v, c).toArray() as V3;
   // The back of the hand is modelled flat, then stood on the axes of the grip.
-  const palm = loft([[-0.06, 0.022, 0.006, 0.032], [-0.04, 0.027, 0.006, 0.036], [-0.015, 0.036, 0.009, 0.039], [0.006, 0.039, 0.012, 0.04], [0.018, 0.035, 0.016, 0.036]], SKIN, 0.8, 12);
+  const palm = loft([[-0.06, 0.022, 0.006, 0.032], [-0.04, 0.027, 0.006, 0.036], [-0.015, 0.036, 0.009, 0.039], [0.004, 0.039, 0.011, 0.038], [0.02, 0.037, 0.015, 0.032]], SKIN, 0.8, 12);
   if (side > 0) palm.index!.array.reverse(); // a left hand is a mirror image, which turns its surface inside out
   palm.applyMatrix4(new THREE.Matrix4().makeBasis(u, v, w).setPosition(...at));
   palm.computeVertexNormals();
@@ -594,17 +594,15 @@ function handAt(at: V3, reach: THREE.Vector3, axis: THREE.Vector3, side: 1 | -1)
   const fingers = ([[-0.03, 0.86, 0.0082], [-0.0105, 0.97, 0.0092], [0.0095, 1.03, 0.0095], [0.029, 0.96, 0.0093]] as const).flatMap(([offset, long, thick], i) => {
     const slant = (i - 1.5) * 0.0012;
     return [
-      limb([place(offset, 0.008, 0.031), place(offset + slant * 0.5, 0.034 * long, 0.022), place(offset + slant, 0.04 * long, -0.004), place(offset * 0.95 + slant, 0.026 * long, -0.022), place(offset * 0.92 + slant, 0.01, -0.027)],
-        [1.08, 0.94, 1.1, 0.9, 1.04, 0.9, 0.74].map((r) => r * thick), SKIN, { sides: 7, rings: 11 }),
-      ball(place(offset, 0.009, 0.0312), [thick * 1.05, thick * 1.15, thick * 1.05], KNUCKLE, 5),
-      ball(place(offset + slant * 0.5, 0.0362 * long, 0.0155), [thick * 0.88, thick * 0.88, thick * 0.88], KNUCKLE, 4),
+      limb([place(offset, -0.006, 0.0265), place(offset + slant * 0.5, 0.034 * long, 0.022), place(offset + slant, 0.04 * long, -0.004), place(offset * 0.95 + slant, 0.026 * long, -0.022), place(offset * 0.92 + slant, 0.01, -0.027)],
+        [1, 1, 1.03, 0.94, 0.98, 0.88, 0.74].map((r) => r * thick), SKIN, { sides: 7, rings: 11 }),
       nail([offset * 0.93 + slant, 0.0055 + 0.0095 * long, -0.0255], [0, -0.95, -0.3], [0, 0.3, -0.95], thick * 0.8, 0.0043),
     ];
   });
   const thumb = [
     limb([place(0.012, -0.05, 0.02), place(0.027, -0.034, 0.008), place(0.037, -0.017, -0.008)], [0.012, 0.0165, 0.0125], SKIN, { sides: 8, rings: 5 }),
-    limb([place(0.035, -0.021, -0.005), place(0.043, -0.007, -0.02), place(0.043, 0.012, -0.028), place(0.041, 0.027, -0.028)], [0.0122, 0.0108, 0.0118, 0.0102, 0.0112, 0.0078], SKIN, { sides: 8, rings: 9 }),
-    ball(place(0.0428, -0.004, -0.0218), [0.0098, 0.0098, 0.0098], KNUCKLE, 4), nail([0.0415, 0.0215, -0.028], [0, 1, 0], [0.2, 0, -0.98], 0.0092, 0.0056),
+    limb([place(0.035, -0.021, -0.005), place(0.043, -0.007, -0.02), place(0.043, 0.012, -0.028), place(0.041, 0.027, -0.028)], [0.0122, 0.0112, 0.0114, 0.0105, 0.0106, 0.0078], SKIN, { sides: 8, rings: 9 }),
+    nail([0.0415, 0.0215, -0.028], [0, 1, 0], [0.2, 0, -0.98], 0.0092, 0.0056),
   ];
   return [palm, ...fingers, ...thumb];
 }
