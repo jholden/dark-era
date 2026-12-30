@@ -29,6 +29,7 @@ export interface Soldier extends Point {
   formation: Formation;
   rank: number;
   goal: (Point & { heading: number }) | null;
+  onward: { goal: Point & { heading: number }; by: number } | null; // where he marches next, once his regiment has changed formation on the way or time is up
   chase: number | null; // regiment being charged
   attacking: boolean; // on foot, advancing to attack: he takes on enemies he meets on the way
   charging: boolean; // running at the enemy with bayonet, lance or sword
@@ -279,7 +280,7 @@ export function addRegiment(
     side, type, role, regiment: id, banner, x, z, heading,
     height: role === 'gun' ? 1 : 0.91 + battle.random() * 0.18,
     pace: role === 'gun' ? 1 : 0.88 + battle.random() * 0.24,
-    hp: role === 'leader' ? LEADER_HP : STATS[type].hp, formation: 'line', rank: 0, goal: null, chase: null, attacking: false, charging: false, route: null, arriving: false, through: null, momentum: 0, serves: null, task: null,
+    hp: role === 'leader' ? LEADER_HP : STATS[type].hp, formation: 'line', rank: 0, goal: null, onward: null, chase: null, attacking: false, charging: false, route: null, arriving: false, through: null, momentum: 0, serves: null, task: null,
     drill: 'march', wanted: 'march', stageLeft: 0, fireIn: null, atWill: false,
     loaded: true, reloadLeft: 0, strikeLeft: 0, striking: 0, post: null, glance: 0, stumble: 0, fatigue: 0, heard: null,
   }));
@@ -327,12 +328,15 @@ export function command(battle: Battle, side: Side, ids: number[], order: Comman
     // Everyone selected joins one line, whatever regiment he belongs to.
     const enemy = nearestSeen(battle, side, middle(men));
     const heading = enemy ? headingTo(middle(men), enemy) : averageHeading(men);
+    if (reformOnTheMarch(battle, men, (at, way) => formLine(men, at, way))) return;
     release(men);
     formLine(men, middle(men), heading);
   } else if (order.kind === 'form') {
     for (const group of byRegiment(men)) {
       const enemy = nearestSeen(battle, side, middle(group));
       const heading = enemy ? headingTo(middle(group), enemy) : group[0].heading;
+      // A square is formed where they stand: it is for when horsemen are nearly there.
+      if (order.formation !== 'square' && reformOnTheMarch(battle, group, (at, way) => arrange(group, at, way, order.formation))) continue;
       release(group);
       arrange(group, middle(group), heading, order.formation);
     }
@@ -347,8 +351,34 @@ export function command(battle: Battle, side: Side, ids: number[], order: Comman
   }
 }
 
+/** Marching men change formation a few steps ahead, then carry on to where they were going. False if they weren't going anywhere. */
+const REFORM = { foot: 8, mounted: 16, patience: 14, together: 0.8 };
+function reformOnTheMarch(battle: Battle, men: Soldier[], form: (at: Point, heading: number) => void): boolean {
+  const bound = men.flatMap((s) => { const goal = s.onward?.goal ?? s.goal; return goal && s.chase === null ? [{ s, goal }] : []; });
+  const leading = men.filter((s) => s.role !== 'crew' && s.role !== 'guard'); // the others go wherever their gun or their general does
+  if (!bound.length || bound.length < leading.length / 3) return false;
+  const here = middle(bound.map(({ s }) => s)), there = middle(bound.map(({ goal }) => goal)), left = distance(here, there);
+  if (left < 4) return false;
+  const heading = Math.atan2(bound.reduce((sum, { goal }) => sum + Math.sin(goal.heading), 0), bound.reduce((sum, { goal }) => sum + Math.cos(goal.heading), 0));
+  const attacking = men.filter((s) => s.attacking), steps = isMounted(men[0].type) ? REFORM.mounted : REFORM.foot;
+  release(men);
+  for (const s of attacking) s.attacking = true;
+  if (left < steps * 1.5) { form(there, heading); return true; }
+  const share = steps / left, near = { x: here.x + (there.x - here.x) * share, z: here.z + (there.z - here.z) * share };
+  form(near, heading);
+  for (const s of men) if (s.goal) s.onward = { goal: { ...clampToMap({ x: s.goal.x + there.x - near.x, z: s.goal.z + there.z - near.z }), heading: s.goal.heading }, by: battle.time + REFORM.patience };
+  return true;
+}
+/** Sends each regiment on its way again once most of its men have found their places. */
+function marchOn(battle: Battle) {
+  for (const group of byRegiment(battle.soldiers.filter((s) => s.onward))) {
+    if (group.filter((s) => !s.goal).length < group.length * REFORM.together && battle.time < group[0].onward!.by) continue;
+    for (const s of group) { s.goal = s.onward!.goal; s.onward = null; }
+  }
+}
+
 /** What an order can change about a man. */
-const ORDERED = ['goal', 'chase', 'attacking', 'charging', 'through', 'momentum', 'serves', 'heading', 'formation', 'rank', 'drill', 'wanted', 'fireIn', 'atWill', 'reloadLeft'] as const;
+const ORDERED = ['goal', 'onward', 'chase', 'attacking', 'charging', 'through', 'momentum', 'serves', 'heading', 'formation', 'rank', 'drill', 'wanted', 'fireIn', 'atWill', 'reloadLeft'] as const;
 /** Seconds until men act on an order: it spreads outward from the flag, everyone has his own reflexes, and a few are half asleep. */
 const REACTION = { least: 0.05, perMeter: 0.025, farthest: 0.5, reflexes: 0.4, dozing: 0.07, dozes: 0.6 };
 
@@ -395,6 +425,7 @@ function drill(battle: Battle, men: Soldier[], step: 'ready' | 'aim' | 'fire' | 
       const enemy = nearestSeen(battle, group[0].side, middle(group));
       for (const s of group) {
         s.goal = null;
+        s.onward = null;
         s.wanted = 'ready';
         s.fireIn = null;
         s.atWill = false; // you are giving the orders now
@@ -406,6 +437,7 @@ function drill(battle: Battle, men: Soldier[], step: 'ready' | 'aim' | 'fire' | 
     for (const s of men) {
       if (s.loaded || s.reloadLeft > 0) continue;
       s.goal = null;
+      s.onward = null;
       s.wanted = 'ready';
       s.reloadLeft = loadingTime(battle, s);
     }
@@ -420,7 +452,7 @@ const offsetFrom = (target: Point, s: Point, center: Point) => ({ x: target.x + 
 
 function release(men: Soldier[]) {
   for (const s of men) {
-    s.goal = null; s.chase = null; s.attacking = false; s.charging = false; s.through = null; s.momentum = 0; s.wanted = 'march'; s.drill = 'march'; s.fireIn = null;
+    s.goal = null; s.onward = null; s.chase = null; s.attacking = false; s.charging = false; s.through = null; s.momentum = 0; s.wanted = 'march'; s.drill = 'march'; s.fireIn = null;
   }
 }
 
@@ -608,6 +640,7 @@ export function step(battle: Battle, dt: number): Events {
 
   updateMorale(battle, dt, playingBands(battle));
   attend(battle, false);
+  marchOn(battle);
   const targets = enemiesByRegiment(battle);
   const bands = playingBands(battle);
   const flagSeekers = sendForFlags(battle);
