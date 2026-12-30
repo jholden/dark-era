@@ -278,7 +278,8 @@ export function addRegiment(
   const men = roles.map((role): Soldier => ({
     id: battle.soldiers.reduce((max, s) => Math.max(max, s.id), 0) + 1,
     side, type, role, regiment: id, banner, x, z, heading,
-    height: role === 'gun' ? 1 : 0.91 + battle.random() * 0.18,
+    height: role === 'gun' || role === 'crew' ? 1 : // gunners all fit their gun
+      0.91 + battle.random() * 0.18,
     pace: role === 'gun' ? 1 : 0.88 + battle.random() * 0.24,
     hp: role === 'leader' ? LEADER_HP : STATS[type].hp, formation: 'line', rank: 0, goal: null, onward: null, chase: null, attacking: false, charging: false, route: null, arriving: false, through: null, momentum: 0, serves: null, task: null,
     drill: 'march', wanted: 'march', stageLeft: 0, fireIn: null, atWill: false,
@@ -988,19 +989,21 @@ function attend(battle: Battle, instantly: boolean) {
   }
 }
 /** Where each of a gun's crew works, sideways and ahead of it, and which way he turns from the way it points. */
-interface Work { place: [number, number]; turn: number; task: NonNullable<Soldier['task']> }
+export interface Work { place: [number, number]; turn: number; task: NonNullable<Soldier['task']> }
 const IN = Math.PI / 2;
 const STANDING_BY: Work[] = [
   { place: [-1.12, 0], turn: IN, task: 'wheel' }, { place: [1.12, 0], turn: -IN, task: 'wheel' },
-  { place: [-0.78, -1.15], turn: IN, task: 'trail' }, { place: [0.78, -1.15], turn: -IN, task: 'trail' },
+  { place: [-0.64, -1.15], turn: IN, task: 'trail' }, { place: [0.64, -1.15], turn: -IN, task: 'trail' },
 ];
 /** One man rams the charge down the muzzle while the others steady the gun. */
 const LOADING: Work[] = [{ place: [-0.2, 2.5], turn: Math.PI, task: 'ram' }, ...STANDING_BY.slice(1)];
-/** Two men push at the wheels and two lift the trail. They stand a little close, because they lag a step behind. */
+/** Two men push at the wheels and two lift the bar across the trail. */
 const HAULING: Work[] = [
-  { place: [-0.62, -0.98], turn: 0, task: 'haul' }, { place: [0.62, -0.98], turn: 0, task: 'haul' },
-  { place: [-0.27, -2.08], turn: 0, task: 'lift' }, { place: [0.27, -2.08], turn: 0, task: 'lift' },
+  { place: [-0.62, -0.95], turn: 0, task: 'haul' }, { place: [0.62, -0.95], turn: 0, task: 'haul' },
+  { place: [-0.33, -2.05], turn: 0, task: 'lift' }, { place: [0.33, -2.05], turn: 0, task: 'lift' },
 ];
+/** Every place around a gun where somebody has his hands on it. */
+export const GUN_WORK: readonly Work[] = [...STANDING_BY, LOADING[0], ...HAULING];
 /** Anyone more than four waits nearby. */
 const SPARE_HANDS = [[-2.4, -1], [2.4, -1], [-2.4, -2.6], [2.4, -2.6]];
 /** Sideways and ahead. The last guard's place is the banner's. */

@@ -128,8 +128,8 @@ function outfitFor(nation: Nation, kind: FigureKind, look: number): Outfit {
   return { ...base, hair: 5 };
 }
 
-/** What the hands do in each pose. `elbow` is which way the right one points, if not down and back. `firing` puts his finger on the trigger. `thumbBack` turns the right thumb toward him instead of along the weapon. `twist` turns his chest so the left shoulder comes forward. `drop` lowers the whole man onto bent knees. `unfixed` has the bayonet back in its scabbard. `cartridge` is which way the one in his right hand points. `rod` is how far along the musket its ramrod starts. A long tool runs from `butt` in direction `along`; hands grip it. */
-interface Hold { butt: V3; along: V3; right: number | V3; left: number | V3; elbow?: V3; firing?: boolean; thumbBack?: boolean; lean?: number; twist?: number; tilt?: V3; rod?: number; drop?: number; unfixed?: boolean; cartridge?: V3 }
+/** What the hands do in each pose. `elbow` is which way the right one points, if not down and back. `firing` puts his finger on the trigger. `clasp` closes both hands on something that runs from side to side. A `slung` tool is strapped to his back. `thumbBack` turns the right thumb toward him instead of along the weapon. `twist` turns his chest so the left shoulder comes forward. `drop` lowers the whole man onto bent knees. `unfixed` has the bayonet back in its scabbard. `cartridge` is which way the one in his right hand points. `rod` is how far along the musket its ramrod starts. A long tool runs from `butt` in direction `along`; hands grip it. */
+interface Hold { butt: V3; along: V3; right: number | V3; left: number | V3; elbow?: V3; firing?: boolean; thumbBack?: boolean; clasp?: boolean; slung?: boolean; lean?: number; twist?: number; tilt?: V3; rod?: number; drop?: number; unfixed?: boolean; cartridge?: V3 }
 /** Limp arms for each death pose, with the weapon lying close along the body. */
 function limp(weapon: Pick<Hold, 'butt' | 'along'>): Record<(typeof DEATH_POSES)[number], Hold> {
   return {
@@ -167,15 +167,20 @@ const MUSKET: PerPose<Hold> = (() => {
  * those poses serve other work here: 'ready' pushes a wheel, 'aim' lifts the trail, 'bite' and 'kick' hold the wheel and the trail.
  */
 const RAMMER: PerPose<Hold> = (() => {
-  const back: Hold = { butt: [-0.2, 1.08, -0.6], along: [0.04, 0.02, 1], right: 0.38, left: 0.74, twist: 0.3 };
-  const slung = { butt: [-0.42, 0.42, -0.2] as V3, along: [0.5, 1, -0.02] as V3 };
+  // Loading, he stands in front of the muzzle and a little to one side. The rod lies exactly along the bore, and only slides.
+  const inBore = (z: number, right: number, left: number): Hold => ({ butt: [-0.2, 1.047 - 0.05 * (z - 1.3), z], along: [0, -0.05, 1], right, left });
+  const drawn: Hold = { ...inBore(-0.45, 0.5, 0.88), twist: 0.5 }, home: Hold = { ...inBore(0.16, 0.3, 0.48), lean: 0.24, twist: 0.5 };
+  const slung = { butt: [0.17, 0.42, -0.188] as V3, along: [-0.22, 1, 0.038] as V3, slung: true };
+  const idle: Hold = { ...slung, right: [-0.255, 0.83, 0.06], left: [0.255, 0.83, 0.06] };
+  /** Both hands on the gun, thumbs toward each other. */
+  const onGun = (apart: number, y: number, z: number, more: Partial<Hold>): Hold => ({ ...slung, clasp: true, right: [-apart, y + (more.drop ?? 0), z], left: [apart, y + (more.drop ?? 0), z], ...more });
   return {
-    ...MUSKET, march: { ...slung, right: [-0.255, 0.83, 0.06], left: [0.255, 0.83, 0.06] }, strideLeft: { ...slung, right: [-0.255, 0.83, 0.06], left: [0.255, 0.83, 0.06] }, strideRight: { ...slung, right: [-0.255, 0.83, 0.06], left: [0.255, 0.83, 0.06] },
-    ready: { ...slung, right: [-0.1, 0.98, 0.6], left: [0.1, 0.98, 0.6], lean: 0.3 },
-    aim: { ...slung, right: [-0.12, 0.92, 0.5], left: [0.12, 0.92, 0.5], lean: 0.32, drop: 0.24 },
-    bite: { ...slung, right: [-0.2, 1.3, 0.48], left: [0.2, 1.3, 0.48], lean: 0.06 },
-    kick: { ...slung, right: [-0.13, 0.88, 0.52], left: [0.13, 0.88, 0.52], lean: 0.3, drop: 0.22 },
-    reload: back, ramUp: back, ramDown: { ...back, butt: [-0.2, 1.04, -0.26], lean: 0.16, twist: 0.5 },
+    ...MUSKET, march: idle, strideLeft: idle, strideRight: idle,
+    ready: { ...slung, clasp: true, right: [-0.02, 0.975, 0.44], left: [0.02, 1.214, 0.614], lean: 0.3 }, // one hand above the other on the rim
+    aim: onGun(0.11, 0.606, 0.418, { lean: 0.32, drop: 0.3 }),
+    bite: onGun(0.2, 1.383, 0.5, { lean: 0.06 }),
+    kick: onGun(0.07, 0.56, 0.5, { lean: 0.3, drop: 0.3 }),
+    reload: drawn, ramUp: drawn, ramDown: home,
   };
 })();
 /** A flag bearer never drills with a musket, so those poses tip his pole instead: left, right, forward and back. */
@@ -437,6 +442,10 @@ function twistBody(g: THREE.BufferGeometry, twist: number) {
     v.fromBufferAttribute(normal, i).applyAxisAngle(up, angle); normal.setXYZ(i, v.x, v.y, v.z);
   }
 }
+/** Bends the upper body forward from the hips. */
+function leanBody(g: THREE.BufferGeometry, lean: number) {
+  if (lean) g.translate(0, -0.9, 0).rotateX(lean * 1.5).translate(0, 0.9, 0);
+}
 function shoulderFor(side: 1 | -1, { lean = 0, twist = 0 }: Hold): V3 {
   return [side * 0.205 * Math.cos(twist), 1.41, side * 0.205 * Math.sin(twist) + lean * 0.7];
 }
@@ -525,13 +534,13 @@ function upperBody(u: Outfit, hold: Hold, still: Trunk): THREE.BufferGeometry[] 
   const torso = still.torso.map((g) => g.clone()), head = still.head.map((g) => g.clone());
   for (const g of head) g.translate(...tilt);
   if (hold.twist) for (const g of torso) twistBody(g, hold.twist);
-  if (lean) for (const g of [...torso, ...head]) g.translate(0, -0.9, 0).rotateX(lean * 1.5).translate(0, 0.9, 0);
+  for (const g of [...torso, ...head]) leanBody(g, lean);
 
   const arm = (side: 1 | -1, held: V3) => {
     const shoulder = shoulderFor(side, hold);
     const armor = u.armor ? 0.03 : 0;
     // A first guess at the elbow settles how the hand turns. Then the forearm is aimed at the heel of that hand, where the wrist joins it.
-    const grasp = graspOf(vec(held).sub(vec(elbowFor(side, shoulder, held, hold, armor))), vec(hold.along).multiplyScalar(hold.thumbBack && side < 0 ? -1 : 1), side, typeof (side < 0 ? hold.right : hold.left) === 'number');
+    const grasp = graspOf(vec(held).sub(vec(elbowFor(side, shoulder, held, hold, armor))), hold.clasp ? vec([-side, 0, 0]) : vec(hold.along).multiplyScalar(hold.thumbBack && side < 0 ? -1 : 1), side, hold.clasp || typeof (side < 0 ? hold.right : hold.left) === 'number');
     const hand = grasp.level ? onHand(held, grasp, -0.0036, 0.0048, 0) : held; // low enough for the thumb to press on the wood
     const joint = onHand(hand, grasp, 0, -0.056, 0.019);
     const elbow = elbowFor(side, shoulder, joint, hold, armor);
@@ -1107,6 +1116,7 @@ export function sculptFigure(nation: Nation, kind: FigureKind, look = 0): THREE.
       hold = { ...hold, butt: lips, left: moved(hold.left), right: moved(hold.right) };
     }
     const tool = isMusician(kind) ? instrument(kind, hold, nation) : flag ? flagPole(hold, nation) : kind === 'lancers' ? lance(hold) : isRider(kind) ? saber(hold) : kind === 'crew' ? rammer(hold) : musket(hold);
+    if (hold.slung) for (const g of tool) leanBody(g, hold.lean ?? 0);
     // A man without a pose of his own stands as he does to reload.
     const feet = kind === 'infantryFlag' && !isDead(pose) && !pose.startsWith('stride') ? FEET.march : (kind === 'crew' && CREW_FEET[pose]) || (holds[pose] && FEET[pose]) || FEET.reload;
     // Only a charge makes the cape stream: strides are added on top of other poses, so they must not move it.
@@ -1155,5 +1165,6 @@ export function sculptGun(nation: Nation): THREE.BufferGeometry {
     ...[-1, 1].map((s) => limb([[s * 0.21, 0.9, 0.35], [s * 0.2, 0.84, -0.2], [s * 0.14, 0.5, -1.0], [s * 0.09, 0.14, -1.85]], [0.07, 0.1, 0.085, 0.07], paintwork, { rings: 12, flatten: 0.6 })),
     limb([[-0.13, 0.42, -1.2], [0.13, 0.42, -1.2]], [0.04, 0.04], IRON, { rings: 2 }),
     hoop([0, 0.16, -1.95], 0.08, 0.02, IRON),
+    limb([[-0.54, 0.27, -1.72], [0.54, 0.27, -1.72]], [0.024, 0.024], WOOD, { sides: 8, rings: 3 }), // the bar that lifts the trail
   ]);
 }

@@ -9,7 +9,7 @@ import { MAP } from './map';
 import { POSES, type Nation, type Pose, type Recruit, type Sighting } from './protocol';
 import { withDetail } from './shapes';
 import { simplified } from './simplify';
-import { MUSICIANS, SLOT_TYPES, isMounted, isMusketeer, type Side, type UnitType } from './sim';
+import { GUN_WORK, MUSICIANS, SLOT_TYPES, isMounted, isMusketeer, type Side, type UnitType, type Work } from './sim';
 
 const CAPACITY = 210; // men who share one look
 const FEW = 110;
@@ -37,7 +37,7 @@ const LEVELED = [AIM, KICK, KNEEL, KNEEL_AIM, poseSlot('strike'), poseSlot('char
 const HALFWAY = 0.2;
 /** Crewmen at work borrow poses of the musket drill, which they never do themselves. See RAMMER in figures.ts. */
 const CREW_WORK: Partial<Record<Pose, number>> = { haul: READY, lift: AIM, wheel: BITE, trail: KICK };
-const HANDS_ON_GUN: Pose[] = ['wheel', 'trail'];
+const HANDS_ON_GUN: Partial<Record<Pose, Work['task']>> = { wheel: 'wheel', trail: 'trail', haul: 'haul', lift: 'lift', reload: 'ram' };
 const POUR_AT = 0.75, RAM_AT = 1.4, RAM_STROKE = 0.62;
 const HAIR_COLORS = [0x1c1512, 0x3a2416, 0x5a3a20, 0x8a5a2c, 0xa8803f, 0x8c3f1c, 0x77706a].map((c) => new THREE.Color(c));
 const SKIN_TONES = [1.06, 1, 0.97, 0.9, 0.82, 1.03, 0.62];
@@ -67,6 +67,7 @@ export interface Figure {
   runaway: Runaway | null; // his horse, if it galloped off without him
   settled: boolean;
   recoil: number; // a gun rolling back
+  grip: number; // from 0 to 1, how firmly a crewman has taken hold of his gun
   rolled: number; // how far a gun has rolled forward
   loading: number; // seconds since he began to reload
   lifted: number; // from 0 to 1, how far the crew has a gun's trail off the ground
@@ -279,7 +280,7 @@ export class Army {
       recruit, nation, squad, slot: -1, mix, flag, x: NaN, y: 0, z: 0, heading: 0, toX: 0, toZ: 0, toHeading: 0, pose: 'march',
       routing: false, atWill: false, kneeling: false, covering: false, visible: false, weights: new Float32Array(BLENDED),
       horse: squad.horse && { weights: new Float32Array(HORSE_WEIGHTS), motion: { cycle: (recruit.id * 0.37) % 1, rise: 0, pitch: 0 } }, flagTurn: NaN, stride: recruit.id * 1.7, speed: 0,
-      deadFor: null, fall: null, horseAt: null, settled: false, recoil: 0, rolled: 0, loading: 0, lifted: 0, kick: 0, ducking: 0, bow: 0, runaway: null,
+      deadFor: null, fall: null, horseAt: null, settled: false, recoil: 0, grip: 0, rolled: 0, loading: 0, lifted: 0, kick: 0, ducking: 0, bow: 0, runaway: null,
     });
   }
 
@@ -373,7 +374,7 @@ export class Army {
     for (const model of this.models()) model.mesh.geometry = model[detail];
     for (const squad of this.squads.values()) squad.drawn = [];
     let rings = 0, shaded = 0;
-    this.guns = [...this.figures.values()].filter((f) => f.recruit.role === 'gun' && f.recoil > 0.01);
+    this.guns = [...this.figures.values()].filter((f) => f.recruit.role === 'gun' && f.deadFor === null);
     for (const f of this.figures.values()) {
       if (!f.settled) this.move(f, dt);
       const shown = f.visible && !Number.isNaN(f.x) && (!view || inView(view, f));
@@ -435,6 +436,7 @@ export class Army {
     const cheer = cheers ? Math.sin(wind.time.value * 6.5 + f.recruit.id * 1.9) : 0; // each man in his own time
     if (cheers && !f.horse) f.y += Math.max(0, cheer) * 0.14;
     f.recoil *= Math.exp(-dt * 1.5); // the crew rolls it slowly back into place
+    if (f.recruit.role === 'crew') f.grip = HANDS_ON_GUN[f.pose] ? f.grip + (1 - f.grip) * (1 - Math.exp(-dt * 7)) : 0;
     f.kick = Math.max(0, f.kick - dt);
     f.ducking = Math.max(0, f.ducking - dt);
     f.bow += ((f.pose === 'stumble' ? TRIPPED_BOW : f.ducking > 0 ? FLINCH.bow : 0) - f.bow) * (1 - Math.exp(-dt * 11));
@@ -494,11 +496,8 @@ export class Army {
     const size = f.recruit.height;
     turn.setFromAxisAngle(UP, f.heading);
     position.set(f.x, f.y, f.z);
-    const gun = f.recoil > 0.01 ? f : HANDS_ON_GUN.includes(f.pose) && f.deadFor === null ? this.gunBeside(f) : null;
-    if (gun && gun.recoil > 0.01) { // the men at its wheels and trail go back with it
-      position.x -= Math.sin(gun.heading) * gun.recoil;
-      position.z -= Math.cos(gun.heading) * gun.recoil;
-    }
+    if (f.recoil > 0.01) { position.x -= Math.sin(f.heading) * f.recoil; position.z -= Math.cos(f.heading) * f.recoil; }
+    if (f.grip > 0.01 && f.deadFor === null) this.holdOntoGun(f);
     let fallen = 0;
     if (f.deadFor === null) {
       const moving = Math.min(1, f.speed / 1.5);
@@ -526,6 +525,19 @@ export class Army {
     setPose(mesh, f.slot, f.weights);
     if (horse) setPose(horse.mesh, f.slot, f.horse!.weights);
     if (f.flag) this.placeFlag(f, f.flag, size, fallen);
+  }
+
+  /** Puts a crewman exactly where his hands meet the gun as it is drawn right now, also while it rolls or kicks back. */
+  private holdOntoGun(f: Figure) {
+    const gun = this.gunBeside(f), task = HANDS_ON_GUN[f.pose];
+    if (!gun || !task) return;
+    const sin = Math.sin(gun.heading), cos = Math.cos(gun.heading), beside = (f.x - gun.x) * cos - (f.z - gun.z) * sin;
+    const work = GUN_WORK.filter((w) => w.task === task).reduce((a, b) => (Math.abs(b.place[0] - beside) < Math.abs(a.place[0] - beside) ? b : a));
+    const [side, forward] = work.place, ahead = forward - gun.recoil, off = gun.heading + work.turn - f.heading;
+    position.x += (gun.x + sin * ahead + cos * side - f.x) * f.grip;
+    position.z += (gun.z + cos * ahead - sin * side - f.z) * f.grip;
+    position.y += THREE.MathUtils.clamp(gun.y - f.y, -0.15, 0.15) * f.grip; // on a slope he stretches or stoops a little
+    turn.setFromAxisAngle(UP, f.heading + Math.atan2(Math.sin(off), Math.cos(off)) * f.grip);
   }
 
   /** Wheels turn as far as the gun rolls, also when it kicks back. */
