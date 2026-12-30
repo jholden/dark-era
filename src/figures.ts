@@ -489,7 +489,7 @@ function trunk(u: Outfit, nation: Nation, pack: boolean, streaming: boolean, fea
   ];
   const head = [
     ...face(features),
-    ...hair(u.hair, features),
+    ...hair(u.hair, features).map(tuckHair),
     ...hatOf(u, nation, features),
   ];
   for (const g of head) stretchHead(g, features);
@@ -583,6 +583,16 @@ function stretchHead(g: THREE.BufferGeometry, f: Features) {
     // The whole head rises with a long face, so that every chin clears the collar.
     position.setY(i, position.getY(i) - below * (f.long - 1) + (f.long - 1) * 0.17);
   }
+}
+/** Presses hair against the head where it goes up into a hat, and lets it hang freely below. */
+function tuckHair(g: THREE.BufferGeometry): THREE.BufferGeometry {
+  const position = g.attributes.position;
+  for (let i = 0; i < position.count; i++) {
+    const x = position.getX(i), z = position.getZ(i), out = Math.hypot(x, z), room = 0.097 + 0.06 * THREE.MathUtils.smoothstep(1.682 - position.getY(i), 0, 0.06);
+    if (out > room) { position.setX(i, (x * room) / out); position.setZ(i, (z * room) / out); }
+  }
+  g.computeVertexNormals();
+  return g;
 }
 /** The point on the front of the face at this width and height, `off` meters clear of the skin. */
 function onFace(f: Features, x: number, y: number, off: number): V3 {
