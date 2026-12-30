@@ -338,8 +338,7 @@ function upperBody(u: Outfit, hold: Hold, nation: Nation, pack: boolean, streami
     ...[-1, 1].flatMap((s) => [
       limb([[s * 0.075, 0.95, -0.085], [s * 0.095, 0.76, -0.125], [s * 0.085, 0.58, -0.135]], [0.075, 0.07, 0.035], u.coat, { flatten: 0.42 }),
       limb([[s * 0.04, 0.78, -0.15], [s * 0.055, 0.6, -0.158]], [0.022, 0.028], u.trim, { sides: 6, rings: 3, flatten: 0.4 }),
-      ball([s * 0.215, 1.435, 0], u.fringed ? [0.092, 0.042, 0.084] : [0.078, 0.034, 0.07], u.trim, 8),
-      ...(u.fringed ? [turned([[0.1, 1.355], [0.098, 1.41], [0.08, 1.43]], u.trim, { sides: 10 }).translate(s * 0.215, 0, 0)] : []),
+      ...(u.fringed ? epaulette(s, u.trim) : [ball([s * 0.205, 1.447, 0], [0.075, 0.024, 0.05], u.trim, 8)]),
     ]),
     pad([-0.175, 0.87, -0.09], [0.085, 0.13, 0.17], DARK), // cartridge box
     // A veteran's short sword at the hip.
@@ -379,6 +378,19 @@ function upperBody(u: Outfit, hold: Hold, nation: Nation, pack: boolean, streami
     ];
   };
   return [...torso, ...head, ...arm(-1, grip(hold, hold.right)), ...arm(1, grip(hold, hold.left))];
+}
+
+/** A padded shoulder board with a rolled edge, and a fringe of woolen strands hanging from it. */
+function epaulette(s: number, color: number): THREE.BufferGeometry[] {
+  const x = s * 0.222, dark = new THREE.Color(color).multiplyScalar(0.62).getHex();
+  const rim = (a: number, r: number, y: number): V3 => [x + s * Math.cos(a) * r, y, Math.sin(a) * r * 0.92];
+  const strands = isDetailed() ? 17 : 0;
+  return [
+    limb([[s * 0.12, 1.478, 0], [s * 0.2, 1.462, 0], [s * 0.262, 1.438, 0]], [0.03, 0.05, 0.062], color, { sides: 10, rings: 6, flatten: 1 }).translate(0, -1.462, 0).scale(1, 0.34, 1).translate(0, 1.462, 0),
+    limb(Array.from({ length: 9 }, (_, i) => rim(-2 + i * 0.5, 0.074, 1.436)), Array(9).fill(0.0125), color, { sides: 6, rings: 14 }),
+    ...(strands ? Array.from({ length: strands }, (_, i) => { const a = -2 + (i / (strands - 1)) * 4; return limb([rim(a, 0.077, 1.43), rim(a, 0.087, 1.39), rim(a, 0.088, 1.352)], [0.0085, 0.0085, 0.0075], i % 2 ? dark : color, { sides: 5, rings: 3 }); })
+      : [turned([[0.088, 1.355], [0.086, 1.41], [0.074, 1.432]], color, { sides: 10 }).translate(x, 0, 0)]),
+  ];
 }
 
 /** How far the front of the coat stands out at a given height, for sewing buttons onto. */
