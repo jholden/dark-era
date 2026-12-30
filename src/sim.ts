@@ -134,10 +134,14 @@ export const BAND_REACH = 24;
 const BAND_LEAST_MEN = 3; // fewer than this can't keep playing
 const BAND_MARCH = 1.2; // marching speed on foot
 const BAND_STEADY = 0.6; // share of the usual morale lost when a man falls
+const VETERAN_NERVE = 0.6; // and of what anything costs mercenaries, who have seen it all before
+const nerve = (r: { type: UnitType }) => (r.type === 'mercenaries' ? VETERAN_NERVE : 1);
 const BAND_RECOVERY = 2; // how much faster morale returns
 const BAND_CHEER = 0.8; // morale gained each second, even in the thick of it
 /** Morale lost when a flag bearer falls: by his own legion, and by every other. */
 const FLAG_LOST = { own: 35, others: 7 };
+/** Mercenaries know how to hide in the woods: they are seen from this share of the usual distance, but never less than `least`, until they charge, or for a while after they shoot. */
+const HIDING = { share: 0.5, least: 0.3, shown: 4 };
 const FLASH_SEEN = 1.5; // seconds that a shot at night gives a man away
 const TRIUMPH = 55; // morale shared out when an enemy falls to a legion of one man, and less for larger ones
 const GUNS_PER_BATTERY = 2;
@@ -787,11 +791,11 @@ export function step(battle: Battle, dt: number): Events {
     const legion = battle.regiments.get(s.regiment)!;
     if (s.role === 'flag' && !legion.lostFlag) { // only the first time comes as a shock
       legion.lostFlag = true;
-      for (const r of battle.regiments.values()) if (r.side === s.side && r.type !== 'general') r.morale -= r.id === s.regiment ? FLAG_LOST.own : FLAG_LOST.others;
+      for (const r of battle.regiments.values()) if (r.side === s.side && r.type !== 'general') r.morale -= (r.id === s.regiment ? FLAG_LOST.own : FLAG_LOST.others) * nerve(r);
     }
     if (s.role === 'flag') battle.fallenFlags.push({ x: s.x, z: s.z, from: s.id, regiment: s.regiment, at: battle.time + FLAG_RAISED.notice });
     if (legion.type === 'general') continue; // his guards never run
-    legion.morale -= (145 / legion.size) * (hearsBand(s, bands) ? BAND_STEADY : 1);
+    legion.morale -= (145 / legion.size) * nerve(legion) * (hearsBand(s, bands) ? BAND_STEADY : 1);
     legion.calmFor = 0;
     hearten(battle, s);
   }
@@ -1058,7 +1062,7 @@ function breakThrough(battle: Battle, s: Soldier, to: NonNullable<Soldier['throu
     if (e.side === s.side || e.role === 'gun' || isMounted(e.type) || e.stumble > 0) continue;
     if (holdsSquare(e)) { s.through = null; s.momentum = 0; return; }
     e.stumble = STUMBLE.down + STUMBLE.catchUp;
-    battle.regiments.get(e.regiment)!.morale -= SHOCK.dread;
+    battle.regiments.get(e.regiment)!.morale -= SHOCK.dread * nerve(e);
   }
   if (walk(battle, s, to, dt, CHARGE_SPEED.horse * gallop(s)) || battle.time > to.until) {
     s.through = null;
@@ -1369,9 +1373,11 @@ function updateSight(battle: Battle) {
     const known = new Map<string, boolean>(); // looking through smoke takes time, so men who stand together are looked at once
     battle.seen[side] = new Set(battle.soldiers.filter((s) => {
       if (s.side === side) return false;
-      const lit = battle.night && battle.time - s.firedAt < FLASH_SEEN, look = () => ground.isSeen(s, observers, lit ? byDay : clear, smoke);
+      const quiet = battle.time - s.firedAt, light = battle.night && quiet < FLASH_SEEN ? byDay : clear;
+      const hides = s.type === 'mercenaries' && !s.charging && quiet > HIDING.shown && ground.inWoods(s);
+      const plain = hides ? Math.max(HIDING.least, light * HIDING.share) : light, look = () => ground.isSeen(s, observers, plain, smoke); // `plain`: how easily he is seen
       if (!smoke.length) return look();
-      const spot = `${Math.round(s.x / 2)},${Math.round(s.z / 2)},${lit}`;
+      const spot = `${Math.round(s.x / 2)},${Math.round(s.z / 2)},${plain}`;
       if (!known.has(spot)) known.set(spot, look());
       return known.get(spot);
     }).map((s) => s.id));
