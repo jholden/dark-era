@@ -116,7 +116,7 @@ export const DRILL_SECONDS = 0.7; // to go from marching to ready, and from read
 // Distances are in map units (a man is about 1.8 tall), speeds in units per second.
 export const STATS = {
   infantry: { men: 24, hp: 1, speed: 2.4, range: 28, minRange: 0, reload: RELOAD_SECONDS, spacing: 0.95, reach: 1.7, strike: 1.4 },
-  mercenaries: { men: 12, hp: 2, speed: 2.9, range: 28, minRange: 0, reload: 3, spacing: 1.05, reach: 1.8, strike: 1.1 },
+  mercenaries: { men: 12, hp: 2, speed: 2.9, range: 28, minRange: 0, reload: 2.4, spacing: 1.05, reach: 1.8, strike: 1.1 },
   riflemen: { men: 16, hp: 1, speed: 2.6, range: 42, minRange: 0, reload: 6.5, spacing: 0.95, reach: 1.6, strike: 1.5 },
   sabers: { men: 12, hp: 2, speed: 6.5, range: 0, minRange: 0, reload: 0, spacing: 2.1, reach: 2.4, strike: 0.9 },
   lancers: { men: 12, hp: 2, speed: 6.8, range: 0, minRange: 0, reload: 0, spacing: 2.1, reach: 3.4, strike: 1.5 },
