@@ -5,7 +5,7 @@ import { Army, type Blow, type Detail, type Figure } from './army';
 import { blow, turnWind } from './flags';
 import { FogOfWar } from './fog';
 import { Glow } from './glow';
-import { buildLandscape, drawTrees, groundHeight, letFall, scar, setGround, type Landscape } from './landscape';
+import { buildLandscape, drawTrees, groundHeight, letFall, driftFalling, scar, setGround, type Landscape } from './landscape';
 import { lightOf, type Light } from './light';
 import { buildMist } from './mist';
 import type { MapId } from './battlefields';
@@ -88,6 +88,7 @@ export class Field {
   private frames = { count: 0, seconds: 0 };
   private zoomGoal = 30;
   private nextHearth = 0;
+  private wasOver = new THREE.Vector3(); // the middle of the view a frame ago
   private lookout: Side | 'everywhere' | null = null; // whose view the fog should show, if it needs redoing
 
   constructor(canvas: HTMLCanvasElement, map: MapId) {
@@ -459,10 +460,10 @@ export class Field {
     const detail = this.detail();
     if (detail !== this.treesDrawn) { this.treesDrawn = detail; drawTrees(this.landscape, detail === 'lowFar' ? 'distant' : 'near'); }
     this.army.animate(pace, this.scenic ? NOBODY : selected, detail, this.scenic ? null : this.side, this.view.setFromProjectionMatrix(this.sight.multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse)));
-    const { focus, box, pixels } = this.landscape.falling.material.uniforms;
-    focus.value.set(this.focus.x + sin * this.zoom * 0.35, height + this.zoom * 0.25, this.focus.z + cos * this.zoom * 0.35);
-    box.value = Math.max(16, this.zoom * 1.3);
-    pixels.value = this.renderer.domElement.height;
+    const { falling } = this.landscape, over = new THREE.Vector3(this.focus.x, height, this.focus.z);
+    driftFalling(falling, new THREE.Vector3(over.x + sin * this.zoom * 0.35, height + this.zoom * 0.25, over.z + cos * this.zoom * 0.35), over.clone().sub(this.wasOver), Math.max(16, this.zoom * 1.3), this.storm.now, pace);
+    this.wasOver = over;
+    falling.material.uniforms.pixels.value = this.renderer.domElement.height;
     if (this.clock > this.nextHearth) {
       this.nextHearth = this.clock + HEARTH_EVERY;
       for (const at of this.landscape.chimneys) if (Math.hypot(at.x - this.focus.x, at.z - this.focus.z) < 25 + this.zoom * 1.3) this.smoke.chimney(at);

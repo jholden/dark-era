@@ -230,6 +230,21 @@ function buildSurface(fog: FogOfWar, ground: Ground, land: Land): THREE.Mesh {
 
 /** Rain or snow, in a box that follows the camera. */
 type Falling = (THREE.Points | THREE.LineSegments) & { material: THREE.ShaderMaterial };
+/** `moved` is how far the camera has gone and `fallen` how far the snow has, both counted in boxes, so nothing jumps when zooming makes the box larger. */
+const inBox = () => ({ focus: { value: new THREE.Vector3() }, moved: { value: new THREE.Vector3() }, fallen: { value: new THREE.Vector3() }, storm: { value: 0 }, box: { value: 60 }, pixels: { value: 800 } });
+const SNOW_FALLS = { down: 1.7, faster: 2.6, blown: 2.4, harder: 5 }; // meters a second, and how many times more a blizzard adds
+/** Keeps the rain or snow around the camera, which has moved this far since the last frame. */
+export function driftFalling({ material: { uniforms } }: Falling, at: THREE.Vector3, step: THREE.Vector3, size: number, storm: number, dt: number) {
+  const { moved, fallen } = uniforms, blown = SNOW_FALLS.blown * (1 + SNOW_FALLS.harder * storm) * dt;
+  uniforms.focus.value.copy(at);
+  uniforms.box.value = size;
+  uniforms.storm.value = storm;
+  moved.value.addScaledVector(step, -1 / size);
+  for (const axis of ['x', 'y', 'z'] as const) moved.value[axis] %= 1;
+  fallen.value.x += (wind.direction.value.x * blown) / size;
+  fallen.value.y -= (SNOW_FALLS.down * (1 + SNOW_FALLS.faster * storm) * dt) / size;
+  fallen.value.z += (wind.direction.value.y * blown) / size;
+}
 /** Lets as much fall as the weather asks for. A little snow always falls on snowy maps. */
 export function letFall(falling: Falling, storm: number) {
   const all = falling.geometry.attributes.position.count, always = falling instanceof THREE.Points ? CALM_FLAKES : 0;
@@ -245,14 +260,14 @@ function buildRain(): Falling {
   geometry.setAttribute('end', new THREE.Float32BufferAttribute(ends, 1));
   const material = new THREE.ShaderMaterial({
     transparent: true, depthWrite: false,
-    uniforms: { windTime: wind.time, windDirection: wind.direction, focus: { value: new THREE.Vector3() }, box: { value: 60 }, pixels: { value: 800 } },
+    uniforms: { windTime: wind.time, windDirection: wind.direction, ...inBox() },
     vertexShader: `
-      attribute float end; uniform float windTime; uniform vec2 windDirection; uniform vec3 focus; uniform float box; varying float vFade;
+      attribute float end; uniform float windTime; uniform vec2 windDirection; uniform vec3 focus; uniform vec3 moved; uniform float box; varying float vFade;
       void main() {
         float speed = 0.9 + fract(position.x * 7.3 + position.y * 3.1) * 0.25;
         vec3 fall = vec3(windDirection.x * 0.16, -1.0, windDirection.y * 0.16);
         // A whole number of boxes each second keeps the drops from jumping when the box grows.
-        vec3 p = (fract(position + fall * windTime * speed - focus / box) - 0.5) * box + focus;
+        vec3 p = (fract(position + fall * windTime * speed + moved) - 0.5) * box + focus;
         p -= fall * end * (0.35 + box * 0.012);
         vec4 view = viewMatrix * vec4(p, 1.0);
         gl_Position = projectionMatrix * view;
@@ -264,7 +279,7 @@ function buildRain(): Falling {
   lines.frustumCulled = false;
   return lines;
 }
-const FLAKES = 7600, CALM_FLAKES = 2600;
+const FLAKES = 15000, CALM_FLAKES = 2600;
 function buildSnowfall(): Falling {
   const random = randomFrom(3);
   const flakes = Array.from({ length: FLAKES * 3 }, () => random());
@@ -272,17 +287,16 @@ function buildSnowfall(): Falling {
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(flakes, 3));
   const material = new THREE.ShaderMaterial({
     transparent: true, depthWrite: false,
-    uniforms: { windTime: wind.time, windDrift: wind.drift, focus: { value: new THREE.Vector3() }, box: { value: 60 }, pixels: { value: 800 } },
+    uniforms: { windTime: wind.time, ...inBox() },
     vertexShader: `
-      uniform float windTime; uniform vec2 windDrift; uniform vec3 focus; uniform float box; uniform float pixels; varying float vFade;
+      uniform float windTime; uniform vec3 focus; uniform vec3 moved; uniform vec3 fallen; uniform float storm; uniform float box; uniform float pixels; varying float vFade;
       void main() {
         float own = fract(position.x * 7.3 + position.y * 3.1);
-        vec3 drift = vec3(windDrift.x * 2.4, -(1.7 + own * 1.3) * windTime, windDrift.y * 2.4);
-        drift.xz += vec2(sin(windTime * 0.9 + own * 40.0), cos(windTime * 0.7 + own * 30.0)) * 0.5;
-        vec3 p = (fract(position + (drift - focus) / box) - 0.5) * box + focus;
+        vec2 waver = vec2(sin(windTime * 0.9 + own * 40.0), cos(windTime * 0.7 + own * 30.0)) * 0.5 / box;
+        vec3 p = (fract(position + moved + fallen * vec3(1.0, 1.0 + own * 0.75, 1.0) + vec3(waver.x, 0.0, waver.y)) - 0.5) * box + focus;
         vec4 view = viewMatrix * vec4(p, 1.0);
         gl_Position = projectionMatrix * view;
-        gl_PointSize = max(1.4, (0.035 + own * 0.05) * pixels / -view.z);
+        gl_PointSize = max(1.4, (0.035 + own * 0.05) * (1.0 + 0.8 * storm) * pixels / -view.z);
         vFade = smoothstep(2.0, 6.0, -view.z);
       }`,
     fragmentShader: 'varying float vFade; void main() { gl_FragColor = vec4(1.0, 1.0, 1.0, 0.75 * vFade * smoothstep(0.5, 0.15, length(gl_PointCoord - 0.5))); }',
