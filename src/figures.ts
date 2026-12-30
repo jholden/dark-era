@@ -553,7 +553,7 @@ const PEOPLE: Features[] = [
   { wide: 0.96, long: 1.02, jaw: 1.3, chin: 1.45, cheekbone: 1.35, hollow: 0.5, nose: 1.02, broad: 0.92, hook: 0.35, brow: 1.2, gap: 0.0325, open: 0.94, mouth: 1.05, lips: 0.95, age: 0.15, iris: 0x5a6b4a },
   { wide: 1.09, long: 1.01, jaw: 1.9, chin: 0.9, cheekbone: 0.7, hollow: 0, nose: 0.98, broad: 1.45, hook: 0.1, brow: 1.45, gap: 0.0345, open: 0.84, mouth: 1.12, lips: 0.9, age: 0.75, iris: 0x4a3222 }, // heavy and broad
 ];
-const EYE_LINE = 1.665, NOSE_TOP = 1.685, noseTip = (f: Features) => 1.629 - (f.nose - 1) * 0.018;
+const EYE_LINE = 1.665, EYE_SIZE = 1.22, NOSE_TOP = 1.685, noseTip = (f: Features) => 1.629 - (f.nose - 1) * 0.018;
 /** How far the nose stands out from the face at this point. */
 function noseAt(x: number, y: number, f: Features): number {
   const tip = noseTip(f), down = (NOSE_TOP - y) / (NOSE_TOP - tip), t = THREE.MathUtils.clamp(down, 0, 1);
@@ -634,20 +634,21 @@ function face(f: Features): THREE.BufferGeometry[] {
   const eye = f.gap, depth = onFace(f, eye, EYE_LINE, 0)[2];
   if (!fine) return [...shared, limb([[0, 1.678, 0.098], [0, 1.652, 0.112], [0, noseTip(f), 0.12]], [0.0085, 0.0095, 0.0145], SKIN, { sides: 7, rings: 5 }), ...both((s) => [ball([s * eye, EYE_LINE, depth], [0.011, 0.006, 0.005], 0x2b2119, 5)])];
   const w = 0.021 * f.mouth, l = f.lips, lid = 0.0052 * f.open;
-  // Points on the eyeball's surface, for the lids to lie on.
-  const onEye = (s: number, x: number, y: number): V3 => [s * (eye + x), EYE_LINE + y, depth - 0.0062 + Math.sqrt(Math.max(0, 0.0128 ** 2 - x * x * 0.8 - y * y)) * 0.98];
+  // Points on the eyeball's surface, for the lids to lie on. `socket` is how deep its center sits.
+  const socket = depth + 0.0066 - 0.0128 * EYE_SIZE;
+  const onEye = (s: number, x: number, y: number): V3 => [s * (eye + x * EYE_SIZE), EYE_LINE + y * EYE_SIZE, socket + Math.sqrt(Math.max(0, 0.0128 ** 2 - x * x * 0.8 - y * y)) * EYE_SIZE * 0.98];
   return [
     ...shared,
     limb([onFace(f, -w, 1.5885, -0.001), onFace(f, -w * 0.4, 1.592, 0), onFace(f, 0, 1.5907, 0), onFace(f, w * 0.4, 1.592, 0), onFace(f, w, 1.5885, -0.001)], [0.0016, 0.0036 * l, 0.0038 * l, 0.0036 * l, 0.0016], LIPS, { sides: 6, rings: 8 }),
     limb([onFace(f, -w * 0.88, 1.5865, -0.001), onFace(f, 0, 1.5828, 0), onFace(f, w * 0.88, 1.5865, -0.001)], [0.0016, 0.005 * l, 0.0016], LIPS, { sides: 6, rings: 7 }),
     ...both((s) => [
       ball([s * 0.0062 * f.broad, noseTip(f) - 0.0082, onFace(f, 0.0062, noseTip(f) - 0.0082, 0)[2]], [0.0031, 0.0022, 0.0036], 0x53301f, 4), // nostril
-      ball([s * eye, EYE_LINE, depth - 0.0062], [0.0136, 0.0112, 0.0118], EYE, 8),
-      ball(onEye(s, -0.0004, 0.0004), [0.0053, 0.0055, 0.0018], f.iris, 7), ball(onEye(s, -0.0004, 0.0004).map((v, i) => (i === 2 ? v + 0.0011 : v)) as V3, [0.0025, 0.0026, 0.0011], 0x120d0a, 5),
+      ball([s * eye, EYE_LINE, socket], [0.0136 * EYE_SIZE, 0.0112 * EYE_SIZE, 0.0118 * EYE_SIZE], EYE, 8),
+      ball(onEye(s, -0.0004, 0.0004), [0.0053 * EYE_SIZE, 0.0055 * EYE_SIZE, 0.0018], f.iris, 7), ball(onEye(s, -0.0004, 0.0004).map((v, i) => (i === 2 ? v + 0.0011 : v)) as V3, [0.0025 * EYE_SIZE, 0.0026 * EYE_SIZE, 0.0011], 0x120d0a, 5),
       // Heavy upper lids, thinner lower ones.
       limb([onEye(s, -0.0135, -0.001), onEye(s, -0.006, lid * 0.95), onEye(s, 0.002, lid * 1.12), onEye(s, 0.0095, lid * 0.6), onEye(s, 0.0145, -0.0018)], [0.0024, 0.0037, 0.0042, 0.0038, 0.0024], SKIN, { sides: 6, rings: 9 }),
       limb([onEye(s, -0.0135, -0.0015), onEye(s, -0.004, -0.0062 * f.open), onEye(s, 0.005, -0.0064 * f.open), onEye(s, 0.0145, -0.002)], [0.002, 0.0026, 0.0027, 0.002], SKIN, { sides: 5, rings: 8 }),
-      limb([onFace(f, s * 0.0135, 1.6845, 0.0008), onFace(f, s * 0.03, 1.691, 0.0012), onFace(f, s * 0.052, 1.685, 0.0008)], [0.0034 * f.brow, 0.0046 * f.brow, 0.0018], HAIR, { sides: 5, rings: 7 }),
+      limb([onFace(f, s * 0.0135, 1.6865, 0.0008), onFace(f, s * 0.03, 1.6925, 0.0012), onFace(f, s * 0.053, 1.6865, 0.0008)], [0.0034 * f.brow, 0.0046 * f.brow, 0.0018], HAIR, { sides: 5, rings: 7 }),
     ]),
   ];
 }
