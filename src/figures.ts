@@ -323,6 +323,46 @@ const girth = (() => {
 })();
 /** A point on the front of the coat, `off` meters clear of it. */
 const onChest = (x: number, y: number, off: number): V3 => { const r = Math.max(girth(y), Math.abs(x) + 0.01); return [x, y, TORSO_DEPTH * Math.sqrt(r * r - x * x) + off]; };
+/** A point on the body and the direction it faces there. `around` is 0 at the front and turns toward his left. */
+function onBody(around: number, y: number, off: number): { at: V3; out: V3 } {
+  const r = girth(y) + off, x = Math.sin(around), z = Math.cos(around);
+  return { at: [x * r, y + Math.max(0, y - 1.4) * 0.3, z * (r - off) * TORSO_DEPTH + z * off], out: [x, Math.max(0, y - 1.36) * 9, z] };
+}
+/** A flat leather strap laid along a path. */
+function strap(path: { at: V3; out: V3 }[], wide: number, color: number, thick = 0.007): THREE.BufferGeometry {
+  const line = new THREE.CatmullRomCurve3(path.map((p) => vec(p.at))), facing = new THREE.CatmullRomCurve3(path.map((p) => vec(p.out)));
+  const steps = fewer(path.length * 2, 6), positions: number[] = [], index: number[] = [];
+  for (let i = 0; i <= steps; i++) {
+    const p = line.getPoint(i / steps), out = facing.getPoint(i / steps).normalize(), across = line.getTangent(i / steps).cross(out).normalize();
+    for (const [a, o] of [[-0.5, -0.5], [0.5, -0.5], [0.5, 0.3], [0.32, 0.5], [-0.32, 0.5], [-0.5, 0.3]]) positions.push(...p.clone().addScaledVector(across, a * wide).addScaledVector(out, o * thick).toArray());
+  }
+  for (let i = 0; i < steps; i++) for (let k = 0; k < 6; k++) { const a = i * 6 + k, b = i * 6 + ((k + 1) % 6); index.push(a, a + 6, b, b, a + 6, b + 6); }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  g.setIndex(index);
+  g.computeVertexNormals();
+  return paint(g, color);
+}
+/** A calfskin pack with a buckled flap, worn on two shoulder straps, with his greatcoat rolled and tied on top. */
+function knapsack(): THREE.BufferGeometry[] {
+  const hide = 0x6b4a33, flap = 0x7d5a3e, cloth = 0x8f8b80, white = 0xe4dfd0, sideways: V3 = [0, 0, Math.PI / 2];
+  const back = (y: number, z: number, up = 0) => (x: number) => ({ at: [x, y, z] as V3, out: [0, up, -1] as V3 });
+  return [
+    pad([0, 1.225, -0.196], [0.31, 0.3, 0.13], hide), pad([0, 1.262, -0.256], [0.322, 0.238, 0.03], flap), pad([0, 1.372, -0.2], [0.322, 0.03, 0.135], flap),
+    turned([[0.001, -0.186], [0.044, -0.188], [0.056, -0.178], [0.059, -0.15], [0.056, -0.05], [0.059, 0], [0.056, 0.05], [0.059, 0.15], [0.056, 0.178], [0.044, 0.188], [0.001, 0.186]], cloth, { sides: 14 }).rotateZ(Math.PI / 2).translate(0, 1.438, -0.2),
+    ...[-1, 1].map((s) => strap([
+      { at: [s * 0.095, 1.375, -0.15], out: [0, 0.6, -1] }, { at: [s * 0.112, 1.462, -0.062], out: [0, 1, -0.5] }, { at: [s * 0.122, 1.468, 0.02], out: [0, 1, 0.4] },
+      onBody(s * 0.85, 1.38, 0.014), onBody(s * 1.2, 1.27, 0.014), onBody(s * 1.65, 1.18, 0.012), onBody(s * 2.2, 1.13, 0.012), { at: [s * 0.1, 1.11, -0.15], out: [0, -0.4, -1] },
+    ], 0.034, white)),
+    ...(isDetailed() ? [
+      ...[-0.1, 0, 0.1].flatMap((x) => [
+        strap([back(1.38, -0.262, 0.6)(x), back(1.34, -0.274)(x), back(1.16, -0.274)(x), back(1.13, -0.265)(x), back(1.095, -0.263)(x)], 0.017, white, 0.005),
+        hoop([x, 1.165, -0.277], 0.012, 0.0028, BRASS, [Math.PI / 2, 0, 0]), hoop([x * 1.25, 1.438, -0.2], 0.0585, 0.004, white, sideways, [1, 2, 1]),
+      ]),
+      ...[-0.188, 0.188].flatMap((x) => [0.017, 0.034].map((r) => hoop([x, 1.438, -0.2], r, 0.0025, 0x55524a, sideways))),
+    ] : []),
+  ];
+}
 /** Half the width of the lapels: broad with sharp corners under the collar, narrowing to the waist. */
 const lapelWidth = (y: number) => (y > 1.37 ? 0.112 - (y - 1.37) * 0.42 : 0.058 + ((y - 1.06) / 0.31) ** 1.25 * 0.054);
 const LAPELS = { bottom: 1.06, top: 1.445 };
@@ -354,9 +394,8 @@ function upperBody(u: Outfit, hold: Hold, nation: Nation, pack: boolean, streami
     turned(TORSO, u.coat, { depth: TORSO_DEPTH, steps: 22 }),
     ...(u.front === u.coat ? [] : lapels(u)),
     // White cross belts, a waist belt and a high collar.
-    hoop([0, 1.2, 0], 0.252, 0.017, u.belts, [0, 0, 0.86], [1, 1.6, 0.6]),
-    hoop([0, 1.2, 0], 0.254, 0.017, u.belts, [0, 0, -0.86], [1, 1.6, 0.6]),
-    ball([0, 1.2, 0.153], [0.028, 0.034, 0.012], BRASS, 6),
+    ...[-1, 1].map((s) => strap(Array.from({ length: 17 }, (_, i) => { const a = (i / 16) * Math.PI * 2; return onBody(a, 1.22 + s * 0.235 * Math.sin(a), s > 0 ? 0.011 : 0.008); }), 0.044, u.belts)),
+    ball(onChest(0, 1.22, 0.02), [0.028, 0.034, 0.009], BRASS, 6),
     hoop([0, 1.49, 0], 0.078, 0.028, u.trim, [0, 0, 0], [1, 1.3, 0.9]),
     ...(u.armor ? [
       // A polished breastplate and backplate.
@@ -386,8 +425,7 @@ function upperBody(u: Outfit, hold: Hold, nation: Nation, pack: boolean, streami
     ] : []),
     ...(fine && !u.armor ? buttons(u) : []),
     ...(pack ? [
-      pad([0, 1.23, -0.205], [0.29, 0.29, 0.13], 0x6b4a33),
-      limb([[-0.16, 1.41, -0.2], [0.16, 1.41, -0.2]], [0.058, 0.058], 0xa8a294, { rings: 4 }),
+      ...knapsack(),
     ] : []),
   ];
   const head = [
