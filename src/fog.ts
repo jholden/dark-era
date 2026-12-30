@@ -112,11 +112,15 @@ export class FogOfWar {
    */
   apply<T extends THREE.Material>(material: T, extra: { declare?: string; declareFragment?: string; vertex?: string; color?: string; relief?: string; figure?: boolean; litFromAbove?: boolean; uniforms?: Record<string, THREE.IUniform> } = {}): T {
     // Three.js reuses compiled shaders unless told that these differ.
-    material.customProgramCacheKey = () => JSON.stringify([extra.vertex, extra.color, extra.relief, extra.figure, extra.litFromAbove]);
-    material.onBeforeCompile = (shader) => {
+    // A material that already changes its shader, like the waving flags, keeps doing so.
+    const earlier = Object.hasOwn(material, 'onBeforeCompile') ? material.onBeforeCompile : null, name = earlier ? material.customProgramCacheKey() : '';
+    material.customProgramCacheKey = () => name + JSON.stringify([extra.vertex, extra.color, extra.relief, extra.figure, extra.litFromAbove]);
+    material.onBeforeCompile = (shader, renderer) => {
+      earlier?.call(material, shader, renderer);
+      const wind = shader.vertexShader.includes('uniform float windTime') ? '' : 'uniform float windTime; uniform vec2 windDirection;';
       Object.assign(shader.uniforms, this.uniforms, extra.uniforms);
       shader.vertexShader = shader.vertexShader
-        .replace('#include <common>', `#include <common>\nvarying vec3 vField;\nuniform float windTime; uniform vec2 windDirection;\n${extra.declare ?? ''}
+        .replace('#include <common>', `#include <common>\nvarying vec3 vField;\n${wind}\n${extra.declare ?? ''}
           ${extra.figure ? 'attribute float finish; attribute vec4 person; varying float vShine; varying float vCloth; varying float vSkin; varying float vWear; varying vec3 vBody;' : ''}`)
         .replace('#include <begin_vertex>', `#include <begin_vertex>\n${extra.vertex ?? ''}
           ${extra.figure ? `

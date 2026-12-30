@@ -334,6 +334,7 @@ export class Army {
     let made = this.flags.get(key);
     if (!made) {
       this.flags.set(key, made = { mesh: makeFlagMesh(design, 24), used: 0 });
+      this.fog.apply(made.mesh.material as THREE.Material); // flags darken in clouds, rain and fog like everything else
       this.group.add(made.mesh);
     }
     return made;
