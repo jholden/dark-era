@@ -488,15 +488,18 @@ function upperBody(u: Outfit, hold: Hold, still: Trunk): THREE.BufferGeometry[] 
 
   const arm = (side: 1 | -1, hand: V3) => {
     const shoulder = shoulderFor(side, hold);
-    const elbow = elbowFor(side, shoulder, hand, hold, u.armor ? 0.03 : 0);
-    // The sleeve stops short of the hand, and a bare wrist comes out of the open cuff.
-    const before = (distance: number) => vec(hand).addScaledVector(vec(hand).sub(vec(elbow)).normalize(), -distance).toArray() as V3;
-    const wrist = before(0.1);
+    const armor = u.armor ? 0.03 : 0;
+    // A first guess at the elbow settles how the hand turns. Then the forearm is aimed at the heel of that hand, where the wrist joins it.
+    const grasp = graspOf(vec(hand).sub(vec(elbowFor(side, shoulder, hand, hold, armor))), vec(hold.along), side, typeof (side < 0 ? hold.right : hold.left) === 'number');
+    const joint = onHand(hand, grasp, 0, -0.056, 0.019);
+    const elbow = elbowFor(side, shoulder, joint, hold, armor);
+    // The sleeve stops at the wrist, which comes bare out of the open cuff.
+    const before = (distance: number) => vec(joint).addScaledVector(vec(joint).sub(vec(elbow)).normalize(), -distance).toArray() as V3;
     return [
-      limb([shoulder, vec(shoulder).lerp(vec(elbow), 0.5).toArray() as V3, elbow, wrist], [0.069, 0.064, 0.055, 0.049, 0.052, 0.045, 0.04], u.coat, { sides: 11, rings: 16, hollowEnd: true }),
-      limb([before(0.15), before(0.06)], [0.046, 0.05], u.trim, { sides: 11, rings: 2, hollowEnd: true }),
-      limb([before(0.1), before(0.03)], [0.029, 0.028], SKIN, { sides: 8, rings: 2 }),
-      ...handAt(hand, vec(hand).sub(vec(elbow)), vec(hold.along), side, typeof (side < 0 ? hold.right : hold.left) === 'number'),
+      limb([shoulder, vec(shoulder).lerp(vec(elbow), 0.5).toArray() as V3, elbow, before(0.055)], [0.069, 0.064, 0.055, 0.049, 0.052, 0.045, 0.04], u.coat, { sides: 11, rings: 16, hollowEnd: true }),
+      limb([before(0.105), before(0.018)], [0.046, 0.05], u.trim, { sides: 11, rings: 2, hollowEnd: true }),
+      limb([before(0.06), before(0.015), joint, onHand(hand, grasp, 0, -0.034, 0.02)], [0.028, 0.0265, 0.0215, 0.01], SKIN, { sides: 11, rings: 8 }),
+      ...handAt(hand, grasp, side),
     ];
   };
   return [...torso, ...head, ...arm(-1, grip(hold, hold.right)), ...arm(1, grip(hold, hold.left))];
@@ -569,9 +572,12 @@ function face(): THREE.BufferGeometry[] {
   ];
 }
 
-/** A hand closed around whatever runs along `axis`, at the end of a forearm pointing along `reach`. */
-function handAt(at: V3, reach: THREE.Vector3, axis: THREE.Vector3, side: 1 | -1, holding: boolean): THREE.BufferGeometry[] {
-  if (!isDetailed()) return [ball(at, [0.036, 0.044, 0.04], SKIN, 6)];
+/** Which way a closed hand faces: `u` runs through the fist toward the thumb, `w` from wrist to knuckles, `v` out of the back of the hand. */
+interface Grasp { u: THREE.Vector3; w: THREE.Vector3; v: THREE.Vector3 }
+const onHand = (at: V3, { u, w, v }: Grasp, a: number, b: number, c: number): V3 =>
+  vec(at).addScaledVector(u, a).addScaledVector(w, b).addScaledVector(v, c).toArray() as V3;
+/** How a hand turns to close around whatever runs along `axis`, at the end of a forearm pointing along `reach`. */
+function graspOf(reach: THREE.Vector3, axis: THREE.Vector3, side: 1 | -1, holding: boolean): Grasp {
   let u = axis.normalize();
   // An empty hand hanging beside a weapon must not try to grip along its own forearm.
   if (!holding && Math.abs(u.dot(reach) / reach.length()) > 0.8) u = Math.abs(reach.z) < 0.8 * reach.length() ? vec([0, 0, 1]) : vec([0, 1, 0]);
@@ -584,10 +590,13 @@ function handAt(at: V3, reach: THREE.Vector3, axis: THREE.Vector3, side: 1 | -1,
   const w = reach.addScaledVector(u, -reach.dot(u));
   if (w.lengthSq() < 1e-4) w.set(0, 0, 1).addScaledVector(u, -u.z);
   w.normalize();
-  const v = u.clone().cross(w).multiplyScalar(side);
-  const place = (a: number, b: number, c: number): V3 => vec(at).addScaledVector(u, a).addScaledVector(w, b).addScaledVector(v, c).toArray() as V3;
+  return { u, w, v: u.clone().cross(w).multiplyScalar(side) };
+}
+function handAt(at: V3, grasp: Grasp, side: 1 | -1): THREE.BufferGeometry[] {
+  if (!isDetailed()) return [ball(at, [0.036, 0.044, 0.04], SKIN, 6)];
+  const { u, w, v } = grasp, place = (a: number, b: number, c: number) => onHand(at, grasp, a, b, c);
   // The back of the hand is modelled flat, then stood on the axes of the grip.
-  const palm = loft([[-0.06, 0.022, 0.006, 0.032], [-0.04, 0.027, 0.006, 0.036], [-0.015, 0.036, 0.009, 0.039], [0.004, 0.039, 0.011, 0.038], [0.02, 0.037, 0.015, 0.032]], SKIN, 0.8, 12);
+  const palm = loft([[-0.072, 0.019, 0.003, 0.035], [-0.062, 0.0235, -0.002, 0.039], [-0.042, 0.0285, 0.002, 0.0395], [-0.015, 0.036, 0.009, 0.039], [0.004, 0.039, 0.011, 0.038], [0.02, 0.037, 0.015, 0.032]], SKIN, 0.8, 12);
   if (side > 0) palm.index!.array.reverse(); // a left hand is a mirror image, which turns its surface inside out
   palm.applyMatrix4(new THREE.Matrix4().makeBasis(u, v, w).setPosition(...at));
   palm.computeVertexNormals();
