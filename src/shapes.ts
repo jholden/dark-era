@@ -98,8 +98,8 @@ export function pad(at: V3, size: V3, color: number, tilt = 0): THREE.BufferGeom
   const radius = Math.min(...size) * 0.42;
   return paint(new RoundedBoxGeometry(...size, 2, radius).rotateX(tilt).translate(...at), color);
 }
-export function hoop(at: V3, radius: number, thickness: number, color: number, turn: V3 = [0, 0, 0], squash: V3 = [1, 1, 1]): THREE.BufferGeometry {
-  const g = new THREE.TorusGeometry(radius, thickness, fewer(7, 4), fewer(22, 10)).rotateX(Math.PI / 2).scale(...squash);
+export function hoop(at: V3, radius: number, thickness: number, color: number, turn: V3 = [0, 0, 0], squash: V3 = [1, 1, 1], [round, sides] = [7, 22]): THREE.BufferGeometry {
+  const g = new THREE.TorusGeometry(radius, thickness, fewer(round, Math.min(round, 4)), fewer(sides, Math.min(sides, 10))).rotateX(Math.PI / 2).scale(...squash);
   return paint(g.rotateX(turn[0]).rotateY(turn[1]).rotateZ(turn[2]).translate(...at), color);
 }
 
