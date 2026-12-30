@@ -200,6 +200,8 @@ interface Squad extends Model { person: THREE.InstancedBufferAttribute; glances:
 export class Army {
   readonly group = new THREE.Group();
   readonly figures = new Map<number, Figure>();
+  /** Leaves out the small movements of men who stand around. */
+  stiff = false;
   /** By night some of the men carry torches. */
   night = false;
   readonly torches: Torches;
@@ -610,7 +612,7 @@ export class Army {
 
   /** A man with nothing to do turns his head now and then, each in his own time. */
   private idle(f: Figure, dt: number) {
-    const { id, role, type } = f.recruit, resting = f.deadFor === null && f.speed < 0.2 && f.pose === 'march' && !f.kneeling && !f.covering && !this.victor && role !== 'gun' && type !== 'band';
+    const { id, role, type } = f.recruit, resting = !this.stiff && f.deadFor === null && f.speed < 0.2 && f.pose === 'march' && !f.kneeling && !f.covering && !this.victor && role !== 'gun' && type !== 'band';
     f.idle = resting ? f.idle + dt : 0;
     const look = Math.floor((wind.time.value + id * 1.7) / (4 + (id % 5))), chance = Math.abs(Math.sin(look * 12.9898 + id * 78.233) * 43758.5453) % 1;
     const goal = f.idle > IDLE.after && chance < IDLE.often ? (chance / IDLE.often - 0.5) * 2 * IDLE.look : 0;

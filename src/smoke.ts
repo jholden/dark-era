@@ -21,6 +21,9 @@ export class Smoke {
   /** How brightly the sky lights the smoke. */
   set daylight(light: number) { this.material.uniforms.daylight.value = light; }
 
+  /** Draws only every third puff, a little larger to make up for it. How well men can see through the smoke stays the same. */
+  thin = false;
+
   constructor() {
     this.geometry.setAttribute('position', new THREE.BufferAttribute(this.places, 3));
     this.geometry.setAttribute('look', new THREE.BufferAttribute(this.looks, 3));
@@ -68,7 +71,13 @@ export class Smoke {
     this.group.add(points);
   }
 
-  private add(puff: Omit<Puff, 'age' | 'seed'>) { if (this.puffs.length < MOST) this.puffs.push({ ...puff, age: 0, seed: Math.random() }); }
+  private add(puff: Omit<Puff, 'age' | 'seed'>) {
+    if (this.thin && puff.shade < 2) {
+      if (Math.random() > 1 / 3) return;
+      puff = { ...puff, to: puff.to * 1.35 };
+    }
+    if (this.puffs.length < MOST) this.puffs.push({ ...puff, age: 0, seed: Math.random() });
+  }
 
   shot(at: THREE.Vector3, heading: number, cannon: boolean) {
     const fx = Math.sin(heading), fz = Math.cos(heading);

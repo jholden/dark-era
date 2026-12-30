@@ -38,12 +38,12 @@ const FANFARE_SECONDS = 10; // the bands wait for it to end
 const SALUTE = { from: 3.5, until: 15 }; // when the victors fire into the air
 /** On automatic, these are tried in order until the game runs smoothly on this computer. */
 const QUALITY = [
-  { sharpness: 1.75, shadows: true, grass: true, glow: true, simple: false },
-  { sharpness: 1, shadows: true, grass: true, glow: false, simple: false },
-  { sharpness: 1, shadows: false, grass: false, glow: false, simple: true },
-  { sharpness: 0.75, shadows: false, grass: false, glow: false, simple: true },
+  { sharpness: 1.75, shadows: true, grass: true, glow: true, simple: false, potato: false },
+  { sharpness: 1, shadows: true, grass: true, glow: false, simple: false, potato: false },
+  { sharpness: 1, shadows: false, grass: false, glow: false, simple: true, potato: false },
+  { sharpness: 0.5, shadows: false, grass: false, glow: false, simple: true, potato: true }, // for computers that can't even manage low
 ];
-export type Graphics = 'auto' | 'high' | 'medium' | 'low';
+export type Graphics = 'auto' | 'high' | 'medium' | 'low' | 'potato';
 const TOO_SLOW = 1 / 32; // seconds per frame
 
 export class Field {
@@ -161,13 +161,15 @@ export class Field {
 
   setGraphics(graphics: Graphics) {
     this.automatic = graphics === 'auto';
-    this.quality = { auto: this.startingQuality, high: 0, medium: 1, low: 2 }[graphics];
+    this.quality = { auto: this.startingQuality, high: 0, medium: 1, low: 2, potato: 3 }[graphics];
     this.frames = { count: 0, seconds: 0 };
     this.applyQuality();
   }
   private applyQuality() {
     this.sun.castShadow = QUALITY[this.quality].shadows;
     this.landscape.grass.visible = QUALITY[this.quality].grass;
+    this.smoke.thin = this.army.stiff = QUALITY[this.quality].potato;
+    this.treesDrawn = null;
     this.resize();
   }
 
@@ -520,7 +522,7 @@ export class Field {
   private readonly view = new THREE.Frustum();
   private readonly sight = new THREE.Matrix4();
   private detail(): Detail {
-    const near = this.zoom < CLOSE_UP;
+    const near = this.zoom < CLOSE_UP && !QUALITY[this.quality].potato;
     return QUALITY[this.quality].simple ? (near ? 'lowNear' : 'lowFar') : near ? 'near' : 'far';
   }
   private playBands() {
