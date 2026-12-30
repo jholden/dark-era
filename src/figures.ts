@@ -591,16 +591,15 @@ function handAt(at: V3, reach: THREE.Vector3, axis: THREE.Vector3, side: 1 | -1)
     return [
       limb([place(offset, 0.008, 0.031), place(offset + slant * 0.5, 0.034 * long, 0.022), place(offset + slant, 0.04 * long, -0.004), place(offset * 0.95 + slant, 0.026 * long, -0.022), place(offset * 0.92 + slant, 0.01, -0.027)],
         [1.08, 0.94, 1.1, 0.9, 1.04, 0.9, 0.74].map((r) => r * thick), SKIN, { sides: 7, rings: 11 }),
-      ball(place(offset, 0.01, 0.0325), [thick, thick, thick], KNUCKLE, 5),
-      ball(place(offset + slant * 0.5, 0.0385 * long, 0.0165), [thick * 0.86, thick * 0.86, thick * 0.86], KNUCKLE, 4),
+      ball(place(offset, 0.009, 0.0312), [thick * 1.05, thick * 1.15, thick * 1.05], KNUCKLE, 5),
+      ball(place(offset + slant * 0.5, 0.0362 * long, 0.0155), [thick * 0.88, thick * 0.88, thick * 0.88], KNUCKLE, 4),
       ball(place(offset * 0.93 + slant, 0.0185 * long + 0.0008, -0.0276), [0.0056, 0.0056, 0.0056], NAIL, 5),
-      limb([place(offset * 0.55, -0.034, 0.0315), place(offset * 0.96, 0.004, 0.0365)], [0.0028, 0.0044], SKIN, { sides: 5, rings: 2 }), // tendon
     ];
   });
   const thumb = [
     limb([place(0.012, -0.05, 0.02), place(0.027, -0.034, 0.008), place(0.037, -0.017, -0.008)], [0.012, 0.0165, 0.0125], SKIN, { sides: 8, rings: 5 }),
     limb([place(0.035, -0.021, -0.005), place(0.043, -0.007, -0.02), place(0.043, 0.012, -0.028), place(0.041, 0.027, -0.028)], [0.0122, 0.0108, 0.0118, 0.0102, 0.0112, 0.0078], SKIN, { sides: 8, rings: 9 }),
-    ball(place(0.0435, -0.0045, -0.0235), [0.0098, 0.0098, 0.0098], KNUCKLE, 4), ball(place(0.0435, 0.0195, -0.0325), [0.0066, 0.0066, 0.0066], NAIL, 5),
+    ball(place(0.0428, -0.004, -0.0218), [0.0098, 0.0098, 0.0098], KNUCKLE, 4), ball(place(0.0435, 0.0195, -0.0325), [0.0066, 0.0066, 0.0066], NAIL, 5),
   ];
   return [palm, ...fingers, ...thumb];
 }

@@ -17,7 +17,7 @@ export const fewer = (n: number, least: number) => Math.max(least, Math.round(n 
 export const vec = (v: V3) => new THREE.Vector3(...v);
 
 /** Hair and skin are painted in these colors, then tinted for each man. Metals are polished. */
-export const HAIR = 0x4a3020, SKIN = 0xd6a07c, LIPS = 0xa8604e, EYE = 0xe6dfd2, NAIL = 0xdfae92, KNUCKLE = 0xca9070;
+export const HAIR = 0x4a3020, SKIN = 0xd6a07c, LIPS = 0xa8604e, EYE = 0xe6dfd2, NAIL = 0xdfae92, KNUCKLE = 0xd0987a;
 export const BRASS = 0xd8a93c, STEEL = 0xb9bec6, BLADE = 0xdfe4ea, BRONZE = 0xc08f3a;
 const finishOf = (color: number) => (color === HAIR ? 1 : [BRASS, STEEL, BLADE, BRONZE].includes(color) ? 2 : [SKIN, LIPS, EYE, NAIL, KNUCKLE].includes(color) ? 3 : 0);
 
