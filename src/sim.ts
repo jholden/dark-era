@@ -503,12 +503,8 @@ function formLine(men: Soldier[], center: Point, heading: number) {
   for (const row of rows) {
     if (!row.men.length) continue;
     // Regiments stay together, and nobody crosses the line to reach his place.
-    // Each flag bearer stands in the very middle of his own.
     const ordered = byRegiment(row.men).sort((a, b) => across(middle(a)) - across(middle(b))).flatMap((group) => {
-      group.sort((a, b) => across(a) - across(b));
-      const bearer = row.men === guns ? undefined : flags.find((f) => f.regiment === group[0].regiment);
-      if (bearer) group.splice(Math.floor(group.length / 2), 0, bearer);
-      return group;
+      return group.sort((a, b) => across(a) - across(b));
     });
     const files = Math.min(ordered.length, Math.floor(LINE_WIDTH / row.spacing));
     const ranks = Math.ceil(ordered.length / files);
@@ -517,10 +513,12 @@ function formLine(men: Soldier[], center: Point, heading: number) {
       const rank = i % ranks;
       sendTo(s, center, heading, { ahead: ahead - rank * 1.3, side: (file - (Math.ceil(ordered.length / ranks) - 1) / 2) * row.spacing, turn: 0, rank }, 'line');
     });
-    // A battery's flag flies between its guns, or behind a single one.
-    if (row.men === guns) for (const flag of flags) {
-      const own = guns.filter((s) => s.regiment === flag.regiment);
-      if (own.length) sendTo(flag, center, heading, { ahead: ahead - (own.length % 2 ? 2.8 : 0), side: across(middle(own.map((s) => s.goal!))) - across(center), turn: 0, rank: 1 }, 'line');
+    // Each flag bearer stands safely behind the middle of his own. A battery's flag flies between its guns, or behind a single one.
+    for (const flag of flags) {
+      const own = row.men.filter((s) => s.regiment === flag.regiment);
+      if (!own.length) continue;
+      const back = row.men === guns ? (own.length % 2 ? 2.8 : 0) : (ranks - 1) * 1.3 + FLAG_BEHIND.line;
+      sendTo(flag, center, heading, { ahead: ahead - back, side: across(middle(own.map((s) => s.goal!))) - across(center), turn: 0, rank: 1 }, 'line');
     }
     ahead -= row.men === rows[0].men ? 7 : 8;
   }
@@ -558,6 +556,9 @@ function sendTo(s: Soldier, center: Point, heading: number, slot: Slot, formatio
   s.rank = slot.rank;
 }
 
+/** How far behind the last man the flag flies, in meters. Columns and squares keep it in their middle instead, with men all around. */
+const FLAG_BEHIND = { line: 2.5, skirmish: 7 };
+
 /** Opens a gap in the middle of a formation for the flag, by moving the men beside it outward. */
 function makeRoom(slots: Slot[], spacing: number) {
   const beside = slots.filter((slot) => Math.abs(slot.ahead) < spacing * 0.55);
@@ -575,7 +576,8 @@ function arrange(men: Soldier[], center: Point, heading: number, formation: Form
   const waiting = new Set(men.filter((s) => s.role !== 'flag'));
   const flags = men.filter((s) => s.role === 'flag');
   const slots = formationSlots(waiting.size, formation, spacing);
-  if (flags.length) makeRoom(slots, spacing);
+  const behind = formation === 'skirmish' && slots.length ? Math.min(...slots.map((slot) => slot.ahead)) - FLAG_BEHIND.skirmish : 0;
+  if (flags.length && !behind) makeRoom(slots, spacing);
   for (const slot of slots) {
     const spot = {
       x: center.x + Math.sin(heading) * slot.ahead + Math.cos(heading) * slot.side,
@@ -585,7 +587,7 @@ function arrange(men: Soldier[], center: Point, heading: number, formation: Form
     waiting.delete(man);
     sendTo(man, center, heading, slot, formation);
   }
-  for (const s of flags) sendTo(s, center, heading, { ahead: 0, side: 0, turn: 0, rank: 1 }, formation);
+  for (const s of flags) sendTo(s, center, heading, { ahead: behind, side: 0, turn: 0, rank: 1 }, formation);
   for (const s of men) if (s.goal) Object.assign(s.goal, clampToMap(s.goal));
 }
 
