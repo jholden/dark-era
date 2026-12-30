@@ -139,7 +139,7 @@ function limp(weapon: Pick<Hold, 'butt' | 'along'>): Record<(typeof DEATH_POSES)
     twisted: { ...weapon, right: [0.02, 1.02, -0.26], left: [0.54, 1.14, 0.12], lean: 0.1, tilt: [0.05, -0.02, 0.02] },
   };
 }
-export const KNEELING = 0.44;
+const KNEELING = 0.44;
 const MUSKET: PerPose<Hold> = (() => {
   // The barrel leans on the front of his shoulder, clear of the epaulette.
   const march: Hold = { butt: [0.2, 0.93, 0.2], along: [0.02, 1, -0.1], left: 0.03, right: [-0.255, 0.83, 0.06] };
@@ -443,6 +443,9 @@ function twistBody(g: THREE.BufferGeometry, twist: number) {
   }
 }
 /** Bends the upper body forward from the hips. */
+/** How a musketeer's pack turns, leans and sinks with his body in each pose. */
+export const packIn = (pose: FigurePose) => { const { lean = 0, twist = 0, drop = 0 } = MUSKET[pose]!; return { lean: lean * 1.5, twist: -twist * twistAt(PACK_HEIGHT), drop }; };
+const PACK_HEIGHT = 1.25;
 function leanBody(g: THREE.BufferGeometry, lean: number) {
   if (lean) g.translate(0, -0.9, 0).rotateX(lean * 1.5).translate(0, 0.9, 0);
 }

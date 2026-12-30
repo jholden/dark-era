@@ -1,6 +1,6 @@
 // Draws and animates every man, horse, gun and flag. The fallen stay where they drop.
 import * as THREE from 'three';
-import { DEATH_POSES, FIGURE_POSES, FLAG_HEIGHT, FLAG_TILT, FLAG_TOP, KNEELING, LOOKS, SADDLE, WHEELS, WHEEL_RADIUS, isRider, sculptFigure, sculptGun, sculptHorse, sculptWheel, type FigureKind, type FigurePose } from './figures';
+import { DEATH_POSES, FIGURE_POSES, FLAG_HEIGHT, FLAG_TILT, FLAG_TOP, LOOKS, SADDLE, WHEELS, WHEEL_RADIUS, isRider, packIn, sculptFigure, sculptGun, sculptHorse, sculptWheel, type FigureKind, type FigurePose } from './figures';
 import { flagOf, makeFlagMesh, wind } from './flags';
 import type { FogOfWar } from './fog';
 import { HORSE_WEIGHTS, collapse, ride, type Motion } from './horse';
@@ -34,7 +34,6 @@ const READY = poseSlot('ready'), AIM = poseSlot('aim'), KICK = poseSlot('kick'),
 const KICK_SECONDS = 0.45;
 /** Loading a musket: bite the cartridge, pour, then ram it home. Times are in seconds from the start. */
 const BITE = poseSlot('bite'), POUR = poseSlot('reload'), RAM_UP = poseSlot('ramUp'), RAM_DOWN = poseSlot('ramDown');
-const STRIKE = poseSlot('strike'), CHARGE = poseSlot('charge');
 const KNEEL = poseSlot('kneel'), KNEEL_AIM = poseSlot('kneelAim');
 /** Poses with the musket held out in both hands. On the way there from the shoulder, or back, he takes it across his chest first, so his hands can move along it. */
 const LEVELED = [AIM, KICK, KNEEL, KNEEL_AIM, poseSlot('strike'), poseSlot('charge')];
@@ -537,7 +536,7 @@ export class Army {
     setPose(mesh, f.slot, f.weights);
     if (horse) setPose(horse.mesh, f.slot, f.horse!.weights);
     if (f.flag) this.placeFlag(f, f.flag, size, fallen);
-    if (this.night && carriesTorch(f)) this.torches.place(matrix, f.recruit.id, 0.16 * f.weights[CHARGE] + 0.12 * f.weights[STRIKE] + 0.1 * f.weights[KNEEL], KNEELING * (f.weights[KNEEL] + f.weights[KNEEL_AIM]), (f.deadFor ?? 0) < TORCH_DIES);
+    if (this.night && carriesTorch(f)) this.torches.place(matrix, f.recruit.id, packOf(f), (f.deadFor ?? 0) < TORCH_DIES);
   }
 
   /** Puts a crewman exactly where his hands meet the gun as it is drawn right now, also while it rolls or kicks back. */
@@ -606,6 +605,13 @@ export class Army {
   }
 }
 
+/** His pack moves with the same mixture of poses as he does. */
+const PACK_IN = FIGURE_POSES.slice(1).map(packIn);
+function packOf({ weights }: Figure) {
+  const sum = { lean: 0, twist: 0, drop: 0 };
+  PACK_IN.forEach(({ lean, twist, drop }, i) => { sum.lean += lean * weights[i]; sum.twist += twist * weights[i]; sum.drop += drop * weights[i]; });
+  return sum;
+}
 const carriesTorch = ({ recruit }: Figure) => recruit.role === 'soldier' && isMusketeer(recruit.type) && recruit.id % TORCH_EVERY === 0;
 const sphere = new THREE.Sphere(), tint = new THREE.Color();
 /** Whether any of him, his horse or his shadow could be on screen. */
