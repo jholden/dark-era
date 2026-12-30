@@ -96,6 +96,12 @@ export class Smoke {
     if (cannon) this.dust(new THREE.Vector3(at.x, at.y - 1, at.z), 8);
   }
 
+  /** Someone breathes out in the cold. Powder smoke goes first when there is a lot in the air. */
+  breath(x: number, y: number, z: number, fx: number, fz: number, size: number) {
+    if (this.thin || this.puffs.length > MOST * 0.6) return;
+    for (let i = 0; i < 2; i++) this.add({ x, y, z, vx: fx * (0.5 + i * 0.45), vy: 0.12, vz: fz * (0.5 + i * 0.45), life: 1 + Math.random() * 0.6, from: 0.05 * size, to: (0.42 + Math.random() * 0.2) * size, shade: 1.15, strength: 0.6 });
+  }
+
   dust(at: THREE.Vector3, amount: number) {
     for (let i = 0; i < amount; i++) {
       const a = Math.random() * 6.28, out = Math.random() * 2;

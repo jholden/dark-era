@@ -14,6 +14,7 @@ import type { BattleView, Nation, Recruit } from './protocol';
 import { GUN_CREW, SHELL, isMounted, isMusketeer, type Side, type UnitType } from './sim';
 import { clarity } from './weather';
 import { Smoke } from './smoke';
+import { Winter } from './winter';
 import { Sound } from './sound';
 
 const FIELD_OF_VIEW = 40;
@@ -54,6 +55,7 @@ export class Field {
   private readonly fog = new FogOfWar();
   private readonly army = new Army(this.fog);
   private readonly smoke = new Smoke();
+  private readonly winter = new Winter(this.fog);
   private readonly glow = new Glow();
   private readonly sun = new THREE.DirectionalLight(0xffe3b8, 3.1);
   private readonly sky = new THREE.HemisphereLight();
@@ -99,7 +101,7 @@ export class Field {
     this.sun.shadow.mapSize.set(2048, 2048);
     this.sun.shadow.normalBias = 0.05;
     this.sun.shadow.radius = 3;
-    this.scene.add(this.sky, this.sun, this.sun.target, this.army.group, this.smoke.group, buildMist(this.fog));
+    this.scene.add(this.sky, this.sun, this.sun.target, this.army.group, this.smoke.group, this.winter.prints, buildMist(this.fog));
     this.setMap(map);
     addEventListener('resize', () => this.resize());
     this.resize();
@@ -169,6 +171,7 @@ export class Field {
     this.sun.castShadow = QUALITY[this.quality].shadows;
     this.landscape.grass.visible = QUALITY[this.quality].grass;
     this.smoke.thin = this.army.stiff = QUALITY[this.quality].potato;
+    this.winter.prints.visible = !QUALITY[this.quality].potato;
     this.treesDrawn = null;
     this.resize();
   }
@@ -316,6 +319,7 @@ export class Field {
     this.army.clear();
     this.sound.stopBands();
     this.smoke.clear();
+    this.winter.clear();
     this.lookout = null;
     this.fog.look(null);
   }
@@ -457,6 +461,7 @@ export class Field {
     focus.value.set(this.focus.x + sin * this.zoom * 0.35, height + this.zoom * 0.25, this.focus.z + cos * this.zoom * 0.35);
     box.value = Math.max(16, this.zoom * 1.3);
     pixels.value = this.renderer.domElement.height;
+    if (this.ground.spec.snowy) this.winter.animate(this.living(), pace, this.ground, this.smoke, this.focus, this.zoom);
     this.smoke.animate(pace, this.renderer.domElement.height, FIELD_OF_VIEW);
     this.fog.setTorches(this.army.torches.burning);
     this.sound.ear = { ...this.focus, zoom: this.zoom, turned: this.turned };
