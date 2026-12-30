@@ -1,6 +1,6 @@
 // Draws and animates every man, horse, gun and flag. The fallen stay where they drop.
 import * as THREE from 'three';
-import { DEATH_POSES, FIGURE_POSES, FLAG_HEIGHT, FLAG_TILT, FLAG_TOP, LOOKS, SADDLE, WHEELS, WHEEL_RADIUS, isRider, sculptFigure, sculptGun, sculptHorse, sculptWheel, type FigureKind, type FigurePose } from './figures';
+import { DEATH_POSES, FIGURE_POSES, FLAG_HEIGHT, FLAG_TILT, FLAG_TOP, KNEELING, LOOKS, SADDLE, WHEELS, WHEEL_RADIUS, isRider, sculptFigure, sculptGun, sculptHorse, sculptWheel, type FigureKind, type FigurePose } from './figures';
 import { flagOf, makeFlagMesh, wind } from './flags';
 import type { FogOfWar } from './fog';
 import { HORSE_WEIGHTS, collapse, ride, type Motion } from './horse';
@@ -9,10 +9,13 @@ import { MAP } from './map';
 import { POSES, type Nation, type Pose, type Recruit, type Sighting } from './protocol';
 import { withDetail } from './shapes';
 import { simplified } from './simplify';
+import { Torches } from './torches';
 import { GUN_WORK, MUSICIANS, SLOT_TYPES, isMounted, isMusketeer, type Side, type UnitType, type Work } from './sim';
 
 const CAPACITY = 210; // men who share one look
 const FEW = 110;
+const TORCH_EVERY = 5; // one man in so many carries one at night
+const TORCH_DIES = 1.5; // seconds after its bearer falls
 const FAR_DETAIL = 0.42;
 const GRAVITY = 13;
 const BODY_LENGTH = 1.75;
@@ -31,6 +34,7 @@ const READY = poseSlot('ready'), AIM = poseSlot('aim'), KICK = poseSlot('kick'),
 const KICK_SECONDS = 0.45;
 /** Loading a musket: bite the cartridge, pour, then ram it home. Times are in seconds from the start. */
 const BITE = poseSlot('bite'), POUR = poseSlot('reload'), RAM_UP = poseSlot('ramUp'), RAM_DOWN = poseSlot('ramDown');
+const STRIKE = poseSlot('strike'), CHARGE = poseSlot('charge');
 const KNEEL = poseSlot('kneel'), KNEEL_AIM = poseSlot('kneelAim');
 /** Poses with the musket held out in both hands. On the way there from the shoulder, or back, he takes it across his chest first, so his hands can move along it. */
 const LEVELED = [AIM, KICK, KNEEL, KNEEL_AIM, poseSlot('strike'), poseSlot('charge')];
@@ -181,6 +185,9 @@ interface Squad extends Model { person: THREE.InstancedBufferAttribute; horse: M
 export class Army {
   readonly group = new THREE.Group();
   readonly figures = new Map<number, Figure>();
+  /** By night some of the men carry torches. */
+  night = false;
+  readonly torches: Torches;
   private readonly squads = new Map<string, Squad>();
   private readonly flags = new Map<string, { mesh: THREE.InstancedMesh; used: number }>();
   private readonly unmade: [Nation, Kind, number][] = [];
@@ -192,7 +199,8 @@ export class Army {
     this.rings.renderOrder = -1; // after the ground, before the men, so it lies under their feet
     this.rings.frustumCulled = false;
     this.contact.frustumCulled = false;
-    this.group.add(this.rings, this.contact);
+    this.torches = new Torches(fog);
+    this.group.add(this.rings, this.contact, this.torches.group);
   }
 
   /** Puts a nation's figures first in line to be sculpted: all of them, or just what these regiments need. */
@@ -375,10 +383,12 @@ export class Army {
     for (const model of this.models()) model.mesh.geometry = model[detail];
     for (const squad of this.squads.values()) squad.drawn = [];
     let rings = 0, shaded = 0;
+    this.torches.begin();
     this.guns = [...this.figures.values()].filter((f) => f.recruit.role === 'gun' && f.deadFor === null);
     for (const f of this.figures.values()) {
       if (!f.settled) this.move(f, dt);
       const shown = f.visible && !Number.isNaN(f.x) && (!view || inView(view, f));
+      if (this.night && f.visible && carriesTorch(f) && (f.deadFor ?? 0) < TORCH_DIES) this.torches.burning.push(f);
       if (shown) { this.assign(f); this.place(f); } else f.flag?.mesh.setMatrixAt(f.flag.slot, NOWHERE);
       if (!shown || !f.visible || f.deadFor !== null) continue;
       const mounted = isMounted(f.recruit.type);
@@ -400,6 +410,7 @@ export class Army {
       if (squad.horse) squad.horse.mesh.count = squad.drawn.length;
       if (squad.wheels) squad.wheels.mesh.count = squad.drawn.length * WHEELS.length;
     }
+    this.torches.end();
     this.rings.count = rings;
     this.rings.instanceMatrix.needsUpdate = true;
     if (this.rings.instanceColor) this.rings.instanceColor.needsUpdate = true;
@@ -526,6 +537,7 @@ export class Army {
     setPose(mesh, f.slot, f.weights);
     if (horse) setPose(horse.mesh, f.slot, f.horse!.weights);
     if (f.flag) this.placeFlag(f, f.flag, size, fallen);
+    if (this.night && carriesTorch(f)) this.torches.place(matrix, f.recruit.id, 0.16 * f.weights[CHARGE] + 0.12 * f.weights[STRIKE] + 0.1 * f.weights[KNEEL], KNEELING * (f.weights[KNEEL] + f.weights[KNEEL_AIM]), (f.deadFor ?? 0) < TORCH_DIES);
   }
 
   /** Puts a crewman exactly where his hands meet the gun as it is drawn right now, also while it rolls or kicks back. */
@@ -594,6 +606,7 @@ export class Army {
   }
 }
 
+const carriesTorch = ({ recruit }: Figure) => recruit.role === 'soldier' && isMusketeer(recruit.type) && recruit.id % TORCH_EVERY === 0;
 const sphere = new THREE.Sphere(), tint = new THREE.Color();
 /** Whether any of him, his horse or his shadow could be on screen. */
 function inView(view: THREE.Frustum, f: Figure): boolean {

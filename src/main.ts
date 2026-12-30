@@ -109,8 +109,8 @@ socket.onmessage = (event) => {
     field.show(battle, side, nations);
     const hero = keepRoll(battle);
     const lost = field.flagsAmong(battle.deaths, side), raised = field.flagsAmong(battle.flags.map(({ by }) => by), side);
-    if (lost.length && !battle.winner) announce(lost.length > 1 ? `You have lost ${lost.length} flag bearers` : `${called(lost[0])}, your flag bearer, has fallen`, 'bad', lost);
-    else if (raised.length && !battle.winner) announce(`${called(raised[0])} raises your flag again`, 'good', raised);
+    if (lost.length && !battle.winner) announce(lost.length > 1 ? `You have lost ${lost.length} flag bearers` : 'You have lost a flag bearer', 'bad', lost);
+    else if (raised.length && !battle.winner) announce('Your flag is flying again', 'good', raised);
     else if (hero && !battle.winner) announce(`${called(hero)} has fallen. He took down ${kills.get(hero.id)}`);
     const you = field.leader(side);
     if (justStarted && you) {

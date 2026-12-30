@@ -48,11 +48,14 @@ const FOREIGNERS: Record<Nation, People> = {
 
 export interface Person { name: string; town: string }
 
-/** Picks a town with `chance` from 0 to 1. The more people live there, the more soldiers come from it. */
+const BIGGEST = 0.35; // share of an army that comes from its largest city
+/** Picks a town with `chance` from 0 to 1. Outside the largest city, the more people live there, the more soldiers come from it. */
 function homeIn(towns: string, chance: number): string {
   const places = towns.split(', ').map((place) => { const gap = place.lastIndexOf(' '); return { name: place.slice(0, gap), people: Number(place.slice(gap)) }; });
-  let left = chance * places.reduce((sum, { people }) => sum + people, 0);
-  return (places.find(({ people }) => (left -= people) < 0) ?? places[0]).name;
+  const [capital, ...others] = places.sort((a, b) => b.people - a.people);
+  if (chance < BIGGEST) return capital.name;
+  let left = ((chance - BIGGEST) / (1 - BIGGEST)) * others.reduce((sum, { people }) => sum + people, 0);
+  return (others.find(({ people }) => (left -= people) < 0) ?? capital).name;
 }
 /** Deals out names for one battle. No two men of an army share one. */
 export function namesFor(seed: number): (man: Recruit, nation: Nation) => Person {

@@ -106,9 +106,10 @@ export class Field {
   setMap(id: MapId, seed?: number, night = false) {
     const plan = groundOf(id, seed);
     this.night = night;
+    this.army.night = night;
     this.light = lightOf(id, plan.spec, night);
-    this.scene.environmentIntensity = night ? 0.16 : 0.36; // a gentle sheen on brass and leather
-    this.smoke.daylight = night ? 0.24 : 1;
+    this.scene.environmentIntensity = night ? 0.05 : 0.36; // a gentle sheen on brass and leather
+    this.smoke.daylight = night ? 0.14 : 1;
     const lamps = this.light.lamps ?? false;
     let landscape = this.landscapes.get(plan);
     if (landscape && (landscape.scarred || landscape.lamps !== lamps)) { this.discard(plan); landscape = undefined; } // every battle starts on whole ground
@@ -416,6 +417,7 @@ export class Field {
     box.value = Math.max(16, this.zoom * 1.3);
     pixels.value = this.renderer.domElement.height;
     this.smoke.animate(pace, this.renderer.domElement.height, FIELD_OF_VIEW);
+    this.fog.setTorches(this.army.torches.burning);
     this.sound.ear = { ...this.focus, zoom: this.zoom, turned: this.turned };
     const walkers = this.living().filter((f) => f.speed > 1.2 && Math.hypot(f.x - this.focus.x, f.z - this.focus.z) < 40);
     this.sound.footsteps(time, walkers.map((f) => ({ x: f.x, z: f.z, mounted: isMounted(f.recruit.type) })));

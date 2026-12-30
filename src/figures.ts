@@ -139,7 +139,7 @@ function limp(weapon: Pick<Hold, 'butt' | 'along'>): Record<(typeof DEATH_POSES)
     twisted: { ...weapon, right: [0.02, 1.02, -0.26], left: [0.54, 1.14, 0.12], lean: 0.1, tilt: [0.05, -0.02, 0.02] },
   };
 }
-const KNEELING = 0.44;
+export const KNEELING = 0.44;
 const MUSKET: PerPose<Hold> = (() => {
   // The barrel leans on the front of his shoulder, clear of the epaulette.
   const march: Hold = { butt: [0.2, 0.93, 0.2], along: [0.02, 1, -0.1], left: 0.03, right: [-0.255, 0.83, 0.06] };

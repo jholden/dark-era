@@ -7,6 +7,7 @@ const COLUMNS = 128, ROWS = 88;
 const MARGIN = 10; // the picture reaches a little past the map edge
 const WIDTH = (MAP.halfWidth + MARGIN) * 2, DEPTH = (MAP.halfDepth + MARGIN) * 2;
 const SOFT_EDGE = 7;
+const TORCH_REACH = 7.5;
 const FLASHES = 8; // muzzle flashes that can light up the night at once
 
 /** Fading, grime, mud on the legs, and shadow where the body folds in on itself. */
@@ -41,7 +42,7 @@ const CLOTH_FOLDS = `
   }`;
 
 export class FogOfWar {
-  // How visible each spot is, kept in the red channel.
+  // How visible each spot is, kept in the red channel, and how brightly torches light it, in the green.
   private readonly pixels = new Uint8Array(COLUMNS * ROWS * 4);
   private readonly goal = new Float32Array(COLUMNS * ROWS);
   private readonly shown = new Float32Array(COLUMNS * ROWS);
@@ -99,6 +100,25 @@ export class FogOfWar {
     });
   }
 
+  private readonly torchlight = new Float32Array(COLUMNS * ROWS);
+  /** Spreads the light of these torches over the ground around them. */
+  setTorches(torches: Point[]) {
+    if (!torches.length && !this.anyTorches) return;
+    this.anyTorches = torches.length > 0;
+    this.torchlight.fill(0);
+    const wide = WIDTH / COLUMNS, deep = DEPTH / ROWS;
+    for (const { x, z } of torches) {
+      const flicker = 0.92 + 0.08 * Math.sin(wind.time.value * 8 + x * 3), column = (x / WIDTH + 0.5) * COLUMNS - 0.5, row = (z / DEPTH + 0.5) * ROWS - 0.5;
+      for (let r = Math.max(0, Math.ceil(row - TORCH_REACH / deep)); r <= Math.min(ROWS - 1, row + TORCH_REACH / deep); r++) {
+        for (let c = Math.max(0, Math.ceil(column - TORCH_REACH / wide)); c <= Math.min(COLUMNS - 1, column + TORCH_REACH / wide); c++) {
+          const away = Math.hypot((c - column) * wide, (r - row) * deep) / TORCH_REACH;
+          if (away < 1) this.torchlight[r * COLUMNS + c] += (1 - away * away) ** 2 * flicker;
+        }
+      }
+    }
+    for (let i = 0; i < COLUMNS * ROWS; i++) this.pixels[i * 4 + 1] = 255 * (1 - Math.exp(-0.7 * this.torchlight[i])); // many together don't blind anyone
+  }
+  private anyTorches = false;
   private latest = 0;
   /** A shot lights up the men and the ground around it for a moment. */
   flash(at: THREE.Vector3, strength: number) {
@@ -171,8 +191,9 @@ export class FogOfWar {
         .replace('#include <opaque_fragment>', `
           float cloud = noise(vField.xz * 0.028 - windDrift * 0.05) * 0.7 + noise(vField.xz * 0.07 - windDrift * 0.08) * 0.3;
           outgoingLight *= mix(1.0, clouds.y, smoothstep(1.0 - clouds.x, 1.26 - clouds.x, cloud));
-          float lit = texture2D(fogMap, vField.xz / fogSize + 0.5).r;
-          outgoingLight = mix(outgoingLight * vec3(0.16, 0.19, 0.25), outgoingLight, lit);
+          vec2 field = texture2D(fogMap, vField.xz / fogSize + 0.5).rg;
+          float lit = field.r;
+          outgoingLight = mix(outgoingLight * vec3(0.16, 0.19, 0.25), outgoingLight, lit) + diffuseColor.rgb * vec3(1.0, 0.56, 0.24) * field.g * 1.1;
           if (flashing > 0.0) for (int i = 0; i < ${FLASHES}; i++) { vec3 to = flashes[i].xyz - vField; outgoingLight += diffuseColor.rgb * vec3(1.0, 0.6, 0.27) * flashes[i].w / (1.0 + dot(to, to) * 0.12); }
           #include <opaque_fragment>`)
         // The mist goes on last, so it matches the sky behind it exactly.

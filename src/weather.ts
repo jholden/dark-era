@@ -28,6 +28,6 @@ export const STORM = {
   snow: { misfire: 0.06, sight: 0.38, foot: 0.12, horse: 0.12, gun: 0.2 },
 };
 /** By moonlight. Snow throws some of it back. */
-const NIGHT_SIGHT = { dark: 0.5, snow: 0.62 };
+const NIGHT_SIGHT = { dark: 0.33, snow: 0.42 };
 /** Share of the usual distance that men can see. */
 export const clarity = (snowy: boolean, storm: number, night = false) => (1 - STORM[snowy ? 'snow' : 'rain'].sight * storm) * (night ? NIGHT_SIGHT[snowy ? 'snow' : 'dark'] : 1);

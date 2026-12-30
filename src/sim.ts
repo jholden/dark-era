@@ -175,7 +175,7 @@ const SHAKEN = { below: 60, loading: 0.25, aim: 0.25, blows: 0.25, charge: 0.15 
 const SWAY = 0.1; // how much a marching line bends
 const STUMBLE = { chance: 0.0004, badGround: 2, steep: 0.9, down: 0.7, catchUp: 2, hurry: 1.3 }; // chance each second on foot
 const TIRED = { after: 15, rested: 30, speed: 0.18, aim: 0.18 }; // seconds, then the share lost when worn out
-const FLAG_RAISED = { notice: 1.5, reach: 25, morale: 15 }; // the legion's heart lifts when its flag flies again
+const FLAG_RAISED = { notice: 4, reach: 25, morale: 15 }; // the legion's heart lifts when its flag flies again
 /** Almost every legion fights to the last man. A rare one runs, once its heart is gone and only this share of it is left. */
 const MAY_BREAK = { chance: 0.05, left: 0.25 };
 const RALLY_MORALE = 45;
