@@ -781,8 +781,9 @@ function hatOf(u: Outfit, nation: Nation, features: Features): THREE.BufferGeome
     case 'covered': return [ // a shako in its oilskin cover, with a pompon
       turned([[0.106, 1.7], [0.112, 1.74], [top - 0.01, 1.88], [top, 1.93], [top - 0.02, 1.955], [0.001, 1.96]], 0x3a372f, { steps: 14 }),
       visor(), ball([0, 1.975, 0.095], [0.032, 0.032, 0.032], u.plume, 7),
-      // The chin strap runs down in front of the ears and under the jaw.
-      limb([-1.32, -1.25, -1.15, -0.9, -0.45, 0, 0.45, 0.9, 1.15, 1.25, 1.32].map((turn) => { const low = 1 - Math.abs(turn) / 1.32; return onCheek(features, turn, 1.545 + 0.175 * (1 - low) ** 3 - (low > 0.6 ? 0.004 : 0), 0.0015); }), Array(11).fill(0.0048), DARK, { sides: 5, rings: 20 }),
+      // The chin strap runs from a button on each side of the hat, down in front of the ears and across the chin.
+      limb([[-0.108, 1.728, 0.03], [-0.1, 1.706, 0.031], ...[-1.24, -1.12, -0.85, -0.5, -0.22, 0, 0.22, 0.5, 0.85, 1.12, 1.24].map((turn) => onCheek(features, turn, 1.553 + 0.132 * (Math.abs(turn) / 1.24) ** 2, 0.003)), [0.1, 1.706, 0.031], [0.108, 1.728, 0.03]], Array(15).fill(0.0046), DARK, { sides: 6, rings: 30 }),
+      ...[-1, 1].map((side) => ball([side * 0.111, 1.73, 0.03], [0.007, 0.0105, 0.0105], BRASS, 6)),
     ];
     case 'bearskin': return [
       turned([[0.105, 1.69], [0.13, 1.75], [0.142, 1.87], [0.128, 1.99], [0.075, 2.06], [0.001, 2.075]], FUR, { steps: 16, depth: 1.05 }),
