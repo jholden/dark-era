@@ -9,7 +9,7 @@ import {
 } from '../src/sim';
 import { FORECASTS, forecastWeather, type Forecast } from '../src/weather';
 
-const QUIET: Events = { shots: [], deaths: [], clashes: [], flags: [], marks: [], kills: [], parries: [] };
+const QUIET: Events = { shots: [], deaths: [], clashes: [], flags: [], marks: [], kills: [], parries: [], crews: [] };
 
 interface Player {
   socket: WebSocket | null; // null for the computer
@@ -215,6 +215,7 @@ function viewFor(battle: Battle, player: Player, events: Events): BattleView {
       .map((shot) => ({ ...shot, x: round(shot.x), z: round(shot.z), heading: round(shot.heading), reach: round(shot.reach) })),
     deaths: events.deaths.filter((id) => player.introduced.has(id)),
     kills: events.kills.filter(({ by, of }) => own.has(by) && player.introduced.has(of)).map(({ by }) => by),
+    crews: visible.filter((s) => events.crews.includes(s.id)).map(({ id, side, type, role, regiment, banner, height }) => ({ id, side, type, role, regiment, banner, height })),
     parries: events.parries.filter((id) => ids.has(id)),
     clashes: events.clashes.slice(0, 6),
     flags: events.flags.filter(({ by }) => player.introduced.has(by)),
@@ -231,6 +232,7 @@ function isValidCommand(value: unknown): value is Command {
   const c = value as Command;
   if (c.kind === 'move' || c.kind === 'bombard') return Number.isFinite(c.x) && Number.isFinite(c.z);
   if (c.kind === 'attack') return Number.isInteger(c.regiment);
+  if (c.kind === 'crew') return Number.isInteger(c.gun);
   if (c.kind === 'form') return FORMATIONS.includes(c.formation);
   if (c.kind === 'atWill') return typeof c.on === 'boolean';
   return (PLAIN_ORDERS as readonly string[]).includes(c.kind);

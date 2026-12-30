@@ -8,7 +8,7 @@ import {
 } from '../src/sim';
 
 function run(battle: Battle, seconds: number): Events {
-  const all: Events = { shots: [], deaths: [], clashes: [], flags: [], marks: [], kills: [], parries: [] };
+  const all: Events = { shots: [], deaths: [], clashes: [], flags: [], marks: [], kills: [], parries: [], crews: [] };
   for (let t = 0; t < seconds - 1e-9 && !battle.winner; t += TICK) {
     const events = step(battle, TICK);
     all.shots.push(...events.shots); all.deaths.push(...events.deaths); all.clashes.push(...events.clashes);
@@ -121,6 +121,21 @@ describe('the firing drill', () => {
     expect(run(battle, 5).shots).toHaveLength(0);
     order(battle, 'west', a, { kind: 'atWill', on: true });
     expect(run(battle, 12).shots.length).toBeGreaterThan(24);
+  });
+});
+
+describe('cannons', () => {
+  it('get a new crew from the infantry when their own has fallen, and fire again', () => {
+    const { battle, men: [guns, infantry] } = setup(['west', 'artillery', -30, 0], ['west', 'infantry', -30, -14], ['east', 'infantry', 8, 0]);
+    battle.soldiers = battle.soldiers.filter((s) => s.type !== 'artillery' || s.role === 'gun');
+    const [gun] = guns.filter((s) => s.role === 'gun');
+    order(battle, 'west', [gun], { kind: 'atWill', on: true });
+    expect(run(battle, 8).shots).toHaveLength(0);
+    order(battle, 'west', infantry, { kind: 'crew', gun: gun.id });
+    const { shots } = run(battle, 25);
+    expect(infantry.filter((s) => s.role === 'crew' && s.serves === gun.id)).toHaveLength(4);
+    expect(infantry.filter((s) => s.role === 'soldier')).toHaveLength(20);
+    expect(shots.some((shot) => shot.from === gun.id)).toBe(true);
   });
 });
 

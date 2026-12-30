@@ -330,8 +330,9 @@ const LAUREL = `<svg class="laurel" viewBox="0 0 60 120" aria-hidden="true"><pat
   const x = u ** 3 * 56 + 3 * u * u * t * 22 + 3 * u * t * t * 8 + t ** 3 * 26, y = u ** 3 * 114 + 3 * u * u * t * 104 + 3 * u * t * t * 66 + t ** 3 * 10;
   return [-1, 1].map((side) => `<ellipse cx="0" cy="-10" rx="4.6" ry="11" transform="translate(${x.toFixed(1)} ${y.toFixed(1)}) rotate(${(-62 + t * 78 + side * 40).toFixed(0)})" />`).join('');
 }).join('')}</svg>`;
-const called = (man: Recruit) => nameOf(man, nations[side]).name;
-const from = (man: Recruit) => `${called(man)}, from ${nameOf(man, nations[side]).town}`;
+const known = (man: Recruit) => nameOf(army.get(man.id) ?? man, nations[side]); // as he was when he joined, whatever he does now
+const called = (man: Recruit) => known(man).name;
+const from = (man: Recruit) => `${called(man)}, from ${known(man).town}`;
 const jobOf = ({ role, type }: Recruit) => role === 'guard' ? 'bodyguard' : role === 'flag' ? 'flag bearer' : role === 'crew' ? 'gunner'
   : type === 'riflemen' ? 'rifleman' : type === 'mercenaries' ? 'mercenary' : type === 'sabers' ? 'swordsman' : type === 'lancers' ? 'lancer' : type === 'band' ? 'bandsman' : 'infantryman';
 const HERO = 4; // enemies a man must take down before his death is news
@@ -555,7 +556,7 @@ function groundUnder(men: Figure[]): string {
 /** Who the one selected man is. A cannon has no name, but it does have a score. */
 function aboutOne({ recruit, pose }: Figure): string {
   const down = kills.get(recruit.id) ?? 0, score = down ? `. Enemies down: ${down}` : '';
-  if (recruit.role === 'gun') return `1 cannon${score}`;
+  if (recruit.role === 'gun') return `1 cannon${score}${field.needsCrew(field.figure(recruit.id)!) ? '. It needs more men: select infantry and right-click it' : ''}`;
   const doing = pose === 'aim' ? ', aiming' : pose === 'reload' ? ', reloading' : pose === 'empty' ? ', needs to reload' : '';
   return `${from(recruit)}: ${jobOf(recruit)}${doing}${score}`;
 }
@@ -598,6 +599,8 @@ const dragRect = () => ({
 });
 const isDrag = () => dragStart !== null && Math.hypot(mouse.x - dragStart.x, mouse.y - dragStart.y) > 6;
 
+/** Foot soldiers can take the place of a cannon's fallen crew. */
+const canCrew = ({ recruit }: Figure) => recruit.role === 'soldier' && isMusketeer(recruit.type);
 addEventListener('pointerdown', () => field.sound.start());
 canvas.addEventListener('pointerdown', (event) => {
   Object.assign(mouse, { x: event.clientX, y: event.clientY });
@@ -610,6 +613,9 @@ canvas.addEventListener('pointerdown', (event) => {
     if (target && target.recruit.side !== side) {
       orderSelected({ kind: 'attack', regiment: target.recruit.regiment });
       field.sound.order(chosen().some((f) => isMounted(f.recruit.type) || f.recruit.type === 'mercenaries') ? 'charge' : 'march', nations[side]);
+    } else if (target && field.needsCrew(target) && chosen().some(canCrew)) {
+      orderSelected({ kind: 'crew', gun: target.recruit.id });
+      field.sound.order('march', nations[side]);
     } else {
       const destination = field.groundAt(event.clientX, event.clientY);
       if (!destination) return;
@@ -702,6 +708,7 @@ function frame(now: number) {
       nextLook = now + 120;
       const under = selected.size && mouse.inside && !dragStart ? field.figureAt(mouse.x, mouse.y) : null;
       canvas.classList.toggle('attacking', !!under && under.recruit.side !== side);
+      canvas.classList.toggle('crewing', !!under && under.recruit.side === side && field.needsCrew(under) && chosen().some(canCrew));
     }
   }
   if (over) $('you').style.transform = `translate(${over.x}px, ${over.y}px) translate(-50%, -100%)`;

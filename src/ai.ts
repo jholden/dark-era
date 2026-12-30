@@ -2,7 +2,7 @@
 import type { Formation } from './formation';
 import { MAP, clampToMap, distance, type Point } from './map';
 import {
-  CORNER, STATS, atTruce, closest, giveOrder, hasGun, armyMorale, isMounted, isMusketeer, isRouting, middle,
+  CORNER, STATS, atTruce, closest, crewOf, giveOrder, hasGun, armyMorale, isMounted, isMusketeer, isRouting, middle,
   type Battle, type Command, type Loadout, type Side, type Soldier, type UnitType,
 } from './sim';
 
@@ -114,6 +114,13 @@ export function commandArmy(battle: Battle, side: Side, difficulty: Difficulty =
         give({ kind: 'atWill', on: false }); // it works through the drill itself, as fast as its skill allows
       } else give({ kind: 'move', ...advancePoint(battle, side, group, army, infantry) });
     }
+  }
+
+  // Foot soldiers take over cannons that stand without a crew, if nobody is about to overrun them.
+  for (const gun of battle.soldiers.filter((s) => s.side === side && s.role === 'gun')) {
+    if (crewOf(battle, gun).length >= 2 || enemies.some((e) => distance(e.at, gun) < NEW_CREW.safe)) continue;
+    const helpers = nearest(gun, infantry.filter((g) => g.men.length >= NEW_CREW.spare));
+    if (helpers && distance(helpers.at, gun) < NEW_CREW.reach) order(helpers, { kind: 'crew', gun: gun.id });
   }
 
   // Bands follow close behind the infantry, so the men can hear them.
@@ -230,6 +237,7 @@ function pickTarget(battle: Battle, skill: Skill, group: Group, enemies: Group[]
 }
 
 /** Where to go while no enemy is in sight: across the field in a broad front, then searching the edges. */
+const NEW_CREW = { safe: 30, reach: 35, spare: 10 };
 const TAKES_HILL = 65, SEARCHES = 100; // seconds
 function advancePoint(battle: Battle, side: Side, group: Group, army: Group[], infantry: Group[]): Point {
   const ahead = side === 'west' ? 1 : -1;

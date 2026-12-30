@@ -39,6 +39,7 @@ export interface Soldier extends Point {
   through: (Point & { until: number }) | null; // a horseman breaking through the enemy: the spot behind them where he pulls up and turns
   momentum: number; // seconds spent charging, which makes the first blow count
   task: 'haul' | 'lift' | 'wheel' | 'trail' | 'ram' | null; // what a crewman's hands are doing at his gun
+  mans: number | null; // the cannon he is running to, to take the place of its fallen crew
   serves: number | null; // the gun a crewman works, or the general a guard protects
   drill: Drill;
   wanted: Drill;
@@ -66,12 +67,13 @@ export type Command =
   | { kind: 'move'; x: number; z: number }
   | { kind: 'attack'; regiment: number }
   | { kind: 'bombard'; x: number; z: number } // breaks down a city wall there
+  | { kind: 'crew'; gun: number } // foot soldiers take over a cannon that has lost its men
   | { kind: 'form'; formation: Formation }
   | { kind: 'atWill'; on: boolean }
   | { kind: (typeof PLAIN_ORDERS)[number] };
 
 export interface Shot { from: number; kind: 'musket' | 'cannon' | 'canister'; x: number; z: number; heading: number; reach: number }
-export interface Events { shots: Shot[]; deaths: number[]; clashes: Point[]; flags: { by: number; from: number }[]; marks: Mark[]; kills: { by: number; of: number }[]; parries: number[] } // flags: who took one up, and which fallen man had it
+export interface Events { shots: Shot[]; deaths: number[]; clashes: Point[]; flags: { by: number; from: number }[]; marks: Mark[]; kills: { by: number; of: number }[]; parries: number[]; crews: number[] } // flags: who took one up, and which fallen man had it
 
 export interface Truce { offer: { side: Side; until: number } | null; until: number; next: number } // `until` is when the fighting starts again, `next` when one may be offered
 export interface Battle {
@@ -307,7 +309,7 @@ export function addRegiment(
     height: role === 'gun' || role === 'crew' ? 1 : // gunners all fit their gun
       0.91 + battle.random() * 0.18,
     pace: role === 'gun' ? 1 : 0.88 + battle.random() * 0.24,
-    hp: role === 'leader' ? LEADER_HP : STATS[type].hp, formation: 'line', rank: 0, bombard: null, goal: null, onward: null, chase: null, attacking: false, charging: false, route: null, arriving: false, through: null, momentum: 0, serves: null, task: null,
+    hp: role === 'leader' ? LEADER_HP : STATS[type].hp, formation: 'line', rank: 0, bombard: null, goal: null, onward: null, chase: null, attacking: false, charging: false, route: null, arriving: false, through: null, momentum: 0, mans: null, serves: null, task: null,
     drill: 'march', wanted: 'march', stageLeft: 0, fireIn: null, atWill: false,
     loaded: true, reloadLeft: 0, strikeLeft: 0, striking: 0, post: null, glance: 0, stumble: 0, fatigue: 0, firedAt: -Infinity, heard: null,
   }));
@@ -349,6 +351,8 @@ export function command(battle: Battle, side: Side, ids: number[], order: Comman
   if (order.kind === 'attack') {
     const target = battle.soldiers.filter((s) => s.regiment === order.regiment && battle.seen[side].has(s.id));
     if (target.length) attack(attackers, order.regiment, middle(target));
+  } else if (order.kind === 'crew') {
+    sendCrew(battle, men, order.gun);
   } else if (order.kind === 'bombard') {
     bombard(battle, men, order);
   } else if (order.kind === 'move') {
@@ -407,7 +411,7 @@ function marchOn(battle: Battle) {
 }
 
 /** What an order can change about a man. */
-const ORDERED = ['bombard', 'goal', 'onward', 'chase', 'attacking', 'charging', 'through', 'momentum', 'serves', 'heading', 'formation', 'rank', 'drill', 'wanted', 'fireIn', 'atWill', 'reloadLeft'] as const;
+const ORDERED = ['bombard', 'goal', 'onward', 'chase', 'attacking', 'charging', 'through', 'momentum', 'mans', 'serves', 'heading', 'formation', 'rank', 'drill', 'wanted', 'fireIn', 'atWill', 'reloadLeft'] as const;
 /** Seconds until men act on an order: it spreads outward from the flag, everyone has his own reflexes, and a few are half asleep. */
 const REACTION = { least: 0.05, perMeter: 0.025, farthest: 0.5, reflexes: 0.4, dozing: 0.07, dozes: 0.6 };
 
@@ -485,7 +489,7 @@ const offsetFrom = (target: Point, s: Point, center: Point) => ({ x: target.x + 
 
 function release(men: Soldier[]) {
   for (const s of men) {
-    s.goal = null; s.onward = null; s.bombard = null; s.chase = null; s.attacking = false; s.charging = false; s.through = null; s.momentum = 0; s.wanted = 'march'; s.drill = 'march'; s.fireIn = null;
+    s.goal = null; s.onward = null; s.bombard = null; s.chase = null; s.attacking = false; s.charging = false; s.through = null; s.momentum = 0; s.mans = null; s.wanted = 'march'; s.drill = 'march'; s.fireIn = null;
   }
 }
 
@@ -731,7 +735,7 @@ function turnWind({ wind, time, random }: Battle, dt: number) {
 }
 
 export function step(battle: Battle, dt: number): Events {
-  const events: Events = { shots: [], deaths: [], clashes: [], flags: [], marks: [], kills: [], parries: [] };
+  const events: Events = { shots: [], deaths: [], clashes: [], flags: [], marks: [], kills: [], parries: [], crews: [] };
   if (battle.winner) return events;
   if (battle.countdown > 0) {
     battle.countdown = Math.max(0, battle.countdown - dt);
@@ -773,6 +777,7 @@ export function step(battle: Battle, dt: number): Events {
     if (s.through) { breakThrough(battle, s, s.through, grid, dt); continue; }
     if (!peace && guardGeneral(battle, s, grid, dt)) continue;
     if (peace && s.goal && !s.arriving && breaksTruce(s, grid)) s.goal = null;
+    if (s.mans !== null) { manGun(battle, s, byId.get(s.mans), dt, events); continue; }
     const flag = flagSeekers.get(s);
     if (flag) fetchFlag(battle, s, flag, dt, events);
     else if (s.chase !== null) charge(battle, s, grid, targets, dt);
@@ -830,6 +835,27 @@ function sendForFlags(battle: Battle): Map<Soldier, Battle['fallenFlags'][number
   }
   return seekers;
 }
+/** The nearest of these men who carry muskets run to a cannon to fill the gaps in its crew. */
+function sendCrew(battle: Battle, men: Soldier[], id: number) {
+  const gun = battle.soldiers.find((s) => s.id === id && s.role === 'gun' && s.side === men[0].side);
+  if (!gun) return;
+  const missing = GUN_CREW - crewOf(battle, gun).length - battle.soldiers.filter((s) => s.mans === id).length;
+  const able = men.filter((s) => s.role === 'soldier' && isMusketeer(s.type) && s.mans === null).sort((a, b) => distance(a, gun) - distance(b, gun)).slice(0, Math.max(0, missing));
+  release(able);
+  for (const s of able) s.mans = id;
+}
+/** He runs to the cannon, and belongs to its battery once he gets there. */
+function manGun(battle: Battle, s: Soldier, gun: Soldier | undefined, dt: number, events: Events) {
+  if (!gun || crewOf(battle, gun).length >= GUN_CREW) { s.mans = null; return; }
+  events.crews.push(s.id);
+  if (distance(s, gun) > 2.2) { walk(battle, s, gun, dt, CHARGE_SPEED.foot); return; }
+  release([s]);
+  const battery = battle.regiments.get(gun.regiment)!;
+  battery.routing = false;
+  battery.morale = Math.max(battery.morale, 60);
+  Object.assign(s, { role: 'crew', type: 'artillery', regiment: gun.regiment, serves: gun.id, formation: 'line', rank: 0, atWill: false, loaded: true, reloadLeft: 0, height: 1, heard: null } satisfies Partial<Soldier>);
+}
+
 function fetchFlag(battle: Battle, s: Soldier, flag: Battle['fallenFlags'][number], dt: number, events: Events) {
   if (distance(s, flag) > 1.2 && !walk(battle, s, flag, dt, CHARGE_SPEED.foot)) return;
   battle.fallenFlags = battle.fallenFlags.filter((f) => f !== flag);
@@ -1148,7 +1174,8 @@ export const GUN_WORK: readonly Work[] = [...STANDING_BY, LOADING[0], ...HAULING
 const SPARE_HANDS = [[-2.4, -1], [2.4, -1], [-2.4, -2.6], [2.4, -2.6]];
 /** Sideways and ahead. The last guard's place is the banner's. */
 const GUARD_PLACES = [[-2, 2.4], [2, 2.4], [-3.1, -0.3], [3.1, -0.3], [-2.2, -3], [2.2, -3], [0, 4.2], [0, -5.6], [0, -3.2]];
-const crewOf = (battle: Battle, post: Soldier) =>
+export const GUN_CREW = 4;
+export const crewOf = (battle: Battle, post: Soldier) =>
   battle.soldiers.filter((s) => s.serves === post.id && !isRouting(battle, s));
 
 // --- Movement helpers

@@ -11,7 +11,7 @@ import { buildMist } from './mist';
 import type { MapId } from './battlefields';
 import { MAP, groundOf, type Ground, type Mark, type Point } from './map';
 import type { BattleView, Nation, Recruit } from './protocol';
-import { isMounted, isMusketeer, type Side, type UnitType } from './sim';
+import { GUN_CREW, isMounted, isMusketeer, type Side, type UnitType } from './sim';
 import { clarity } from './weather';
 import { Smoke } from './smoke';
 import { Sound } from './sound';
@@ -325,6 +325,7 @@ export class Field {
     this.side = side;
     for (const recruit of view.recruits) this.army.enlist(recruit, nations);
     for (const { by, from } of view.flags) this.army.raiseFlag(by, from, nations);
+    for (const recruit of view.crews) this.army.joinCrew(recruit, nations);
     const before = new Map(this.mine(side).map((f) => [f.recruit.id, f.pose]));
     this.army.report(view.men);
     this.storm.goal = view.storm;
@@ -583,6 +584,11 @@ export class Field {
   seesEnemies(side: Side): boolean { return this.living().some((f) => f.recruit.side !== side && f.recruit.role !== 'gun'); }
 
   /** A side's flag bearers among these men. */
+  figure(id: number): Figure | undefined { return this.army.figures.get(id); }
+  /** Whether this is a cannon with gaps in its crew. */
+  needsCrew(gun: Figure): boolean {
+    return gun.recruit.role === 'gun' && this.living().filter((f) => f.recruit.role === 'crew' && f.recruit.regiment === gun.recruit.regiment && Math.hypot(f.x - gun.x, f.z - gun.z) < 4).length < GUN_CREW;
+  }
   flagsAmong(ids: number[], side: Side): Recruit[] {
     return ids.map((id) => this.army.figures.get(id)?.recruit).filter((r) => r?.side === side && r.role === 'flag').map((r) => r!);
   }

@@ -1,6 +1,6 @@
 // Draws and animates every man, horse, gun and flag. The fallen stay where they drop.
 import * as THREE from 'three';
-import { DEATH_POSES, FIGURE_POSES, FLAG_HEIGHT, FLAG_TILT, FLAG_TOP, LOOKS, SADDLE, WHEELS, WHEEL_RADIUS, isRider, packIn, sculptFigure, sculptGun, sculptInSteps, sculptHorse, sculptWheel, type FigureKind, type FigurePose } from './figures';
+import { DEATH_POSES, FIGURE_POSES, FLAG_HEIGHT, FLAG_TILT, FLAG_TOP, LOOKS, SADDLE, WHEELS, WHEEL_RADIUS, isRider, packIn, sculptFigure, sculptGun, sculptInSteps, sculptHorse, sculptWheel, type FigureKind, type FigurePose, type Part } from './figures';
 import { WHITE_FLAG, flagOf, makeFlagMesh, wind } from './flags';
 import type { FogOfWar } from './fog';
 import { HORSE_WEIGHTS, collapse, ride, type Motion } from './horse';
@@ -236,13 +236,13 @@ export class Army {
     return false;
   }
 
-  /** `bearer` holds the finished figure of a man who has taken up his legion's flag. */
-  private muster(nation: Nation, kind: Kind, look: number, bearer?: { near: THREE.BufferGeometry; far: THREE.BufferGeometry }): Squad {
-    const capacity = kind === 'infantry' && !bearer ? CAPACITY : FEW;
+  /** `made` holds the finished figure of a man who has taken on another job. */
+  private muster(nation: Nation, kind: Kind, look: number, made?: { part: Part; near: THREE.BufferGeometry; far: THREE.BufferGeometry }): Squad {
+    const capacity = kind === 'infantry' && !made ? CAPACITY : FEW;
     const person = new THREE.InstancedBufferAttribute(new Float32Array(capacity * 4).fill(1), 4);
     const glances = new THREE.InstancedBufferAttribute(new Float32Array(capacity), 1);
-    const model = (sculpt: () => THREE.BufferGeometry, poses: number, looks = person, made?: typeof bearer): Model => {
-      const { near, far } = made ?? { near: sculpt(), far: withDetail(FAR_DETAIL, sculpt) };
+    const model = (sculpt: () => THREE.BufferGeometry, poses: number, looks = person, ready?: typeof made): Model => {
+      const { near, far } = ready ?? { near: sculpt(), far: withDetail(FAR_DETAIL, sculpt) };
       near.setAttribute('person', looks);
       far.setAttribute('person', looks);
       if (looks === person) for (const g of [near, far]) g.setAttribute('glance', glances);
@@ -258,12 +258,12 @@ export class Army {
       return { mesh, near, far, lowNear, lowFar };
     };
     const squad: Squad = {
-      ...model(() => (kind === 'gun' ? sculptGun(nation) : sculptFigure(nation, kind, look)), BLENDED, person, bearer),
+      ...model(() => (kind === 'gun' ? sculptGun(nation) : sculptFigure(nation, kind, look)), BLENDED, person, made),
       horse: kind !== 'gun' && isRider(kind) ? model(() => sculptHorse(nation, kind, look), HORSE_WEIGHTS) : null,
       wheels: kind === 'gun' ? model(() => sculptWheel(nation), 0, new THREE.InstancedBufferAttribute(new Float32Array(capacity * WHEELS.length * 4).fill(1), 4)) : null,
       person, glances, drawn: [], painted: [],
     };
-    this.squads.set([nation, kind, look, ...(bearer ? ['bearer'] : [])].join(' '), squad);
+    this.squads.set([nation, kind, look, ...(made ? [made.part] : [])].join(' '), squad);
     return squad;
   }
   private *models(): Generator<Model> {
@@ -288,34 +288,35 @@ export class Army {
 
   // --- Taking up a fallen flag
 
-  private bearer: { model: [Nation, FigureKind, number]; steps: Generator<void, void> } | null = null;
-  /** The man nearest to a fallen flag will most likely take it up. The figure of him carrying it is sculpted a little each frame until then. */
+  /** Figures of men with a new job, sculpted a little each frame while they are on their way to it. */
+  private readonly making: { key: string; steps: Generator<void, void> }[] = [];
+  /** The man nearest to a fallen flag will most likely take it up. */
   private expectBearer(from: Figure) {
     const near = [...this.figures.values()].filter((f) => f.deadFor === null && f.recruit.regiment === from.recruit.regiment && f.recruit.role === 'soldier');
-    if (near.length) this.beginBearer(near.reduce((a, b) => (Math.hypot(b.x - from.x, b.z - from.z) < Math.hypot(a.x - from.x, a.z - from.z) ? b : a)));
+    if (near.length) this.begin(near.reduce((a, b) => (Math.hypot(b.x - from.x, b.z - from.z) < Math.hypot(a.x - from.x, a.z - from.z) ? b : a)), 'bearer');
   }
-  private beginBearer(f: Figure) {
-    const kind = kindOf(f.recruit) as FigureKind, model: [Nation, FigureKind, number] = [f.nation, kind, lookOf(kind, f.mix)];
-    if (this.squads.has(`${model.join(' ')} bearer`) || this.bearer?.model.join(' ') === model.join(' ')) return;
-    this.bearer = { model, steps: this.sculptBearer(model) };
+  /** Starts on the figure of this man in his own uniform, doing another job. Returns the name it will have. */
+  private begin(f: Figure, part: Part): string {
+    const kind = kindOf(f.recruit) as FigureKind, look = lookOf(kind, f.mix), key = `${f.nation} ${kind} ${look} ${part}`;
+    if (!this.squads.has(key) && !this.making.some((m) => m.key === key)) this.making.push({ key, steps: this.sculptSlowly([f.nation, kind, look], part) });
+    return key;
   }
-  private *sculptBearer(model: [Nation, FigureKind, number]): Generator<void, void> {
+  private *sculptSlowly(model: [Nation, FigureKind, number], part: Part): Generator<void, void> {
     const made: THREE.BufferGeometry[] = [];
     for (const detail of [1, FAR_DETAIL]) {
-      const steps = sculptInSteps(...model, 'bearer');
+      const steps = sculptInSteps(...model, part);
       for (;;) {
         const step = detail === 1 ? steps.next() : withDetail(detail, () => steps.next());
         if (step.done) { made.push(step.value); break; }
         yield;
       }
     }
-    this.muster(...model, { near: made[0], far: made[1] });
+    this.muster(...model, { part, near: made[0], far: made[1] });
   }
-  /** Returns the figure of this man with the flag, finishing it on the spot if it isn't ready. */
-  private asBearer(f: Figure): Squad {
-    this.beginBearer(f);
-    const kind = kindOf(f.recruit), key = `${f.nation} ${kind} ${lookOf(kind, f.mix)} bearer`;
-    while (!this.squads.has(key)) this.bearer!.steps.next();
+  /** Returns the figure of this man in his new job, finishing it on the spot if it isn't ready. */
+  private dressedAs(f: Figure, part: Part): Squad {
+    const key = this.begin(f, part), made = this.making.find((m) => m.key === key);
+    while (!this.squads.has(key)) made!.steps.next();
     return this.squads.get(key)!;
   }
 
@@ -344,10 +345,21 @@ export class Army {
   raiseFlag(by: number, from: number, nations: Record<Side, Nation>) {
     const man = this.figures.get(by), fallen = this.figures.get(from);
     if (!man || man.deadFor !== null || man.recruit.role === 'flag') return;
-    this.enlist({ ...man.recruit, role: 'flag' }, nations, fallen?.flag, this.asBearer(man));
+    this.reassign(man, { ...man.recruit, role: 'flag' }, 'bearer', nations, fallen?.flag);
     if (fallen) fallen.flag = null;
+  }
+  /** A foot soldier on his way to a cannon that has lost its crew, or already there. */
+  joinCrew(recruit: Recruit, nations: Record<Side, Nation>) {
+    const man = this.figures.get(recruit.id);
+    if (!man || man.deadFor !== null || man.recruit.role === 'crew') return;
+    if (recruit.role === 'crew') this.reassign(man, recruit, 'crewman', nations);
+    else this.begin(man, 'crewman');
+  }
+  /** Gives a man a new job without moving him. */
+  private reassign(man: Figure, recruit: Recruit, part: Part, nations: Record<Side, Nation>, flag?: Figure['flag']) {
+    this.enlist(recruit, nations, flag, this.dressedAs(man, part));
     const { x, y, z, heading, toX, toZ, toHeading, stride, speed } = man;
-    Object.assign(this.figures.get(by)!, { x, y, z, heading, toX, toZ, toHeading, stride, speed });
+    Object.assign(this.figures.get(recruit.id)!, { x, y, z, heading, toX, toZ, toHeading, stride, speed });
   }
 
   /** The fallen near a new crater sink or rise with the ground. */
@@ -447,7 +459,7 @@ export class Army {
   animate(dt: number, selected: Set<number>, detail: Detail, side: Side | null, view: THREE.Frustum | null) {
     for (const model of this.models()) model.mesh.geometry = model[detail];
     for (const squad of this.squads.values()) squad.drawn = [];
-    if (this.bearer?.steps.next().done) this.bearer = null;
+    if (this.making[0]?.steps.next().done) this.making.shift();
     if (this.yielding) {
       this.yielding.seconds += dt;
       const { side: beaten, seconds } = this.yielding, white = this.flags.get(WHITE_FLAG.key)?.mesh;
