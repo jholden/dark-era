@@ -42,7 +42,7 @@ const INFANTRY: Record<Nation, Partial<Outfit>[]> = {
   france: [{}, { hat: 'bearskin', fringed: true }, { hat: 'covered', trim: 0x3f7a3a, legs: 0xcfc7b2, plume: 0x3f7a3a }],
   britain: [{}, { hat: 'bearskin', fringed: true, trim: 0x2b3f77, plume: 0xf3efe4 }, { hat: 'covered', trim: 0x2f5a3a, legs: 0xe4dfd0, plume: 0x3f7a3a }],
   prussia: [{}, { hat: 'shako', plume: 0xf3efe4, fringed: true }, { trim: 0xe0b040, legs: 0x5f666d }],
-  russia: [{}, { hat: 'mitre', plume: 0xb3262b, fringed: true }, { hat: 'covered', trim: 0x3a5f94, legs: 0x23492f }], // the Pavlovsk Grenadiers kept their old tall caps
+  russia: [{}, { hat: 'mitre', plume: 0xb3262b, fringed: true }, { hat: 'covered', trim: 0x3a5f94, legs: 0x23492f }], // the Pavlovsk Grenadiers kept their old brass caps
   austria: [{}, { hat: 'bearskin', trim: 0x3a5f94 }, { hat: 'covered', trim: 0x3f7a3a, legs: 0x4a78a8, plume: 0x3f7a3a }], // Hungarian regiments wore sky-blue breeches
 };
 const SABERS: Record<Nation, Partial<Outfit>[]> = {
@@ -866,8 +866,8 @@ function hatPlate(emblem: Stroke[], outline: [number, number][], y: number, size
   base.computeVertexNormals();
   return isDetailed() ? [base, relief(emblem, outline, y, size, front)] : [base];
 }
-/** The pressed part of a plate. */
-function relief(emblem: Stroke[], outline: [number, number][], y: number, size: number, front: (x: number, y: number) => number): THREE.BufferGeometry {
+/** The pressed part of a plate. A `bare` one is stamped into the metal of the hat itself: only what stands up shows, and the rest lies just under the surface. */
+function relief(emblem: Stroke[], outline: [number, number][], y: number, size: number, front: (x: number, y: number) => number, bare = false): THREE.BufferGeometry {
   const at = (px: number, py: number, off: number): V3 => [px * size, y + py * size, front(px * size, y + py * size) + off];
   // It fills the outline, or the middle of a sunburst.
   const round = outline === SUNBURST, across = 33, up = 37, top = round ? 0.84 : 1.02, bottom = round ? -0.84 : -0.98, heights: number[] = [], points: V3[] = [];
@@ -881,13 +881,13 @@ function relief(emblem: Stroke[], outline: [number, number][], y: number, size: 
     const py = top + ((bottom - top) * j) / (up - 1), px = ((i / (across - 1)) * 2 - 1) * reach(py), edge = i === 0 || j === 0 || i === across - 1 || j === up - 1;
     const height = edge ? 0 : pressed(emblem, px / (round ? 0.8 : 0.86), py / (round ? 0.8 : 0.9));
     heights.push(height);
-    points.push(at(px, py, edge ? 0.001 : 0.003 + height * size * 0.085));
+    points.push(at(px, py, bare ? height * size * 0.085 - 0.0012 : edge ? 0.001 : 0.003 + height * size * 0.085));
   }
-  const metal = sheet(points, across, false, BRASS), color = metal.attributes.color;
+  const metal = sheet(points, across, false, BRASS), color = metal.attributes.color, flat = bare ? 0.92 : 0.66;
   // Tarnish gathers in the hollows, and polish brightens whatever stands out.
   heights.forEach((height, i) => {
     const around = [i - 1, i + 1, i - across, i + across].map((k) => heights[k] ?? height), hollow = around.reduce((sum, h) => sum + h, 0) / 4 - height;
-    const shade = THREE.MathUtils.clamp(0.66 + 0.34 * Math.min(1, height) - 1.5 * hollow, 0.3, 1.12);
+    const shade = THREE.MathUtils.clamp(flat + (1 - flat) * Math.min(1, height) - 1.5 * hollow, 0.3, 1.12);
     color.setXYZ(i, color.getX(i) * shade, color.getY(i) * shade * (0.9 + 0.1 * shade), color.getZ(i) * shade * (0.75 + 0.25 * shade));
   });
   return metal;
@@ -941,7 +941,7 @@ function hatOf(u: Outfit, nation: Nation, features: Features): THREE.BufferGeome
       limb([[0, 1.93, 0.13], [0, 2.05, 0.03], [0, 1.99, -0.12], [0, 1.7, -0.23], [0, 1.44, -0.24]], [0.035, 0.055, 0.055, 0.045, 0.01], 0x9c1f28, { rings: 14, flatten: 0.75 }),
       upright([0.13, 1.78, 0], 0.32, 0.034, 0xf3efe4), ...hatPlate(EMBLEM[nation], SHIELD, 1.782, 0.034, roundFront(between([[1.68, 0.113], [1.73, 0.12], [1.81, 0.111], [1.87, 0.075]]), 1.12)),
     ];
-    case 'mitre': { // a tall stiff cloth front, in the color of the coat, on a red cloth cap
+    case 'mitre': { // a tall brass front with the eagle stamped straight into it, on a red cloth cap
       // The band goes round whatever sticks out furthest: the cap at the back, the stiff front ahead.
       const band = Array.from({ length: 33 }, (_, i): V3 => {
         const a = (i / 32) * Math.PI * 2 + Math.PI, x = Math.sin(a), z = Math.cos(a), wide = 0.106, deep = 0.034, ahead = 0.087;
@@ -949,9 +949,12 @@ function hatOf(u: Outfit, nation: Nation, features: Features): THREE.BufferGeome
         const r = Math.max(0.11, inside > 0 ? (-B + Math.sqrt(inside)) / (2 * A) : 0) + 0.006;
         return [x * r, 1.714, z * r];
       });
+      const brass = limb([[0, 1.71, 0.085], [0, 1.8, 0.094], [0, 1.95, 0.066], [0, 2.09, 0.026], [0, 2.13, 0.012]], [0.1, 0.112, 0.088, 0.036, 0.008], BRASS, { sides: 16, rings: 14, flatten: 0.3, flatStart: true });
+      const ray = new THREE.Raycaster(), surface = new THREE.Mesh(brass);
+      const front = (x: number, y: number) => { ray.set(vec([x, y, 1]), vec([0, 0, -1])); return ray.intersectObject(surface)[0]?.point.z ?? 0; };
       return [
         turned([[0.106, 1.69], [0.112, 1.75], [0.09, 1.9], [0.045, 2.03], [0.001, 2.07]], u.plume, { steps: 14 }),
-        limb([[0, 1.7, 0.084], [0, 1.8, 0.094], [0, 1.95, 0.066], [0, 2.09, 0.026], [0, 2.13, 0.012]], [0.1, 0.112, 0.088, 0.036, 0.008], u.coat, { sides: 16, rings: 14, flatten: 0.3, flatStart: true }),
+        brass, ...(isDetailed() ? [relief(TWO_HEADED_EAGLE, SHIELD, 1.868, 0.068, front, true)] : []),
         limb(band, Array(33).fill(0.0135), u.trim, { sides: 8, rings: 44 }), ball([0, 2.14, 0.01], [0.026, 0.026, 0.026], 0xf3efe4, 6),
       ];
     }
