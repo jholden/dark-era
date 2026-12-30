@@ -313,14 +313,45 @@ function rammer(hold: Hold): THREE.BufferGeometry[] {
   ];
 }
 
+const TORSO: [number, number][] = [[0.02, 0.87], [0.178, 0.835], [0.176, 0.87], [0.164, 0.95], [0.14, 1.06], [0.155, 1.17], [0.183, 1.3], [0.186, 1.37], [0.15, 1.445], [0.075, 1.49], [0.056, 1.54]];
+const TORSO_DEPTH = 0.74;
+/** Radius of the body at each height above the waist, along the same smooth curve that it is turned from. */
+const girth = (() => {
+  const points = new THREE.SplineCurve(TORSO.map(([r, y]) => new THREE.Vector2(r, y))).getPoints(300).slice(90);
+  return (y: number) => points.reduce((best, p) => (Math.abs(p.y - y) < Math.abs(best.y - y) ? p : best)).x;
+})();
+/** A point on the front of the coat, `off` meters clear of it. */
+const onChest = (x: number, y: number, off: number): V3 => { const r = Math.max(girth(y), Math.abs(x) + 0.01); return [x, y, TORSO_DEPTH * Math.sqrt(r * r - x * x) + off]; };
+/** Half the width of the lapels: broad with sharp corners under the collar, narrowing to the waist. */
+const lapelWidth = (y: number) => (y > 1.37 ? 0.112 - (y - 1.37) * 0.42 : 0.058 + ((y - 1.06) / 0.31) ** 1.25 * 0.054);
+const LAPELS = { bottom: 1.06, top: 1.445 };
+/** Two cloth panels buttoned back over the chest, piped in the regiment's color, with a seam where they meet. */
+function lapels(u: Outfit): THREE.BufferGeometry[] {
+  const across = fewer(12, 6), up = fewer(16, 7), heightAt = (i: number) => LAPELS.bottom + ((LAPELS.top - LAPELS.bottom) * i) / up;
+  const positions: number[] = [], index: number[] = [];
+  for (let i = 0; i <= up; i++) for (let k = 0; k <= across; k++) { const y = heightAt(i); positions.push(...onChest(((k / across) * 2 - 1) * lapelWidth(y), y, 0.0075)); }
+  for (let i = 0; i < up; i++) for (let k = 0; k < across; k++) { const a = i * (across + 1) + k, b = a + across + 1; index.push(a, a + 1, b, a + 1, b + 1, b); }
+  const cloth = new THREE.BufferGeometry();
+  cloth.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  cloth.setIndex(index);
+  cloth.computeVertexNormals();
+  const edge = (s: number) => Array.from({ length: 9 }, (_, i): V3 => { const y = heightAt((i / 8) * up); return onChest(s * lapelWidth(y), y, 0.004); });
+  const piping = (points: V3[], thick: number, color: number) => limb(points, points.map(() => thick), color, { sides: 5, rings: 14 });
+  return [
+    paint(cloth, u.front), piping(edge(-1), 0.0055, u.trim), piping(edge(1), 0.0055, u.trim),
+    piping(Array.from({ length: 5 }, (_, i) => onChest(((i / 4) * 2 - 1) * lapelWidth(LAPELS.bottom), LAPELS.bottom, 0.004)), 0.0055, u.trim),
+    piping(Array.from({ length: 7 }, (_, i) => onChest(0, heightAt((i / 6) * up), 0.0095)), 0.0028, 0x3a3630),
+  ];
+}
+
 /** Body from the waist up, with arms reaching for whatever is held. */
 function upperBody(u: Outfit, hold: Hold, nation: Nation, pack: boolean, streaming: boolean): THREE.BufferGeometry[] {
   const lean = hold.lean ?? 0;
   const tilt = hold.tilt ?? [0, 0, 0];
   const fine = isDetailed();
   const torso = [
-    turned([[0.02, 0.87], [0.178, 0.835], [0.176, 0.87], [0.164, 0.95], [0.14, 1.06], [0.155, 1.17], [0.183, 1.3], [0.186, 1.37], [0.15, 1.445], [0.075, 1.49], [0.056, 1.54]], u.coat, { depth: 0.74, steps: 22 }),
-    ...(u.front === u.coat ? [] : [ball([0, 1.25, 0.052], [0.118, 0.205, 0.104], u.front, 14)]),
+    turned(TORSO, u.coat, { depth: TORSO_DEPTH, steps: 22 }),
+    ...(u.front === u.coat ? [] : lapels(u)),
     // White cross belts, a waist belt and a high collar.
     hoop([0, 1.2, 0], 0.252, 0.017, u.belts, [0, 0, 0.86], [1, 1.6, 0.6]),
     hoop([0, 1.2, 0], 0.254, 0.017, u.belts, [0, 0, -0.86], [1, 1.6, 0.6]),
@@ -393,17 +424,9 @@ function epaulette(s: number, color: number): THREE.BufferGeometry[] {
   ];
 }
 
-/** How far the front of the coat stands out at a given height, for sewing buttons onto. */
-function chest(y: number): number {
-  const line: [number, number][] = [[1, 0.112], [1.08, 0.108], [1.17, 0.13], [1.25, 0.154], [1.33, 0.148], [1.4, 0.128], [1.46, 0.09]];
-  const i = Math.max(1, line.findIndex(([at]) => at >= y));
-  const [[y0, z0], [y1, z1]] = [line[i - 1], line[i]];
-  return z0 + ((z1 - z0) * (y - y0)) / (y1 - y0);
-}
 function buttons(u: Outfit): THREE.BufferGeometry[] {
-  const lapels = u.front !== u.coat;
-  return Array.from({ length: 7 }, (_, i) => 1.1 + i * 0.05).flatMap((y) =>
-    (lapels ? [-0.078, 0.078] : [-0.032, 0.032]).map((x) => ball([x, y, chest(y) - (lapels ? 0.012 : 0.001)], [0.0095, 0.0095, 0.006], BRASS, 4)));
+  const wide = u.front !== u.coat;
+  return Array.from({ length: 7 }, (_, i) => 1.095 + i * 0.05).flatMap((y) => [-1, 1].map((s) => ball(onChest(s * (wide ? lapelWidth(y) - 0.016 : 0.032), y, wide ? 0.0105 : 0.004), [0.0085, 0.0085, 0.006], BRASS, 5)));
 }
 
 /** A head with brow, eye sockets, cheekbones, jaw and chin, and the features that sit on it. */
