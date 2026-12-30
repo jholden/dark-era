@@ -29,7 +29,7 @@ function connect(room = 'test1') {
     async until<T extends ServerMessage['type']>(
       type: T, match: (m: Extract<ServerMessage, { type: T }>) => boolean = () => true,
     ) {
-      for (let i = 0; i < 5000; i++) {
+      for (let i = 0; i < 12000; i++) {
         const found = received.find((m) => m.type === type && match(m as never));
         if (found) return found as Extract<ServerMessage, { type: T }>;
         await new Promise((r) => setTimeout(r, 10));
@@ -98,9 +98,9 @@ it('plays a match against the computer', async () => {
   const start = await a.until('start');
   if (start.map !== 'lake') throw new Error('wrong map');
   if (start.nations.east === 'britain') throw new Error('computer took the wrong nation');
-  // The computer advances, so its men soon come into view.
+  // The computer advances, so its men come into view after a minute or so.
   await a.until('state', (m) => m.view.recruits.some((r) => r.side === 'east'));
-}, 60000);
+}, 130000);
 
 it('reports a taken port to the caller instead of crashing', async () => {
   const second = createGameServer('.');

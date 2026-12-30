@@ -55,6 +55,16 @@ const TRUCE_BELOW = { agrees: 0.7, asks: 0.35 }; // morale: a computer that is w
 interface Group { id: number; type: UnitType; men: Soldier[]; at: Point; formation: Formation }
 
 /** Gives fresh orders to the whole army. */
+/** Where each computer last saw the enemy, so that it goes there when it loses sight of him. */
+const lastSeen = new WeakMap<Battle, Partial<Record<Side, Point>>>();
+/** Remembers the enemy's general if he is in sight, or else his largest legion. A place is forgotten once someone has looked there. */
+function remember(battle: Battle, side: Side, enemies: Group[], army: Group[]) {
+  const known = lastSeen.get(battle) ?? {};
+  lastSeen.set(battle, known);
+  if (enemies.length) known[side] = (enemies.find((e) => e.type === 'general') ?? enemies.reduce((a, b) => (b.men.length > a.men.length ? b : a))).at;
+  else if (known[side] && army.some((g) => distance(g.at, known[side]!) < 14)) delete known[side];
+}
+
 export function commandArmy(battle: Battle, side: Side, difficulty: Difficulty = 'medium') {
   if (difficulty === 'idle') return;
   const skill = SKILLS[difficulty], { offer, next } = battle.truce, spirit = armyMorale(battle, side);
@@ -65,6 +75,7 @@ export function commandArmy(battle: Battle, side: Side, difficulty: Difficulty =
   const enemies = groups(battle, (s) => s.side !== side && battle.seen[side].has(s.id));
   const all = groups(battle, (s) => s.side === side);
   const army = all.filter((g) => g.type !== 'general' && g.type !== 'band');
+  remember(battle, side, enemies, army);
   const infantry = army.filter((g) => isMusketeer(g.type));
   const order = (group: Group, what: Command) => giveOrder(battle, side, group.men.map((s) => s.id), what);
 
@@ -219,6 +230,7 @@ function pickTarget(battle: Battle, skill: Skill, group: Group, enemies: Group[]
 }
 
 /** Where to go while no enemy is in sight: across the field in a broad front, then searching the edges. */
+const TAKES_HILL = 65, SEARCHES = 100; // seconds
 function advancePoint(battle: Battle, side: Side, group: Group, army: Group[], infantry: Group[]): Point {
   const ahead = side === 'west' ? 1 : -1;
   if (isMounted(group.type) && infantry.length) {
@@ -227,11 +239,13 @@ function advancePoint(battle: Battle, side: Side, group: Group, army: Group[], i
   }
   const peers = army.filter((g) => g.type === group.type);
   const place = (peers.indexOf(group) - (peers.length - 1) / 2) * 20;
-  // First take the nearest hill, then the enemy's corner, then the other two.
+  // First take the nearest hill, then the enemy's corner. If he isn't there, search the other corners and the middle, with time to walk to each.
   const [hill, ...others] = battle.ground.spec.hills;
   const height = others.reduce((best, h) => (distance(h, group.at) < distance(best, group.at) ? h : best), hill);
-  if (battle.time < 65) return clampToMap({ x: height.x, z: height.z + place * 0.7 });
-  const [x, z] = [[0, 0], [0.7, 0.7], [0.75, -0.6], [-0.75, 0.6], [0.8, 0.8]][Math.floor(battle.time / 65) % 5];
+  if (battle.time < TAKES_HILL) return clampToMap({ x: height.x, z: height.z + place * 0.7 });
+  const known = lastSeen.get(battle)?.[side];
+  if (known) return clampToMap({ x: known.x, z: known.z + place * 0.5 });
+  const [x, z] = [[0.8, 0.8], [0.75, -0.6], [-0.75, 0.6], [0, 0]][Math.floor((battle.time - TAKES_HILL) / SEARCHES) % 4];
   return clampToMap({ x: ahead * MAP.halfWidth * x - (group.type === 'artillery' ? ahead * 14 : 0), z: ahead * MAP.halfDepth * z + place });
 }
 
