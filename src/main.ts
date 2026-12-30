@@ -172,7 +172,7 @@ const KINDS: Record<SlotType, { name: string; about: string }> = {
   sabers: { name: 'Sword cavalry', about: '12 riders. Best in a long fight' },
   lancers: { name: 'Lancers', about: '12 spears. Best on the charge' },
   artillery: { name: 'Artillery', about: `2 cannon, 8 crew. ${MOST_BATTERIES} slots at most` },
-  band: { name: 'Band', about: 'Men nearby march faster and stay brave' },
+  band: { name: 'Band', about: 'Men nearby march faster and stay brave, so they fight better' },
 };
 const loadout: Loadout = ['infantry', 'infantry', 'riflemen', 'mercenaries', 'sabers', 'lancers', 'artillery', 'band'];
 const reserves: Loadout = ['infantry'];

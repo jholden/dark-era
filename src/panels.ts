@@ -4,6 +4,7 @@ import { drawChart } from './chart';
 import { MAP, type Ground, type Mark, type Point } from './map';
 import { isMounted, type Side, type SlotType } from './sim';
 
+const SHAKEN_BELOW = 50; // morale at which a legion's card warns you that it fights worse
 const CHART_WIDTH = 460; // drawn at twice its size on screen, so it stays sharp
 
 export class WarMap {
@@ -95,13 +96,13 @@ export class LegionCards {
       const own = legions.get(id) ?? [], alive = own.filter((f) => f.recruit.role !== 'gun'), part = (test: (f: Figure) => boolean) => alive.filter(test).length / (alive.length || 1);
       card.most = Math.max(card.most, alive.length);
       const heart = morale.get(id) ?? 0, runs = part((f) => f.routing) > 0.5;
-      const doing = !alive.length ? 'Lost' : runs ? 'Running' : part((f) => f.pose === 'strike' || f.pose === 'charge') > 0.25 ? 'Fighting' : part((f) => f.pose === 'reload') > 0.4 ? 'Loading' : '';
+      const doing = !alive.length ? 'Lost' : runs ? 'Running' : part((f) => f.pose === 'strike' || f.pose === 'charge') > 0.25 ? 'Fighting' : heart < SHAKEN_BELOW ? 'Shaken' : part((f) => f.pose === 'reload') > 0.4 ? 'Loading' : '';
       if (card.doing.textContent !== doing) card.doing.textContent = doing;
       if (card.count.textContent !== String(alive.length)) card.count.textContent = String(alive.length);
       card.men.style.width = `${(alive.length / card.most) * 100}%`;
       card.morale.style.width = `${heart}%`;
       card.button.disabled = !alive.length || runs;
-      card.button.className = `legion${alive.length ? '' : ' lost'}${runs ? ' runs' : ''}${heart < 35 && alive.length ? ' shaken' : ''}${doing === 'Fighting' ? ' fights' : ''}${own.some((f) => selected.has(f.recruit.id)) ? ' chosen' : ''}`;
+      card.button.className = `legion${alive.length ? '' : ' lost'}${runs ? ' runs' : ''}${heart < SHAKEN_BELOW && alive.length ? ' shaken' : ''}${doing === 'Fighting' ? ' fights' : ''}${own.some((f) => selected.has(f.recruit.id)) ? ' chosen' : ''}`;
     }
   }
 }

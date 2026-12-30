@@ -161,7 +161,9 @@ const SOFT_GROUND = { ford: { foot: 0.5, horse: 0.65, gun: 0.4 }, marsh: { foot:
 const WOODS_RIDING = 0.55, WOODS_HAULING = 0.6; // speed of horses and guns among the trees
 /** Small human failings. All of them are mild, and both armies have the same. */
 const MISFIRE = { dry: 0.03, snow: 0.06 }; // chance that a musket only clicks
-const LOADING_PACE = { least: 0.87, spread: 0.26, fear: 0.25 }; // quick and slow hands, and how much a shaken legion fumbles
+const LOADING_PACE = { least: 0.87, spread: 0.26 }; // quick and slow hands
+/** Below this morale a legion fights worse, the lower the more. The rest is what it has lost when none is left: small shares, so that one bad volley doesn't decide a battle. */
+const SHAKEN = { below: 60, loading: 0.25, aim: 0.25, blows: 0.25, charge: 0.15 };
 const SWAY = 0.1; // how much a marching line bends
 const STUMBLE = { chance: 0.0004, badGround: 2, steep: 0.9, down: 0.7, catchUp: 2, hurry: 1.3 }; // chance each second on foot
 const TIRED = { after: 15, rested: 30, speed: 0.18, aim: 0.18 }; // seconds, then the share lost when worn out
@@ -759,10 +761,14 @@ function fetchFlag(battle: Battle, s: Soldier, flag: Battle['fallenFlags'][numbe
   events.flags.push({ by: s.id, from: flag.from });
 }
 
+/** From 0 for a steady man to 1 for one whose legion has lost all heart. */
+function fearOf(battle: Battle, s: Soldier): number {
+  return Math.max(0, 1 - battle.regiments.get(s.regiment)!.morale / SHAKEN.below);
+}
+
 /** How long this man takes to load this time. */
 function loadingTime(battle: Battle, s: Soldier): number {
-  const fear = 1 - battle.regiments.get(s.regiment)!.morale / 100;
-  return STATS[s.type].reload * (LOADING_PACE.least + battle.random() * LOADING_PACE.spread) * (1 + LOADING_PACE.fear * fear);
+  return STATS[s.type].reload * (LOADING_PACE.least + battle.random() * LOADING_PACE.spread) * (1 + SHAKEN.loading * fearOf(battle, s));
 }
 
 function workGun(battle: Battle, s: Soldier, dt: number, wound: (s: Soldier) => void, events: Events) {
@@ -823,7 +829,7 @@ function workGun(battle: Battle, s: Soldier, dt: number, wound: (s: Soldier) => 
 
 /** How the ground changes a shot: better from above, worse at a man among the trees. */
 function aimAt(battle: Battle, from: Soldier, at: Soldier): number {
-  return fromAbove(battle, from, at, HIGH_SHOT) * (battle.ground.inWoods(at) ? WOODS_COVER : 1) * (at.formation === 'skirmish' ? SPREAD_OUT : 1) * (battle.ground.isOnWall(at) && battle.ground.isWalledOff(from, at) ? RAMPART_COVER : battle.ground.isBehindWall(at, from) ? WALL_COVER : battle.ground.craterDepth(at) > CRATER.deep ? CRATER.cover : 1);
+  return fromAbove(battle, from, at, HIGH_SHOT) * (1 - SHAKEN.aim * fearOf(battle, from)) * (battle.ground.inWoods(at) ? WOODS_COVER : 1) * (at.formation === 'skirmish' ? SPREAD_OUT : 1) * (battle.ground.isOnWall(at) && battle.ground.isWalledOff(from, at) ? RAMPART_COVER : battle.ground.isBehindWall(at, from) ? WALL_COVER : battle.ground.craterDepth(at) > CRATER.deep ? CRATER.cover : 1);
 }
 function fromAbove(battle: Battle, s: Soldier, enemy: Soldier, gain: typeof HIGH_SHOT): number {
   return Math.max(gain.least, Math.min(gain.most, 1 + (battle.ground.rise(s) - battle.ground.rise(enemy)) * gain.perRise));
@@ -896,9 +902,10 @@ function melee(battle: Battle, s: Soldier, grid: Grid, wound: (s: Soldier) => vo
   // The first blow of a charge lands with the weight of the run behind it, above all a lance.
   const lance = s.type === 'lancers';
   const impact = s.through ? (isMounted(enemy.type) ? (lance ? SHOCK.lanceOnHorse : SHOCK.saberOnHorse) : lance ? SHOCK.lance : SHOCK.impact) : s.charging && s.momentum >= FULL_TILT ? (lance ? 2.6 : 1.8) : 1;
-  if (battle.random() < meleeChance(battle, s, enemy) * impact * fromAbove(battle, s, enemy, HIGH_BLOW)) wound(enemy);
+  const heart = 1 - SHAKEN.blows * fearOf(battle, s);
+  if (battle.random() < meleeChance(battle, s, enemy) * impact * heart * fromAbove(battle, s, enemy, HIGH_BLOW)) wound(enemy);
   // A lance at full tilt carries on into the man behind.
-  if (impact > 1 && lance && next && !isMounted(next.type) && battle.random() < meleeChance(battle, s, next) * impact) wound(next);
+  if (impact > 1 && lance && next && !isMounted(next.type) && battle.random() < meleeChance(battle, s, next) * impact * heart) wound(next);
   if (!s.through) s.momentum = 0;
   return true;
 }
@@ -975,7 +982,7 @@ function runAt(battle: Battle, s: Soldier, target: Soldier, dt: number) {
   }
   if (away <= STATS[s.type].reach * 0.8) return;
   s.momentum += dt;
-  walk(battle, s, target, dt, mounted ? CHARGE_SPEED.horse * gallop(s) : CHARGE_SPEED.foot);
+  walk(battle, s, target, dt, (mounted ? CHARGE_SPEED.horse * gallop(s) : CHARGE_SPEED.foot) * (1 - SHAKEN.charge * fearOf(battle, s)));
 }
 /** A horse takes a moment to get up to speed. */
 const gallop = (s: Soldier) => SHOCK.slowest + (1 - SHOCK.slowest) * Math.min(1, s.momentum / FULL_TILT);
