@@ -401,11 +401,13 @@ function upperBody(u: Outfit, hold: Hold, nation: Nation, pack: boolean, streami
   const arm = (side: 1 | -1, hand: V3) => {
     const shoulder: V3 = [side * 0.205, 1.41, lean * 0.7];
     const elbow = bend(shoulder, hand, 0.31, 0.3, [side * 0.32, -0.45, -0.85]);
-    const wrist = vec(elbow).lerp(vec(hand), 0.86).toArray() as V3;
-    const cuff = vec(elbow).lerp(vec(hand), 0.68).toArray() as V3;
+    // The sleeve stops short of the hand, and a bare wrist comes out of the open cuff.
+    const before = (distance: number) => vec(hand).addScaledVector(vec(hand).sub(vec(elbow)).normalize(), -distance).toArray() as V3;
+    const wrist = before(0.1);
     return [
-      limb([shoulder, vec(shoulder).lerp(vec(elbow), 0.5).toArray() as V3, elbow, wrist], [0.069, 0.064, 0.055, 0.049, 0.052, 0.045, 0.037], u.coat, { sides: 11, rings: 16 }),
-      limb([cuff, wrist], [0.047, 0.05], u.trim, { sides: 11, rings: 2 }),
+      limb([shoulder, vec(shoulder).lerp(vec(elbow), 0.5).toArray() as V3, elbow, wrist], [0.069, 0.064, 0.055, 0.049, 0.052, 0.045, 0.04], u.coat, { sides: 11, rings: 16, hollowEnd: true }),
+      limb([before(0.15), before(0.06)], [0.046, 0.05], u.trim, { sides: 11, rings: 2, hollowEnd: true }),
+      limb([before(0.1), before(0.03)], [0.029, 0.028], SKIN, { sides: 8, rings: 2 }),
       ...handAt(hand, vec(hand).sub(vec(elbow)), vec(hold.along), side),
     ];
   };
@@ -472,7 +474,9 @@ function face(): THREE.BufferGeometry[] {
 /** A hand closed around whatever runs along `axis`, at the end of a forearm pointing along `reach`. */
 function handAt(at: V3, reach: THREE.Vector3, axis: THREE.Vector3, side: 1 | -1): THREE.BufferGeometry[] {
   if (!isDetailed()) return [ball(at, [0.036, 0.044, 0.04], SKIN, 6)];
-  const u = axis.normalize();
+  let u = axis.normalize();
+  // An empty hand hanging beside a weapon must not try to grip along its own forearm.
+  if (Math.abs(u.dot(reach) / reach.length()) > 0.8) u = Math.abs(reach.z) < 0.8 * reach.length() ? vec([0, 0, 1]) : vec([0, 1, 0]);
   const w = reach.addScaledVector(u, -reach.dot(u));
   if (w.lengthSq() < 1e-4) w.set(0, 0, 1).addScaledVector(u, -u.z);
   w.normalize();
