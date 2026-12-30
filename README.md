@@ -1,6 +1,6 @@
 # Dark Era
 
-A Napoleonic real-time tactics game for Mac and Windows. You are a general on the field with your army. Lead France, Britain, Prussia, Russia or Austria. Fill eight slots with infantry, riflemen, mercenaries, cavalry, artillery or a band, choose one more legion as reinforcements, then kill the enemy general before he kills you, against the computer or a friend.
+A Napoleonic real-time tactics game for Linux, Mac and Windows. You are a general on the field with your army. Lead France, Britain, Prussia, Russia or Austria. Fill eight slots with infantry, riflemen, mercenaries, cavalry, artillery or a band, choose one more legion as reinforcements, then kill the enemy general before he kills you, against the computer or a friend.
 
 ## Run from source
 
@@ -47,9 +47,11 @@ A legion loses heart as its men fall and runs when it has none left. Killing ene
 
 Losing a flag bearer costs his legion a lot of morale, and every other legion a little.
 
-## Build the installers
+## Release a new version
 
-On GitHub, open Actions, choose "Build desktop apps" and press "Run workflow". The Mac and Windows installers appear on the finished run. `npm run package` builds one for the computer you are on, into `release/`.
+On GitHub, open Actions, choose "Release" and press "Run workflow". When it is done, the installers for Linux, Mac and Windows are on the Releases page. Installed copies on Linux and Windows fetch the new version the next time they are opened and install it when they are closed. On a Mac the game says that there is a new version and opens the download page.
+
+`npm run package` builds one for the computer you are on, into `release/`.
 
 The apps are not signed with a paid developer certificate, so Mac and Windows warn the first time you open them.
 

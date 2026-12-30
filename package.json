@@ -46,7 +46,32 @@
           ]
         }
       ]
-    }
+    },
+    "publish": {
+      "provider": "github",
+      "owner": "jholden",
+      "repo": "dark-era"
+    },
+    "linux": {
+      "target": [
+        {
+          "target": "AppImage",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "deb",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "category": "Game",
+      "maintainer": "jholden <jholden@users.noreply.github.com>",
+      "synopsis": "A Napoleonic real-time tactics game"
+    },
+    "artifactName": "Dark-Era-${os}-${arch}.${ext}"
   },
   "devDependencies": {
     "@fontsource/cinzel": "^6.0.0",
@@ -56,6 +81,7 @@
     "@types/ws": "^8.18.2",
     "electron": "^45.8.2",
     "electron-builder": "^26.18.0",
+    "electron-updater": "^6.8.11",
     "esbuild": "^0.28.2",
     "sirv": "^3.0.2",
     "three": "^0.188.0",

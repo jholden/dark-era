@@ -3,7 +3,8 @@ import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { networkInterfaces } from 'node:os';
 import { join } from 'node:path';
-import { BrowserWindow, Menu, app, session } from 'electron';
+import { BrowserWindow, Menu, app, dialog, session, shell } from 'electron';
+import { autoUpdater } from 'electron-updater';
 import { createGameServer } from '../server/server';
 
 const PREFERRED_PORT = 3000;
@@ -25,6 +26,24 @@ const isInvite = (link: string) => {
   const url = new URL(link);
   return url.protocol === 'http:' && url.pathname === '/' && url.searchParams.has('room');
 };
+
+// Some laptops would otherwise draw the whole game without their graphics chip, or on the slower of two.
+app.commandLine.appendSwitch('ignore-gpu-blocklist');
+app.commandLine.appendSwitch('force_high_performance_gpu');
+
+const DOWNLOADS = 'https://github.com/jholden/dark-era/releases/latest';
+/** Fetches a new version in the background, and installs it when the game is closed. Without an internet connection nothing happens. */
+function keepUpToDate() {
+  if (!app.isPackaged) return;
+  // A Mac only lets an app replace itself if it is signed with a paid certificate, so there the player downloads it himself.
+  autoUpdater.autoDownload = process.platform !== 'darwin';
+  if (process.platform === 'darwin') autoUpdater.on('update-available', async ({ version }) => {
+    const { response } = await dialog.showMessageBox({ message: `Dark Era ${version} is out.`, buttons: ['Download', 'Later'], defaultId: 0, cancelId: 1 });
+    if (response === 0) void shell.openExternal(DOWNLOADS);
+  });
+  autoUpdater.on('error', (error) => console.error('No update:', error.message));
+  autoUpdater.checkForUpdates().catch(() => {}); // the error handler has already told why
+}
 
 app.whenReady().then(async () => {
   const clientDir = join(__dirname, '../dist');
@@ -63,6 +82,7 @@ app.whenReady().then(async () => {
     if (isMainFrame && code !== ABORTED && !failedUrl.startsWith(home)) void window.loadURL(`${home}?unreachable`);
   });
   await window.loadURL(home);
+  keepUpToDate();
 });
 
 app.on('window-all-closed', () => app.quit());

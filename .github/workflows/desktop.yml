@@ -1,12 +1,28 @@
-name: Build desktop apps
+name: Release
+# Tests the game, builds the installers for Linux, Mac and Windows, and puts them on the Releases page.
+# Installed copies on Linux and Windows then update themselves.
 on: workflow_dispatch
 permissions:
-  contents: read
+  contents: write
+concurrency: release
+env:
+  VERSION: 0.4.${{ github.run_number }}
 jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
   build:
+    needs: test
     strategy:
       matrix:
-        os: [macos-latest, windows-latest]
+        os: [ubuntu-latest, macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -14,12 +30,28 @@ jobs:
         with:
           node-version: 22
       - run: npm ci
-      - run: npm test
+      - run: npm version --no-git-tag-version "$VERSION"
+        shell: bash
       - run: npm run package
       - uses: actions/upload-artifact@v4
         with:
           name: dark-era-${{ matrix.os }}
           path: |
+            release/*.AppImage
+            release/*.deb
             release/*.dmg
             release/*.exe
+            release/*.blockmap
+            release/latest*.yml
           if-no-files-found: error
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: installers
+          merge-multiple: true
+      - run: gh release create "v$VERSION" installers/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Dark Era $VERSION" --notes "Download the file for your computer. Linux - .deb for Ubuntu, Mint and Debian, .AppImage for others. Windows - .exe. Mac - .dmg."
+        env:
+          GH_TOKEN: ${{ github.token }}
