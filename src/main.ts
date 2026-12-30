@@ -108,11 +108,10 @@ socket.onmessage = (event) => {
   } else if (message.type === 'state') {
     battle = message.view;
     field.show(battle, side, nations);
-    const hero = keepRoll(battle);
+    keepRoll(battle);
     const lost = field.flagsAmong(battle.deaths, side), raised = field.flagsAmong(battle.flags.map(({ by }) => by), side);
     if (lost.length && !battle.winner) announce(lost.length > 1 ? `You have lost ${lost.length} flag bearers` : 'You have lost a flag bearer', 'bad', lost);
     else if (raised.length && !battle.winner) announce('Your flag is flying again', 'good', raised);
-    else if (hero && !battle.winner) announce(`${called(hero)} has fallen. He took down ${kills.get(hero.id)}`);
     const you = field.leader(side);
     if (justStarted && you) {
       field.lookAt(you, 26);
@@ -336,18 +335,15 @@ const called = (man: Recruit) => known(man).name;
 const from = (man: Recruit) => `${called(man)}, from ${known(man).town}`;
 const jobOf = ({ role, type }: Recruit) => role === 'guard' ? 'bodyguard' : role === 'flag' ? 'flag bearer' : role === 'crew' ? 'gunner'
   : type === 'riflemen' ? 'rifleman' : type === 'mercenaries' ? 'mercenary' : type === 'sabers' ? 'swordsman' : type === 'lancers' ? 'lancer' : type === 'band' ? 'bandsman' : 'infantryman';
-const HERO = 4; // enemies a man must take down before his death is news
 /** Your man who has taken down the most enemies. You and the cannon don't count. */
 function bravest(): Recruit | undefined {
   return [...army.values()].filter((man) => man.role !== 'gun' && man.role !== 'leader' && kills.has(man.id)).sort((a, b) => kills.get(b.id)! - kills.get(a.id)!)[0];
 }
-/** Writes down who fought and who fell. Returns your bravest man if he is one of the newly fallen. */
-function keepRoll({ recruits, kills: made, deaths }: BattleView): Recruit | undefined {
+/** Writes down who fought and who fell. */
+function keepRoll({ recruits, kills: made, deaths }: BattleView) {
   for (const man of recruits) if (man.side === side) army.set(man.id, man);
   for (const id of made) kills.set(id, (kills.get(id) ?? 0) + 1);
-  const best = bravest(), dead = deaths.map((id) => army.get(id)).filter((man) => man !== undefined);
-  fallen.push(...dead);
-  return best && kills.get(best.id)! >= HERO && dead.includes(best) ? best : undefined;
+  fallen.push(...deaths.map((id) => army.get(id)).filter((man) => man !== undefined));
 }
 /** The end of the battle: your bravest man, and everyone who didn't come back. */
 function showRoll() {
