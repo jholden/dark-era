@@ -767,15 +767,106 @@ const between = (curve: [number, number][]) => (at: number) => {
 };
 const visor = (color = 0x0f0f10) => ball([0, 1.715, 0.085], [0.09, 0.011, 0.068], color, 8);
 
+// --- Hat plates. Emblems are drawn as strokes of [points, thickness, height], inside a square that runs from -1 to 1, then pressed into the metal.
+type Stroke = [[number, number][], number[], number];
+const mirrored = (make: (s: 1 | -1) => Stroke[]) => [...make(-1), ...make(1)];
+/** Spread wings with long flight feathers under a row of short ones, a fanned tail, and legs with claws. */
+const WINGS: Stroke[] = [
+  ...mirrored((s) => [
+    ...[[0.22, 0.3, 0.2, -0.3], [0.36, 0.38, 0.36, -0.38], [0.5, 0.45, 0.52, -0.36], [0.64, 0.49, 0.67, -0.25], [0.77, 0.51, 0.8, -0.08], [0.88, 0.5, 0.92, 0.14]].map(([x, y, tx, ty]): Stroke => [[[s * x, y], [s * tx, ty]], [0.085, 0.07, 0.04], 0.62]),
+    ...[[0.2, 0.36, 0.2, 0.06], [0.34, 0.43, 0.35, 0.1], [0.48, 0.5, 0.5, 0.15], [0.62, 0.54, 0.65, 0.22], [0.75, 0.56, 0.78, 0.3]].map(([x, y, tx, ty]): Stroke => [[[s * x, y], [s * tx, ty]], [0.08, 0.075, 0.05], 0.85]),
+    [[[s * 0.1, 0.3], [s * 0.34, 0.52], [s * 0.62, 0.64], [s * 0.9, 0.6]], [0.1, 0.1, 0.085, 0.05], 1],
+    [[[s * 0.02, -0.34], [s * 0.1, -0.7]], [0.06, 0.06], 0.6], [[[s * 0.05, -0.32], [s * 0.25, -0.62]], [0.06, 0.05], 0.6],
+    [[[s * 0.1, -0.22], [s * 0.3, -0.4]], [0.075, 0.045], 0.85], [[[s * 0.3, -0.4], [s * 0.42, -0.42]], [0.03, 0.03], 0.8], [[[s * 0.3, -0.4], [s * 0.36, -0.52]], [0.03, 0.03], 0.8],
+  ]),
+  [[[0, 0.3], [0, 0], [0, -0.3]], [0.15, 0.2, 0.12], 1.1], [[[0, -0.3], [0, -0.76]], [0.06, 0.065], 0.65],
+];
+const crown = (y: number, size: number): Stroke[] => ([
+  [[[-0.3, 0], [0, -0.04], [0.3, 0]], [0.06, 0.06, 0.06], 0.95],
+  ...mirrored((s) => [[[[s * 0.3, 0.04], [s * 0.36, 0.24], [s * 0.18, 0.38], [0, 0.34]], [0.055, 0.06, 0.05, 0.045], 0.85], [[[s * 0.24, 0.1], [s * 0.24, 0.11]], [0.04, 0.04], 0.9]]),
+  [[[0, 0], [0, 0.34]], [0.05, 0.05], 0.85], [[[0, 0.42], [0, 0.56]], [0.035, 0.035], 0.9], [[[-0.07, 0.49], [0.07, 0.49]], [0.035, 0.035], 0.9],
+] as Stroke[]).map(([points, thick, height]) => [points.map(([x, py]) => [x * size, y + py * size]), thick.map((t) => t * size), height]);
+/** Two laurel branches, tied at the bottom. */
+const LAUREL = mirrored((s) => Array.from({ length: 7 }, (_, i): Stroke => {
+  const a = 0.22 + i * 0.27, x = Math.sin(a) * 0.84, y = -Math.cos(a) * 0.86 + 0.02, along = a + (i % 2 ? 0.5 : -0.35);
+  return [[[s * x, y], [s * (x + Math.cos(along) * 0.15), y + Math.sin(along) * 0.15]], [0.045, 0.065, 0.02], 0.6];
+}));
+const head = (s: number): Stroke[] => [[[[s * 0.03, 0.3], [s * 0.07, 0.52], [s * 0.13, 0.6]], [0.105, 0.085, 0.08], 1.1], [[[s * 0.15, 0.61], [s * 0.25, 0.59], [s * 0.28, 0.53]], [0.05, 0.035, 0.015], 1]];
+const EAGLE: Stroke[] = [...WINGS, ...head(1), ...crown(0.76, 0.5), [[[-0.46, -0.52], [0.46, -0.52]], [0.05, 0.065, 0.05], 0.75]];
+const TWO_HEADED_EAGLE: Stroke[] = [...WINGS, ...head(-1), ...head(1), ...crown(0.76, 0.56), [[[0, 0.14], [0, -0.1]], [0.14, 0.12, 0.05], 1.45]];
+const GRENADE: Stroke[] = [
+  [[[0, -0.46], [0, -0.38]], [0.36, 0.36], 1.25], [[[-0.13, 0.02], [0.13, 0.02]], [0.07, 0.07], 1.2], [[[-0.3, -0.42], [0, -0.5], [0.3, -0.42]], [0.035, 0.035, 0.035], 1.45],
+  ...[-0.55, -0.32, -0.12, 0.12, 0.32, 0.55].map((x, i): Stroke => [[[x * 0.3, 0.12], [x * 0.95, 0.42], [x * 0.7 + (i % 2 ? 0.05 : -0.05), 0.94 - Math.abs(x) * 0.55]], [0.075, 0.09, 0.02], 0.9]),
+  ...LAUREL,
+];
+const CROWN_AND_CYPHER: Stroke[] = [
+  ...crown(0.38, 1), ...LAUREL,
+  [[[-0.12, 0.02], [-0.3, 0.12], [-0.47, -0.02], [-0.47, -0.36], [-0.3, -0.5], [-0.12, -0.4], [-0.12, -0.2], [-0.27, -0.2]], [0.065, 0.075, 0.075, 0.065], 1], // G
+  [[[0.12, -0.48], [0.12, 0.1]], [0.07, 0.07], 1], [[[0.12, 0.09], [0.36, 0.08], [0.43, -0.07], [0.33, -0.19], [0.12, -0.18]], [0.06, 0.065, 0.06], 1], [[[0.24, -0.18], [0.46, -0.48]], [0.065, 0.065], 1], // R
+];
+const EMBLEM: Record<Nation, Stroke[]> = { france: EAGLE, britain: CROWN_AND_CYPHER, prussia: EAGLE, russia: GRENADE, austria: TWO_HEADED_EAGLE };
+/** The outline of the metal behind the emblem, in the same square. */
+const SHIELD: [number, number][] = [[0, -1.12], [0.42, -0.98], [0.78, -0.68], [0.94, -0.2], [0.96, 0.4], [0.9, 0.86], [0.55, 1.0], [0, 1.16], [-0.55, 1.0], [-0.9, 0.86], [-0.96, 0.4], [-0.94, -0.2], [-0.78, -0.68], [-0.42, -0.98]];
+const SUNBURST: [number, number][] = Array.from({ length: 26 }, (_, i) => { const a = (i / 26) * Math.PI * 2, far = i % 2 ? 0.98 : 1.24; return [Math.sin(a) * far, Math.cos(a) * far]; });
+/** How high the metal is pressed up at a point. Strokes melt into each other, as they do in stamped and polished brass. */
+function pressed(emblem: Stroke[], x: number, y: number): number {
+  let total = 0;
+  for (const [points, thick, height] of emblem) {
+    let best = 0;
+    for (let i = 0; i < points.length - 1; i++) {
+      const [ax, ay] = points[i], [bx, by] = points[i + 1], dx = bx - ax, dy = by - ay;
+      const t = THREE.MathUtils.clamp(((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy), 0, 1), along = ((i + t) / (points.length - 1)) * (thick.length - 1), k = Math.min(thick.length - 2, Math.floor(along));
+      const wide = thick[k] + (thick[k + 1] - thick[k]) * (along - k), away = Math.hypot(x - ax - dx * t, y - ay - dy * t) / wide;
+      if (away < 2) best = Math.max(best, height * Math.exp(-1.1 * away ** 2.6));
+    }
+    total += best ** 5;
+  }
+  return total ** 0.2;
+}
+/** A stamped metal plate with an emblem on it, bent around the front of a hat. `front` is how far forward the hat reaches at a point. */
+function hatPlate(emblem: Stroke[], outline: [number, number][], y: number, size: number, front: (x: number, y: number) => number): THREE.BufferGeometry[] {
+  const at = (px: number, py: number, off: number): V3 => [px * size, y + py * size, front(px * size, y + py * size) + off];
+  const rings: [number, number][] = [[1, -0.004], [1, 0.0032], [0.95, 0.0048], [0.89, 0.0028], [0.45, 0.002], [0.02, 0.002]];
+  const base = sheet(rings.flatMap(([share, off]) => outline.map(([px, py]) => at(px * share, py * share, off))), outline.length, true, BRASS);
+  base.index!.array.reverse();
+  base.computeVertexNormals();
+  if (!isDetailed()) return [base];
+  // The pressed part fills the outline, or the middle of a sunburst.
+  const round = outline === SUNBURST, across = 33, up = 37, top = round ? 0.84 : 1.02, bottom = round ? -0.84 : -0.98, heights: number[] = [], points: V3[] = [];
+  const reach = (py: number) => {
+    if (round) return Math.sqrt(Math.max(0, 0.72 - py * py));
+    let wide = 0;
+    outline.forEach(([ax, ay], i) => { const [bx, by] = outline[(i + 1) % outline.length], [low, high] = [Math.min(ay, by), Math.max(ay, by)], p = py / 0.9; if (p >= low && p <= high && high > low) wide = Math.max(wide, Math.abs(ax + ((bx - ax) * (p - ay)) / (by - ay))); });
+    return wide * 0.9;
+  };
+  for (let j = 0; j < up; j++) for (let i = 0; i < across; i++) {
+    const py = top + ((bottom - top) * j) / (up - 1), px = ((i / (across - 1)) * 2 - 1) * reach(py), edge = i === 0 || j === 0 || i === across - 1 || j === up - 1;
+    const height = edge ? 0 : pressed(emblem, px / (round ? 0.8 : 0.86), py / (round ? 0.8 : 0.9));
+    heights.push(height);
+    points.push(at(px, py, edge ? 0.001 : 0.003 + height * size * 0.085));
+  }
+  const relief = sheet(points, across, false, BRASS), color = relief.attributes.color;
+  // Tarnish gathers in the hollows, and polish brightens whatever stands out.
+  heights.forEach((height, i) => {
+    const around = [i - 1, i + 1, i - across, i + across].map((k) => heights[k] ?? height), hollow = around.reduce((sum, h) => sum + h, 0) / 4 - height;
+    const shade = THREE.MathUtils.clamp(0.66 + 0.34 * Math.min(1, height) - 1.5 * hollow, 0.3, 1.12);
+    color.setXYZ(i, color.getX(i) * shade, color.getY(i) * shade * (0.9 + 0.1 * shade), color.getZ(i) * shade * (0.75 + 0.25 * shade));
+  });
+  return [base, relief];
+}
+/** The front of a round hat, from its radius at each height. */
+const roundFront = (radius: (y: number) => number, depth = 1) => (x: number, y: number) => Math.sqrt(Math.max(0, radius(y) ** 2 - x * x)) * depth;
+
 function hatOf(u: Outfit, nation: Nation, features: Features): THREE.BufferGeometry[] {
   const top = nation === 'britain' ? 0.118 : 0.142;
   const crest = (color: number, size: number) => limb([[0, 1.79, 0.13], [0, 1.95, 0.06], [0, 1.94, -0.08], [0, 1.78, -0.16]], [0.028 * size, 0.05 * size, 0.05 * size, 0.028 * size], color, { rings: 12, flatten: 0.8 });
   const shell = (color: number) => turned([[0.112, 1.68], [0.118, 1.73], [0.108, 1.81], [0.06, 1.87], [0.001, 1.885]], color, { steps: 14, depth: 1.12 });
+  const shako = between([[1.7, 0.104], [1.74, 0.109], [1.9, top - 0.011], [1.955, top]]), fur = between([[1.69, 0.105], [1.75, 0.131], [1.87, 0.144], [1.99, 0.131], [2.06, 0.078]]);
   switch (u.hat) {
     case 'shako': return [
       turned([[0.104, 1.7], [0.108, 1.74], [top - 0.012, 1.9], [top, 1.955], [top - 0.012, 1.97], [0.001, 1.965]], 0x1c1b1d, { steps: 16 }),
-      visor(), hoop([0, 1.725, 0], 0.108, 0.01, BRASS), ball([0, 1.82, 0.108], [0.042, 0.05, 0.018], BRASS, 7),
-      ...cords(between([[1.7, 0.104], [1.74, 0.108], [1.9, top - 0.012], [1.955, top]]), 1.92, 1.85),
+      visor(), hoop([0, 1.725, 0], 0.108, 0.01, BRASS), ...hatPlate(EMBLEM[nation], SHIELD, 1.792, 0.043, roundFront(shako)),
+      ...cords(shako, 1.92, 1.858),
       ...(nation !== 'britain' ? [ball([0, 1.99, 0.1], [0.035, 0.035, 0.035], u.plume, 7), upright([0, 2, 0.1], 0.21, 0.034, u.plume)]
         : [limb([[0.105, 1.9, 0.04], [0.112, 2.0, 0.04]], [0.024, 0.03], u.plume === 0xf3efe4 ? 0xc42a2c : u.plume, { rings: 4 }), limb([[0.112, 2.0, 0.04], [0.112, 2.13, 0.035]], [0.032, 0.012], u.plume, { rings: 4 })]),
     ];
@@ -788,8 +879,8 @@ function hatOf(u: Outfit, nation: Nation, features: Features): THREE.BufferGeome
     ];
     case 'bearskin': return [
       turned([[0.105, 1.69], [0.13, 1.75], [0.142, 1.87], [0.128, 1.99], [0.075, 2.06], [0.001, 2.075]], FUR, { steps: 16, depth: 1.05 }),
-      ball([0, 1.8, 0.128], [0.055, 0.06, 0.022], BRASS, 8),
-      ...cords(between([[1.69, 0.105], [1.75, 0.131], [1.87, 0.144], [1.99, 0.131], [2.06, 0.078]]), 1.97, 1.885, 1.05),
+      ...hatPlate(EMBLEM[nation], SHIELD, 1.803, 0.056, roundFront(fur, 1.05)),
+      ...cords(fur, 1.97, 1.885, 1.05),
       upright([0.135, 1.9, 0], 0.26, 0.032, u.plume),
     ];
     case 'dragoon': return [shell(BRASS), visor(BRASS), crest(0x15120f, 1),
@@ -798,7 +889,7 @@ function hatOf(u: Outfit, nation: Nation, features: Features): THREE.BufferGeome
       limb([[0.1, 1.78, 0.02], [0.13, 1.95, 0.0], [0.12, 2.06, -0.02]], [0.018, 0.028, 0.01], u.plume, { rings: 6 })];
     case 'czapka': return [ // the lancer's square-topped cap, softened at the corners
       turned([[0.106, 1.7], [0.108, 1.79], [0.085, 1.85]], 0x1c1b1d, { steps: 8 }), visor(), hoop([0, 1.8, 0], 0.104, 0.011, BRASS),
-      paintSquare(u.sidearm ? u.coat : u.front === 0xefe9da ? GRENADE_RED : u.front), ball([0, 1.775, 0.108], [0.05, 0.04, 0.016], BRASS, 7),
+      paintSquare(u.sidearm ? u.coat : u.front === 0xefe9da ? GRENADE_RED : u.front), ...hatPlate(EMBLEM[nation], SUNBURST, 1.78, 0.038, roundFront(between([[1.7, 0.107], [1.79, 0.11], [1.85, 0.1]]))),
       upright([-0.09, 1.99, 0.07], 0.24, 0.034, u.plume),
     ];
     case 'colpack': return [ // a fur busby with a scarlet bag and a tall plume
@@ -810,11 +901,12 @@ function hatOf(u: Outfit, nation: Nation, features: Features): THREE.BufferGeome
       shell(STEEL), visor(BRASS), hoop([0, 1.725, 0], 0.118, 0.012, BRASS, [0, 0, 0], [1, 1.5, 1.12]),
       limb([[0, 1.84, 0.12], [0, 1.98, 0.02], [0, 1.88, -0.13]], [0.022, 0.03, 0.02], BRASS, { rings: 8, flatten: 0.6 }),
       limb([[0, 1.93, 0.13], [0, 2.05, 0.03], [0, 1.99, -0.12], [0, 1.7, -0.23], [0, 1.44, -0.24]], [0.035, 0.055, 0.055, 0.045, 0.01], 0x9c1f28, { rings: 14, flatten: 0.75 }),
-      upright([0.13, 1.78, 0], 0.32, 0.034, 0xf3efe4), ball([0, 1.79, 0.13], [0.04, 0.045, 0.016], BRASS, 7),
+      upright([0.13, 1.78, 0], 0.32, 0.034, 0xf3efe4), ...hatPlate(EMBLEM[nation], SHIELD, 1.782, 0.034, roundFront(between([[1.68, 0.113], [1.73, 0.12], [1.81, 0.111], [1.87, 0.075]]), 1.12)),
     ];
     case 'mitre': return [ // a tall brass plate in front of a red cloth cap
       turned([[0.106, 1.69], [0.112, 1.75], [0.09, 1.9], [0.045, 2.03], [0.001, 2.07]], u.plume, { steps: 14 }),
-      limb([[0, 1.7, 0.075], [0, 1.8, 0.09], [0, 1.95, 0.066], [0, 2.09, 0.026], [0, 2.13, 0.012]], [0.1, 0.112, 0.088, 0.036, 0.008], BRASS, { sides: 16, rings: 14, flatten: 0.3 }),
+      limb([[0, 1.7, 0.075], [0, 1.8, 0.09], [0, 1.95, 0.066], [0, 2.09, 0.026], [0, 2.13, 0.012]], [0.1, 0.112, 0.088, 0.036, 0.008], BRASS, { sides: 16, rings: 14, flatten: 0.3, flatStart: true }),
+      ...hatPlate(TWO_HEADED_EAGLE, SHIELD, 1.86, 0.058, (x, y) => between([[1.7, 0.075], [1.8, 0.09], [1.95, 0.066], [2.09, 0.026]])(y) + 0.3 * Math.sqrt(Math.max(0, between([[1.7, 0.1], [1.8, 0.112], [1.95, 0.088], [2.09, 0.036]])(y) ** 2 - x * x))),
       hoop([0, 1.715, 0], 0.108, 0.018, u.trim), ball([0, 2.14, 0.01], [0.026, 0.026, 0.026], 0xf3efe4, 6),
     ];
     case 'bicorne': {
