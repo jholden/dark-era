@@ -66,6 +66,7 @@ export function commandArmy(battle: Battle, side: Side, difficulty: Difficulty =
 
   for (const group of army) {
     const give = (what: Command) => order(group, what);
+    if (battle.ground.spec.siege && besiege(battle, side, group, army, enemies, give)) continue;
     const target = pickTarget(battle, skill, group, enemies, infantry);
     const moving = group.men.filter((s) => s.goal).length > group.men.length / 3;
 
@@ -109,7 +110,47 @@ export function commandArmy(battle: Battle, side: Side, difficulty: Difficulty =
   }
 
   const general = all.find((g) => g.type === 'general');
+  // A general inside his walls stays there until the enemy is inside too.
+  if (general && battle.ground.spec.siege?.defender === side && army.length && !enemies.some((e) => battle.ground.isInCity(e.at))) return;
   if (general) commandGeneral(general, army, infantry, enemies, side, (what) => order(general, what));
+}
+
+const SIEGE = { camp: -17, storm: 260, oneHole: 115, sortie: 200, sally: 24, inside: 9, wallPosts: [[21, 12], [21, -12], [25, 30], [25, -30], [32, 52], [32, -52]] as [number, number][] };
+/** Orders for a legion at a walled city. Returns false once it should simply fight, as on any other field. */
+function besiege(battle: Battle, side: Side, group: Group, army: Group[], enemies: Group[], give: (what: Command) => void): boolean {
+  const { ground } = battle, { defender, gate } = ground.spec.siege!, moving = group.men.some((s) => s.goal && s.role !== 'crew');
+  const near = nearest(group.at, enemies), isFoot = isMusketeer(group.type), peers = army.filter((g) => isMusketeer(g.type) === isFoot && g.type !== 'artillery' && isMounted(g.type) === isMounted(group.type)), place = peers.indexOf(group);
+  if (side === defender) {
+    if (enemies.some((e) => ground.isInCity(e.at) && distance(e.at, group.at) < 45)) return false; // they are in: everyone to the breach
+    if (battle.time > SIEGE.sortie) return false; // the storm has failed: out of the gate and finish them
+    if (isMounted(group.type)) return true; // the horsemen wait in the square
+    const batteries = army.filter((g) => g.type === 'artillery');
+    const [x, z] = isFoot ? SIEGE.wallPosts[place % SIEGE.wallPosts.length] : [35, batteries.indexOf(group) * 7];
+    const post = isFoot ? ground.onWall({ x, z }, 2) : { x, z };
+    if (distance(group.at, post) > 5) { if (!moving) give({ kind: 'move', x: post.x, z: post.z }); }
+    else if (group.men.some((s) => hasGun(s) && !s.atWill)) give({ kind: 'atWill', on: true });
+    return true;
+  }
+  if (ground.isInCity(group.at)) return false;
+  if (near && distance(near.at, group.at) < SIEGE.sally && !ground.isInCity(near.at)) return false; // a sally
+  const guns = army.filter((g) => g.type === 'artillery'), isOpen = ground.breaches.length > 1 || (ground.breaches.length === 1 && battle.time > SIEGE.oneHole);
+  if (group.type === 'artillery') {
+    // First one side of the gate, then the other.
+    const half = guns.indexOf(group) % 2 ? -1 : 1, target = [half, -half].map((h) => ground.onWall({ x: gate.x, z: gate.z + h * 12 }, 0)).find((p) => ground.toRampart(p) < 1.5);
+    if (!target) return false;
+    if (!group.men.some((s) => s.bombard)) give({ kind: 'bombard', x: target.x, z: target.z });
+    return true;
+  }
+  if (!isOpen && guns.length && battle.time < SIEGE.storm) { // wait out of musket range until the wall is down
+    const camp = { x: SIEGE.camp - (isFoot ? 0 : 14), z: (place - (peers.length - 1) / 2) * 17 };
+    if (distance(group.at, camp) > 9 && !moving) give({ kind: 'move', ...camp });
+    return true;
+  }
+  // Storm the nearest way in, and form up again behind it.
+  const way = closest(group.at, [...ground.breaches, gate])!, within = ground.onWall(way, SIEGE.inside);
+  if (isFoot && group.formation !== 'column') give({ kind: 'form', formation: 'column' });
+  if (!group.men.some((s) => s.goal && distance(s.goal, within) < 14)) give({ kind: 'move', x: within.x, z: within.z });
+  return true;
 }
 
 /** The general follows behind his infantry and keeps out of reach. With no army left, he makes a last charge. */

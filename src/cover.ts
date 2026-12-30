@@ -36,6 +36,7 @@ export class Land {
     let road = near(ground.toRoad(p), ROAD.half, ROAD.soft);
     // Feet and hooves wear the grass away around doors and in yards.
     road = Math.max(road, 0.75 * near(ground.toBuilding(p), 0.9, 2.2));
+    if (ground.isInCity(p)) road = Math.max(road, 0.6); // trodden bare
     for (const farm of ground.spec.farms) road = Math.max(road, 0.62 * near(distance(farm, p), 4, 4.5));
     road *= Math.min(1, Math.max(0, (ground.iceDepth(p) - 1) * 6)) * near(-ground.toRiver(p), -4.4, 1);
     let best: Cover = { road, field: 0, wheat: false, turn: 0 };

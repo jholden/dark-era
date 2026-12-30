@@ -34,14 +34,14 @@ export function drawChart(ground: Ground, width: number): HTMLCanvasElement {
   pen.translate(MAP.halfWidth, MAP.halfDepth);
   pen.fillStyle = '#38482acc';
   for (const tree of ground.trees) { pen.beginPath(); pen.arc(tree.x, tree.z, 1.5 * tree.size, 0, 7); pen.fill(); }
-  for (const { from, to, earth } of ground.walls) { pen.strokeStyle = earth ? '#7a4a22' : INK; pen.lineWidth = earth ? 1.7 : 0.7; pen.beginPath(); pen.moveTo(from.x, from.z); pen.lineTo(to.x, to.z); pen.stroke(); }
+  for (const { from, to, earth, rampart } of ground.walls) { pen.strokeStyle = earth ? '#7a4a22' : INK; pen.lineWidth = rampart ? 2.4 : earth ? 1.7 : 0.7; pen.beginPath(); pen.moveTo(from.x, from.z); pen.lineTo(to.x, to.z); pen.stroke(); }
   pen.strokeStyle = INK;
   pen.lineWidth = 0.7;
   for (const b of ground.buildings) {
     pen.save();
     pen.translate(b.x, b.z);
     pen.rotate(-b.turn);
-    pen.fillStyle = b.kind === 'church' ? '#5b2a22' : '#96432f';
+    pen.fillStyle = b.kind === 'tower' ? '#6b6357' : b.kind === 'church' ? '#5b2a22' : '#96432f';
     pen.fillRect(-b.halfWidth, -b.halfDepth, b.halfWidth * 2, b.halfDepth * 2);
     pen.strokeRect(-b.halfWidth, -b.halfDepth, b.halfWidth * 2, b.halfDepth * 2);
     pen.restore();

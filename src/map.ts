@@ -7,6 +7,8 @@ const FARM_REACH = 14; // from the middle of a farm to its farthest corner
 const YARD = { halfWidth: 11, halfDepth: 8, gate: 1.7 };
 const WALL_HALF_THICKNESS = 0.3;
 const BREACH = 2.6; // how wide a hole a cannonball knocks in a wall
+/** A city wall: half its thickness, how many hits close together breach it and how wide the hole is, and the bank of earth behind it that defenders stand on. */
+export const RAMPART = { half: 0.95, high: 3.1, hits: 8, spread: 3.5, breach: 5.8, bank: 1.6, step: 3.4, slope: 3.6 };
 const DEEPEST = 1.5; // however often the same spot is hit
 const ROADSIDE = 3.6; // how far trees keep from the middle of a road, so their branches don't hang over it
 /** Different ways to arrange a farm. The first looks the same from both ends, so it can stand in the middle of a map. */
@@ -71,7 +73,7 @@ function distanceToLine(p: Point, from: Point, to: Point): number {
 const blockAlong = (from: Point, to: Point, halfDepth: number): Block => ({ ...midpoint(from, to), halfWidth: distance(from, to) / 2, halfDepth, turn: Math.atan2(from.z - to.z, to.x - from.x) });
 
 /** What a cannonball did to the ground: a crater, unless its depth is 0, and perhaps a hole in a wall. */
-export interface Mark extends Point { radius: number; depth: number; breach: Point | null }
+export interface Mark extends Point { radius: number; depth: number; breach: Point | null; cracked?: Point } // `cracked`: a hit that a city wall withstood
 
 const CELL = 4;
 const cellKey = (x: number, z: number) => Math.floor(x / CELL) * 1000 + Math.floor(z / CELL);
@@ -84,14 +86,16 @@ export class Ground {
   private readonly roads: Wall[] = []; // only for looks, but no tree stands on one
   private readonly craters = new Map<number, Mark[]>();
   private readonly blocks: Block[] = []; // everything men have to walk around
-  private readonly corners = new Map<number, { corners: Point[]; ways: number[][] }>();
+  private corners = new Map<number, { corners: Point[]; ways: number[][] }>();
+  private hits: Point[] = []; // on city walls
+  breaches: Point[] = []; // in city walls
   private readonly trunks = new Map<number, Tree[]>();
 
   constructor(readonly spec: MapSpec) {
     for (const farm of spec.farms) this.layOut(farm);
     this.buildings.push(...spec.buildings);
     this.walls.push(...spec.walls);
-    this.blocks.push(...this.buildings, ...this.walls.map(({ from, to }) => blockAlong(from, to, WALL_HALF_THICKNESS)));
+    this.blocks.push(...this.buildings, ...this.wallBlocks());
     if (spec.river) this.runRiver();
     this.layRoads();
     const random = randomFrom(this.spec.seed);
@@ -111,14 +115,18 @@ export class Ground {
 
   /** The same ground before anyone fired a cannon at it, for a battle to wreck. */
   fresh(): Ground {
-    return Object.assign(Object.create(Ground.prototype) as Ground, this, { walls: [...this.walls], blocks: [...this.blocks], craters: new Map() });
+    return Object.assign(Object.create(Ground.prototype) as Ground, this, { walls: [...this.walls], blocks: [...this.blocks], craters: new Map(), hits: [], breaches: [] });
   }
   /** Works out what a cannonball does when it comes down at `p`, having flown from `from`. */
   strike(from: Point, p: Point, size: number): Mark | null {
+    if (this.spec.siege && this.toRampart(p) < 0.5) {
+      const breached = this.hits.filter((hit) => distance(hit, p) < RAMPART.spread).length + 1 >= RAMPART.hits;
+      return breached ? { ...p, radius: 3.6, depth: 0.3, breach: { x: p.x, z: p.z } } : { ...p, radius: 0, depth: 0, breach: null, cracked: { x: p.x, z: p.z } };
+    }
     // It smashes any wall just in front of where it lands, or just behind.
     const d = distance(from, p) || 1, on = (way: number): Point => ({ x: p.x + ((p.x - from.x) / d) * way, z: p.z + ((p.z - from.z) / d) * way });
     let breach: Point | null = null;
-    for (let way = -4; way <= 2 && !breach; way += 0.4) if (this.toWall(on(way)) < 0.35) breach = on(way);
+    for (let way = -4; way <= 2 && !breach; way += 0.4) if (this.toWall(on(way)) < 0.35 && !(this.spec.siege && this.toRampart(on(way)) < 0.5)) breach = on(way);
     const soft = this.iceDepth(p) > 1.05 && this.toRiver(p) > RIVER.half + 2 && this.toBuilding(p) > 1 && !this.trees.some((t) => distance(t, p) < 2);
     if (!soft && !breach) return null;
     return { ...p, radius: 1.7 + size * 0.7, depth: soft ? 0.42 + size * 0.2 : 0, breach };
@@ -129,18 +137,70 @@ export class Ground {
       const key = cellKey(mark.x + dx * CELL, mark.z + dz * CELL);
       this.craters.set(key, [...(this.craters.get(key) ?? []), mark]);
     }
+    if (mark.cracked) this.hits.push(mark.cracked);
     if (!mark.breach) return;
-    const { breach } = mark;
-    for (const wall of this.walls.filter(({ from, to }) => distanceToLine(breach, from, to) < BREACH / 2)) {
+    const { breach } = mark, city = this.spec.siege && this.toRampart(breach) < 0.5, wide = city ? RAMPART.breach : BREACH;
+    const ends: Wall[] = []; // what is left on either side of the hole
+    if (city) this.breaches.push(breach);
+    for (const wall of this.walls.filter(({ from, to }) => distanceToLine(breach, from, to) < (city ? 0.5 : BREACH / 2))) {
       const { from, to } = wall, length = distance(from, to), at = ((breach.x - from.x) * (to.x - from.x) + (breach.z - from.z) * (to.z - from.z)) / length;
       const along = (d: number): Point => ({ x: from.x + ((to.x - from.x) * d) / length, z: from.z + ((to.z - from.z) * d) / length });
       const rest: Wall[] = [];
-      if (at - BREACH / 2 > 0.6) rest.push({ ...wall, to: along(at - BREACH / 2) });
-      if (length - at - BREACH / 2 > 0.6) rest.push({ ...wall, from: along(at + BREACH / 2) });
+      if (at - wide / 2 > 0.6) rest.push({ ...wall, to: along(at - wide / 2) });
+      if (length - at - wide / 2 > 0.6) rest.push({ ...wall, from: along(at + wide / 2) });
       this.walls.splice(this.walls.indexOf(wall), 1, ...rest);
+      ends.push(...rest);
     }
-    this.blocks.splice(0, Infinity, ...this.buildings, ...this.walls.map(({ from, to }) => blockAlong(from, to, WALL_HALF_THICKNESS)), ...this.deepWater());
+    this.blocks.splice(0, Infinity, ...this.buildings, ...this.wallBlocks(), ...this.deepWater());
+    if (city) this.openWays(ends);
   }
+  private wallBlocks(): Block[] { return this.walls.map(({ from, to, rampart }) => blockAlong(from, to, rampart ? RAMPART.half : WALL_HALF_THICKNESS)); }
+
+  // --- A walled city
+
+  /** How far `p` is from what still stands of the city walls. */
+  toRampart(p: Point): number { return this.walls.reduce((best, { from, to, rampart }) => (rampart ? Math.min(best, distanceToLine(p, from, to)) : best), Infinity); }
+  /** The nearest stretch of the city's old wall line, and whether `p` is on the inside of it. */
+  private ringAt(p: Point): { from: Point; to: Point; away: number; inside: boolean } {
+    const { ring, heart } = this.spec.siege!;
+    let best = 0, away = Infinity;
+    for (let i = 1; i < ring.length; i++) { const d = distanceToLine(p, ring[i - 1], ring[i]); if (d < away) { away = d; best = i; } }
+    const from = ring[best - 1], to = ring[best], side = (q: Point) => (to.x - from.x) * (q.z - from.z) - (to.z - from.z) * (q.x - from.x);
+    return { from, to, away, inside: side(p) * side(heart) > 0 };
+  }
+  isInCity(p: Point): boolean { return !!this.spec.siege && this.ringAt(p).inside; }
+  /** Whether a man at `p` stands on the bank behind a city wall, high enough to shoot over it. */
+  isOnWall(p: Point): boolean { return !!this.spec.siege && this.toRampart(p) < RAMPART.step && this.ringAt(p).inside; }
+  /** A place on that bank near `p`, `back` meters from the middle of the wall, and the way out over it. */
+  onWall(p: Point, back: number): Point & { heading: number } {
+    const { from, to } = this.ringAt(p), length = distance(from, to), along = { x: (to.x - from.x) / length, z: (to.z - from.z) / length };
+    const t = Math.max(0, Math.min(length, (p.x - from.x) * along.x + (p.z - from.z) * along.z)), { heart } = this.spec.siege!;
+    const inward = (heart.x - from.x) * -along.z + (heart.z - from.z) * along.x > 0 ? { x: -along.z, z: along.x } : { x: along.z, z: -along.x };
+    return { x: from.x + along.x * t + inward.x * back, z: from.z + along.z * t + inward.z * back, heading: Math.atan2(-inward.x, -inward.z) };
+  }
+  /** Whether a city wall stands between two points. */
+  isWalledOff(a: Point, b: Point): boolean { return !!this.spec.siege && this.wallHit(a, b) !== null; }
+  /** Where the straight way from `a` to `b` first meets a city wall. */
+  wallHit(a: Point, b: Point): Point | null {
+    let first = Infinity;
+    const dx = b.x - a.x, dz = b.z - a.z;
+    for (const { from, to, rampart } of this.walls) {
+      if (!rampart) continue;
+      const ex = to.x - from.x, ez = to.z - from.z, cross = dx * ez - dz * ex;
+      if (Math.abs(cross) < 1e-9) continue;
+      const t = ((from.x - a.x) * ez - (from.z - a.z) * ex) / cross, u = ((from.x - a.x) * dz - (from.z - a.z) * dx) / cross;
+      if (t >= 0 && t <= 1 && u >= 0 && u <= 1) first = Math.min(first, t);
+    }
+    return first === Infinity ? null : { x: a.x + dx * first, z: a.z + dz * first };
+  }
+  /** The bank behind the walls, which leaves the gate free and falls away where they are breached. */
+  private bank(p: Point): number {
+    const { away, inside } = this.ringAt(p);
+    if (!inside || away > RAMPART.step + RAMPART.slope) return 0;
+    const gaps = this.breaches.reduce((room, breach) => Math.min(room, smooth((distance(breach, p) - 3) / 2)), smooth((distance(this.spec.siege!.gate, p) - 5.5) / 3));
+    return RAMPART.bank * (1 - smooth((away - RAMPART.step + 0.6) / RAMPART.slope)) * gaps;
+  }
+
   /** How far below the old ground `p` lies. A little earth is thrown up around the rim. */
   craterDepth(p: Point): number {
     let depth = 0;
@@ -247,8 +307,10 @@ export class Ground {
     }
     return enter < leave;
   }
-  /** Whether a building stops a shot. */
-  isBlocked(from: Point, to: Point) { return this.buildings.some((b) => this.crosses(b, from, to, 0)); }
+  /** Whether a building stops a shot, or a city wall, unless one of the two stands on its bank. */
+  isBlocked(from: Point, to: Point) {
+    return this.buildings.some((b) => this.crosses(b, from, to, 0) && !(b.kind === 'tower' && (this.isOnWall(from) || this.isOnWall(to)))) || (this.isWalledOff(from, to) && !this.isOnWall(from) && !this.isOnWall(to));
+  }
   /** The nearest spot to `p` outside every building and wall, and out of deep water. */
   outside(p: Point, room: number): Point {
     for (const b of this.blocks) {
@@ -263,19 +325,35 @@ export class Ground {
     const cos = Math.cos(b.turn), sin = Math.sin(b.turn);
     return { x: b.x + across * cos + along * sin, z: b.z - across * sin + along * cos };
   }
+  private cornersOf(blocks: Block[], room: number): Point[] {
+    return blocks.flatMap((b) => {
+      const w = b.halfWidth + room + 0.1, d = b.halfDepth + room + 0.1;
+      return [[-w, -d], [w, -d], [w, d], [-w, d]].map(([across, along]) => this.outOf(b, across, along));
+    }).filter((c) => this.outside(c, room) === c && Math.abs(c.x) < MAP.halfWidth && Math.abs(c.z) < MAP.halfDepth);
+  }
   /** Corners a man can turn at, keeping `room` from every building and wall, with the shortest way from each to every other. */
   private cornersFor(room: number): { corners: Point[]; ways: number[][] } {
     const known = this.corners.get(room);
     if (known) return known;
-    const corners = this.blocks.flatMap((b) => {
-      const w = b.halfWidth + room + 0.1, d = b.halfDepth + room + 0.1;
-      return [[-w, -d], [w, -d], [w, d], [-w, d]].map(([across, along]) => this.outOf(b, across, along));
-    }).filter((c) => this.outside(c, room) === c && Math.abs(c.x) < MAP.halfWidth && Math.abs(c.z) < MAP.halfDepth);
+    const corners = this.cornersOf(this.blocks, room);
     const ways = corners.map((a) => corners.map((c) => (this.isClear(a, c, room) ? distance(a, c) : Infinity)));
     corners.forEach((_, via) => ways.forEach((row) => row.forEach((_, to) => { row[to] = Math.min(row[to], row[via] + ways[via][to]); })));
     const made = { corners, ways };
     this.corners.set(room, made);
     return made;
+  }
+  /** Adds the corners beside a new hole in a city wall to the ways already known, which is much quicker than starting over. */
+  private openWays(ends: Wall[]) {
+    const known = [...this.corners];
+    this.corners = new Map(); // the old ones belong to every battle on this map
+    for (const [room, { corners, ways }] of known) {
+      const fresh = this.cornersOf(ends.map(({ from, to }) => blockAlong(from, to, RAMPART.half)), room).filter((c) => corners.every((old) => distance(old, c) > 0.05));
+      const all = [...corners, ...fresh], old = corners.length, direct = fresh.map((c) => all.map((other) => (this.isClear(c, other, room) ? distance(c, other) : Infinity)));
+      const reach = direct.map((row) => all.map((_, to) => { let best = row[to]; if (to < old) for (let via = 0; via < old; via++) best = Math.min(best, row[via] + ways[via][to]); return best; }));
+      const table = all.map((_, i) => all.map((_, k) => (i < old && k < old ? ways[i][k] : i >= old ? reach[i - old][k] : reach[k - old][i])));
+      for (let via = old; via < all.length; via++) for (const row of table) for (let to = 0; to < all.length; to++) row[to] = Math.min(row[to], row[via] + table[via][to]);
+      this.corners.set(room, { corners: all, ways: table });
+    }
   }
   /** Works out the ways around everything ahead of time, so the first order of a battle doesn't have to wait for it. */
   chart(rooms: number[]) { for (const room of rooms) this.cornersFor(room); }
@@ -324,12 +402,13 @@ export class Ground {
   outlook(observer: Point) { return this.rise(observer) * SIGHT_PER_RISE; }
   isSeen(p: Point, observers: Point[], clarity = 1): boolean {
     const sight = this.sightTo(p), open = !this.inWoods(p);
-    return observers.some((o) => distance(o, p) <= (sight + (open ? this.outlook(o) : 0)) * clarity);
+    const high = this.isOnWall(p);
+    return observers.some((o) => distance(o, p) <= (sight + (open ? this.outlook(o) : 0)) * clarity && (!this.spec.siege || high || !this.isWalledOff(o, p) || this.isOnWall(o)));
   }
 
   /** How high a hill lifts this spot above the plain. This is the height that matters in a fight. */
   rise(p: Point): number {
-    let rise = 0;
+    let rise = this.spec.siege ? this.bank(p) : 0;
     for (const hill of this.spec.hills) {
       const dx = p.x - hill.x, dz = p.z - hill.z, cos = Math.cos(hill.turn ?? 0), sin = Math.sin(hill.turn ?? 0);
       const t = Math.hypot((dx * cos - dz * sin) / (hill.stretch ?? 1), dx * sin + dz * cos) / hill.radius;

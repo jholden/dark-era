@@ -497,6 +497,13 @@ canvas.addEventListener('pointerdown', (event) => {
     } else {
       const destination = field.groundAt(event.clientX, event.clientY);
       if (!destination) return;
+      // Cannons sent to a city wall break it down, unless it is their own.
+      const { ground } = field;
+      if (ground.spec.siege && ground.spec.siege.defender !== side && ground.toRampart(destination) < 5 && chosen().some((f) => f.recruit.type === 'artillery')) {
+        orderSelected({ kind: 'bombard', ...destination });
+        field.sound.order('march', nations[side]);
+        return;
+      }
       orderSelected({ kind: 'move', ...destination });
       field.sound.order('march', nations[side]);
     }

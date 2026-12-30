@@ -1,4 +1,4 @@
-// What each battlefield is made of. Everything is laid out the same seen from either army's corner, so the ground is always fair.
+// What each battlefield is made of. Everything is laid out the same seen from either army's corner, so the ground is fair. Only the siege is not.
 import { distance, randomFrom, type Point } from './map';
 
 /** A hill, or a ridge if it is stretched. `turn` is the direction of its long side. */
@@ -9,15 +9,18 @@ export interface Farm extends Point { turn: number; yard?: number; look?: number
 /** Something solid that nobody can walk through. */
 export interface Block extends Point { halfWidth: number; halfDepth: number; turn: number }
 /** Shots can't pass through a building either. `look` picks its colors and shape, which don't matter in a fight. */
-export interface Building extends Block { kind: 'house' | 'barn' | 'church' | 'mill'; look: number }
-/** A dry stone wall, or a bank of earth thrown up by soldiers. Both give cover, and cannonballs break both. */
-export interface Wall { from: Point; to: Point; earth?: boolean }
+export interface Building extends Block { kind: 'house' | 'barn' | 'church' | 'mill' | 'tower'; look: number }
+/** A dry stone wall, or a bank of earth thrown up by soldiers. Both give cover, and cannonballs break both. A rampart is a city wall: too high to shoot or see over, except from the bank behind it, and it takes several hits to breach. */
+export interface Wall { from: Point; to: Point; earth?: boolean; rampart?: boolean }
+/** A walled city that one side defends. `ring` is the line of its walls, and `heart` a place inside them. */
+export interface Siege { defender: 'west' | 'east'; heart: Point; gate: Point; ring: Point[]; starts: Record<'west' | 'east', { at: Point; heading: number }> }
 /** A river through the middle. It can only be crossed at a bridge or by wading a ford, placed this far along it from the middle. */
 export interface River { bend: number; crossings: { at: number; kind: 'bridge' | 'ford' }[] }
 export interface MapSpec {
   name: string; about: string; clearing: Oval; snowy: boolean; seed: number; treeSpacing: number; relief: number;
   ice?: Oval; river?: River; hills: Hill[]; farms: Farm[]; buildings: Building[]; walls: Wall[]; copses: Oval[]; marshes: Oval[];
   roads: Point[][]; // only for looks
+  siege?: Siege;
 }
 
 /** The line that is equally far from both armies' corners, and the way from one army to the other. */
@@ -28,7 +31,7 @@ const ALONG_THE_MIDDLE = Math.atan2(-ACROSS.z, ACROSS.x), TOWARD_THE_ENEMY = Mat
 const twins = <T extends Point>(thing: T): T[] => [thing, { ...thing, x: -thing.x, z: -thing.z, ...('turn' in thing ? { turn: (thing.turn as number) + Math.PI } : {}) }];
 const oval = (halfWidth: number, halfDepth: number, at: Point = { x: 0, z: 0 }): Oval => ({ ...at, halfWidth, halfDepth });
 
-export const MAP_IDS = ['forest', 'snow', 'lake', 'river', 'ridge', 'village', 'redoubt', 'causeway', 'pass', 'stronghold', 'retreat', 'random'] as const;
+export const MAP_IDS = ['forest', 'snow', 'lake', 'river', 'ridge', 'village', 'redoubt', 'causeway', 'pass', 'stronghold', 'retreat', 'siege', 'random'] as const;
 export type MapId = (typeof MAP_IDS)[number];
 const plain = { snowy: false, treeSpacing: 4.6, relief: 1, hills: [], farms: [], buildings: [], walls: [], copses: [], marshes: [], roads: [] };
 /** A road and its twin, through these places across and forward from the middle. */
@@ -64,7 +67,37 @@ const village = {
   ],
   walls: GARDENS.flatMap(([a, f, a2, f2]) => [1, -1].map((side): Wall => ({ from: spot(a * side, f * side), to: spot(a2 * side, f2 * side) }))),
 };
+
+/** The walled city: its walls run from one edge of the map to the other, with a tower at every bend and one gate. */
+const siege = ((): Pick<MapSpec, 'siege' | 'walls' | 'buildings' | 'roads'> => {
+  const gate = { x: 21, z: 0 }, upper = [[21, 4.6], [21, 19], [29, 40], [36, 66]].map(([x, z]) => ({ x, z })), lower = upper.map(({ x, z }) => ({ x, z: -z }));
+  const along = (line: Point[]): Wall[] => line.slice(1).map((to, i) => ({ from: line[i], to, rampart: true }));
+  const houses: [number, number, number, number, number, Building['kind']][] = [
+    [36, 13, 3.4, 2.4, 0.05, 'house'], [38, 23, 4, 2.6, -0.04, 'house'], [49, 23.5, 4.4, 2.6, 0.03, 'house'], [76, 24, 4.2, 2.7, -0.05, 'house'], [85.5, 17, 2.6, 3.8, 0.04, 'house'],
+    [42, 34, 3.6, 2.5, 0.12, 'house'], [53, 35, 4.6, 2.5, -0.06, 'barn'], [65, 35.5, 3.6, 2.4, 0.08, 'house'], [77, 35, 4, 2.6, 0, 'house'],
+    [48, 46, 3.4, 2.4, -0.1, 'house'], [60, 47, 4.2, 2.6, 0.06, 'house'], [72, 46.5, 3.8, 2.5, 0.02, 'barn'], [83, 47, 3.4, 2.4, -0.08, 'house'],
+  ];
+  return {
+    siege: {
+      defender: 'east', gate, heart: { x: 66, z: 0 }, ring: [...lower.slice().reverse(), ...upper],
+      starts: { west: { at: { x: -50, z: 0 }, heading: Math.PI / 2 }, east: { at: { x: 50, z: 0 }, heading: -Math.PI / 2 } },
+    },
+    walls: [...along(upper), ...along(lower)],
+    buildings: [
+      ...[...upper.slice(0, 3), ...lower.slice(0, 3)].map((p, i): Building => ({ ...p, halfWidth: 2, halfDepth: 2, turn: 0, kind: 'tower', look: i % 3 === 0 ? 1 : 0 })),
+      { x: 64, z: 24, halfWidth: 6.4, halfDepth: 2.9, turn: 0, kind: 'church', look: 0 },
+      // Both halves of the city have the same streets, but different houses.
+      ...houses.flatMap(([x, z, halfWidth, halfDepth, turn, kind], i) => [1, -1].map((half): Building => ({ x, z: z * half, halfWidth, halfDepth, turn: turn * half, kind, look: i * 2 + (half > 0 ? 3 : 10) }))),
+      { x: 63, z: -24, halfWidth: 4.6, halfDepth: 2.8, turn: 0.04, kind: 'house', look: 7 },
+    ],
+    roads: [[[-100, -4], [-80, 3], [-62, 0], [-44, -7], [-30, 3], [-12, 1], [21, 0], [46, 0], [100, 0]].map(([x, z]) => ({ x, z })), [[30, -52], [28, 0], [30, 52]].map(([x, z]) => ({ x: x + 14, z }))],
+  };
+})();
 export const MAPS: Record<Exclude<MapId, 'random'>, MapSpec> = {
+  siege: {
+    ...plain, ...siege, name: 'Siege of the city', about: 'Unfair on purpose. The host attacks a walled city out of the forest: right-click a wall with cannons selected to break through', clearing: { x: 46, z: 0, halfWidth: 70, halfDepth: 118 }, seed: 1811, treeSpacing: 4.9, relief: 0.6,
+    hills: [{ x: -13, z: -30, radius: 13, height: 3.4 }, { x: -11, z: 33, radius: 12, height: 2.8 }], copses: [{ x: 1, z: 46, halfWidth: 8, halfDepth: 6 }, { x: -2, z: -48, halfWidth: 8, halfDepth: 6 }],
+  },
   forest: {
     ...plain, name: 'Forest clearing', about: 'One big hill in the middle', clearing: oval(70, 45), seed: 1805,
     hills: [{ x: 0, z: 0, radius: 20, height: 6 }, ...twins({ x: -36, z: 21, radius: 15, height: 4.5 })], farms: [{ x: 20, z: -30, turn: 0.2, yard: 2, look: 7 }],

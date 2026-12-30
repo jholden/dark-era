@@ -5,7 +5,7 @@ import { wind } from './flags';
 import { Land } from './cover';
 import type { FogOfWar } from './fog';
 import type { Building } from './battlefields';
-import { MAP, RIVER, distance, groundOf, randomFrom, type Ground, type Mark } from './map';
+import { MAP, RAMPART, RIVER, distance, groundOf, randomFrom, type Ground, type Mark } from './map';
 import { simplified } from './simplify';
 import { hoop, limb, merge, paint, turned, type V3 } from './shapes';
 
@@ -62,8 +62,12 @@ export function scar(landscape: Landscape, mark: Mark) {
       rocks.instanceMatrix.needsUpdate = true;
     }
   }
-  const { breach } = mark;
-  if (breach) for (const farms of group.children) if (farms instanceof THREE.Mesh && farms.userData.stones) tumbleStones(farms.geometry, farms.userData.stones, breach);
+  const { breach, cracked } = mark;
+  if (breach || cracked) for (const farms of group.children) if (farms instanceof THREE.Mesh && farms.userData.stones) {
+    const { stones } = farms.userData, city = ground.breaches.includes(breach!);
+    if (cracked) tumbleStones(farms.geometry, stones, cracked, 1.1, RAMPART.high - 1.1); // only the top comes off
+    else tumbleStones(farms.geometry, stones, breach!, city ? RAMPART.breach / 2 : 1.35);
+  }
 }
 /** Lowers the ground around a crater, bares the earth, and works out the light again. */
 function dig(geometry: THREE.BufferGeometry, ground: Ground, { x, z, radius }: Mark) {
@@ -93,16 +97,18 @@ function dig(geometry: THREE.BufferGeometry, ground: Ground, { x, z, radius }: M
   }
 }
 /** Where a wall's stones are in the model they share. */
-interface Stone { x: number; z: number; first: number; count: number }
-/** Scatters the stones of a wall around a hole. */
-function tumbleStones(geometry: THREE.BufferGeometry, stones: Stone[], at: { x: number; z: number }) {
+interface Stone { x: number; z: number; first: number; count: number; up?: number; fallen?: boolean }
+/** Scatters the stones of a wall around a hole. Of a city wall that still stands, only those higher `up` than this. */
+function tumbleStones(geometry: THREE.BufferGeometry, stones: Stone[], at: { x: number; z: number }, reach: number, above = 0) {
   const position = geometry.attributes.position as THREE.BufferAttribute;
   for (const stone of stones) {
-    if (Math.hypot(stone.x - at.x, stone.z - at.z) > 1.35) continue;
+    if (stone.fallen || (stone.up ?? 0) < above || Math.hypot(stone.x - at.x, stone.z - at.z) > reach) continue;
+    stone.fallen = stone.up !== undefined;
     let low = Infinity;
     for (let i = stone.first; i < stone.first + stone.count; i++) low = Math.min(low, position.getY(i));
-    const a = Math.random() * 6.28, out = 0.4 + Math.random() * 1.9, dx = Math.cos(a) * out, dz = Math.sin(a) * out;
-    const drop = groundHeight(stone.x + dx, stone.z + dz) - low - 0.12;
+    const a = Math.random() * 6.28, out = 0.4 + Math.random() * (stone.up === undefined ? 1.9 : 3.4), dx = Math.cos(a) * out, dz = Math.sin(a) * out;
+    const buried = stone.up !== undefined && stone.up < 0 ? 1.35 : 0.12; // the big blocks at the foot of a city wall sink into the rubble
+    const drop = groundHeight(stone.x + dx, stone.z + dz) - low - buried;
     for (let i = stone.first; i < stone.first + stone.count; i++) position.setXYZ(i, position.getX(i) + dx, position.getY(i) + drop, position.getZ(i) + dz);
     stone.x += dx;
     stone.z += dz;
@@ -533,6 +539,24 @@ function barn({ halfWidth: w, halfDepth: d, look }: Building): THREE.BufferGeome
   ];
 }
 
+/** A square tower in the city wall, with battlements. The two beside the gate are taller. */
+function tower({ halfWidth: w, look }: Building): THREE.BufferGeometry[] {
+  const tall = look ? 7.4 : 5.6, stone = 0x9b9382, edge = 0x857d6d, corbels = w * 2 + 0.7;
+  return [
+    box([0, tall / 2 - 1, 0], [w * 2, tall + 2, w * 2], stone), box([0, 0.1, 0], [w * 2 + 0.6, 1.6, w * 2 + 0.6], edge), box([0, tall - 0.3, 0], [corbels, 0.5, corbels], edge),
+    ...[-1, 1].flatMap((s) => [-1, 0, 1].flatMap((k) => [box([(k * corbels) / 2.7, tall + 0.45, (s * corbels) / 2.25], [0.95, 1.1, 0.45], stone), box([(s * corbels) / 2.25, tall + 0.45, (k * corbels) / 2.7], [0.45, 1.1, 0.95], stone)])),
+    ...[-1, 1].flatMap((s) => [box([0, tall * 0.62, s * (w + 0.01)], [0.22, 1.2, 0.08], CHURCH_PANE), box([s * (w + 0.01), tall * 0.62, 0], [0.08, 1.2, 0.22], CHURCH_PANE)]),
+    ...(look ? [paint(new THREE.CylinderGeometry(0.05, 0.05, 3, 6).translate(0, tall + 1.9, 0), TIMBER)] : []),
+  ];
+}
+/** The arch over the city gate, between its two towers. */
+function gateArch(wide: number): THREE.BufferGeometry[] {
+  const stone = 0x9b9382;
+  return [
+    box([0, 5, 0], [1.7, 1.9, wide], stone), ...[-1, 0, 1].map((k) => box([-0.62, 6.35, (k * wide) / 3.1], [0.45, 0.9, 0.9], stone)),
+    ...Array.from({ length: 9 }, (_, i) => { const a = (i / 8) * Math.PI; return box([0, 0, 0], [1.9, 0.5, 0.75], 0x857d6d).rotateX(-a + Math.PI / 2).translate(0, 3 + Math.sin(a) * 1.1, (Math.cos(a) * wide) / 2); }),
+  ];
+}
 /** Darkens the lower corners of a wall, which shades it softly all the way up. */
 function darkenFoot(part: THREE.BufferGeometry): THREE.BufferGeometry {
   const { position, color } = part.attributes;
@@ -550,11 +574,22 @@ function buildFarms(fog: FogOfWar, ground: Ground, lamps: boolean): THREE.Mesh[]
   const parts: THREE.BufferGeometry[] = [], stones: Stone[] = [];
   for (const building of ground.buildings) {
     const { x, z, turn, kind } = building;
-    for (const part of { house, barn, church, mill }[kind](building)) parts.push(darkenFoot(part).rotateY(turn).translate(x, groundHeight(x, z), z));
+    for (const part of { house, barn, church, mill, tower }[kind](building)) parts.push(darkenFoot(part).rotateY(turn).translate(x, groundHeight(x, z), z));
   }
+  if (ground.spec.siege) { const { gate } = ground.spec.siege; for (const part of gateArch(5.4)) parts.push(part.translate(gate.x, groundHeight(gate.x, gate.z), gate.z)); }
   const random = randomFrom(31);
   let first = parts.reduce((sum, part) => sum + part.attributes.position.count, 0);
-  for (const { from, to, earth } of ground.walls) {
+  for (const { from, to, earth, rampart } of ground.walls) {
+    if (rampart) { // big square blocks around a core of rubble, with battlements on top
+      const length = distance(from, to), turn = Math.atan2(-(to.z - from.z), to.x - from.x), pieces = Math.round(length / 1.25), size = length / pieces, sin = Math.sin(turn), cos = Math.cos(turn), sideOut = ground.isInCity({ x: (from.x + to.x) / 2 + sin * 2, z: (from.z + to.z) / 2 + cos * 2 }) ? -1 : 1;
+      const add = (part: THREE.BufferGeometry, x: number, z: number, up: number) => { parts.push(part.rotateY(turn).translate(x, groundHeight(from.x + sin * sideOut * 2, from.z + cos * sideOut * 2), z)); stones.push({ x, z, first, count: part.attributes.position.count, up }); first += part.attributes.position.count; };
+      for (let row = 0; row < 5; row++) for (let i = 0; i < pieces; i++) {
+        const along = (i + 0.5 + (row % 2 ? 0.28 : 0)) * size, t = Math.min(length - size / 2, along) / length, x = from.x + (to.x - from.x) * t, z = from.z + (to.z - from.z) * t, high = row === 0 ? 1.7 : 0.62, y = row === 0 ? -0.23 : 0.62 * row + 0.31;
+        add(paint(new THREE.BoxGeometry(size * 0.985, high * 0.98, RAMPART.half * 2 - row * 0.07 + random() * 0.08).translate(0, y, 0), new THREE.Color(0x9b9382).multiplyScalar(0.8 + random() * 0.34).getHex()), x, z, y);
+      }
+      for (let i = 0; i < pieces; i++) if (i % 2 === 0) { const t = (i + 0.5) / pieces; add(box([0, RAMPART.high + 0.28, sideOut * (RAMPART.half - 0.28)], [size * 0.92, 0.62, 0.5], new THREE.Color(0x9b9382).multiplyScalar(0.8 + random() * 0.3).getHex()), from.x + (to.x - from.x) * t, from.z + (to.z - from.z) * t, RAMPART.high); }
+      continue;
+    }
     if (earth) { // a bank of heaped earth, bare on top and steep
       const length = distance(from, to), pieces = Math.max(1, Math.round(length / 0.7));
       for (let i = 0; i <= pieces; i++) {

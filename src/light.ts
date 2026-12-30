@@ -20,6 +20,7 @@ const LIGHTS: Record<Exclude<MapId, 'random'>, Light> = {
   causeway: { sun: 0xf3ecc8, sunlight: 3, from: [-52, 44, -18], sky: 0xb4c8cc, bounce: 0x56603f, daylight: 1.1, mist: 0x9fada2, clouds: { cover: 0.6, shade: 0.62 } }, // damp and misty
   pass: { sun: 0xfff0d2, sunlight: 4, from: [-46, 62, 34], sky: 0xa9ccff, bounce: 0x6b5c3c, daylight: 1.05, mist: 0x9aabb8, clouds: FAIR }, // clear mountain air
   stronghold: { sun: 0xffe3b4, sunlight: 3.4, from: [-54, 50, 24], sky: 0xadc0d8, bounce: 0x565a38, daylight: 1, mist: 0x98a096, clouds: { cover: 0.62, shade: 0.55 } }, // the morning after rain
+  siege: { sun: 0xffc98e, sunlight: 3.7, from: [-64, 40, 26], sky: 0xb4c4e4, bounce: 0x5f5236, daylight: 1, mist: 0xaea18a, clouds: { cover: 0.58, shade: 0.58 }, lamps: true }, // late afternoon, smoke in the air
   retreat: { sun: 0xdfe8ff, sunlight: 2, from: [-60, 34, -26], sky: 0x9db7e6, bounce: 0x74859f, daylight: 1.1, mist: 0xa5b3c4, clouds: { cover: 0.62, shade: 0.7 } }, // bitter cold
 };
 
