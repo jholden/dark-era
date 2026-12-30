@@ -428,7 +428,7 @@ function showFinale(winner: Side, b: BattleView) {
   $('result').classList.toggle('won', winner === side);
   $('tally').textContent = `${$('clock').textContent} fought  ·  Your casualties: ${b.casualties.yours}  ·  Enemy casualties: ${b.casualties.theirs}`;
   showRoll();
-  if (winner === side && field.bestMoment) $('rematch').textContent = 'See the painting';
+  if (winner === side && field.bestMoment) $('rematch').textContent = 'Next';
 }
 function showResult(outcome: string, reason: string) {
   $('result').className = 'panel';
