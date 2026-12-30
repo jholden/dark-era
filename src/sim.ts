@@ -48,6 +48,7 @@ export interface Soldier extends Point {
   strikeLeft: number;
   striking: number; // seconds left of the strike animation
   post: Point | null; // the spot he stands on, so he can step back after letting someone pass
+  glance: number; // how far he has turned from his front, to look at someone passing
   stumble: number; // seconds left of tripping over his feet and catching up again
   fatigue: number; // from 0 to 1
   heard: { at: number; changes: Partial<Soldier> } | null; // an order that he is about to act on
@@ -280,7 +281,7 @@ export function addRegiment(
     pace: role === 'gun' ? 1 : 0.88 + battle.random() * 0.24,
     hp: role === 'leader' ? LEADER_HP : STATS[type].hp, formation: 'line', rank: 0, goal: null, chase: null, attacking: false, charging: false, route: null, arriving: false, through: null, momentum: 0, serves: null, task: null,
     drill: 'march', wanted: 'march', stageLeft: 0, fireIn: null, atWill: false,
-    loaded: true, reloadLeft: 0, strikeLeft: 0, striking: 0, post: null, stumble: 0, fatigue: 0, heard: null,
+    loaded: true, reloadLeft: 0, strikeLeft: 0, striking: 0, post: null, glance: 0, stumble: 0, fatigue: 0, heard: null,
   }));
   men.forEach((s, i) => { s.id += i; });
   const guns = men.filter((s) => s.role === 'gun');
@@ -535,11 +536,23 @@ function formLine(men: Soldier[], center: Point, heading: number) {
   for (const g of goals) Object.assign(g, clampToMap(g));
 }
 
+/** Nobody stands exactly where the drill book says: how far off, in meters and radians. `rank` is how far whole ranks of a column drift aside. */
+const UNEVEN: Record<Formation, { ahead: number; side: number; turn: number; rank: number }> = {
+  line: { ahead: 0.17, side: 0.1, turn: 0.1, rank: 0 },
+  column: { ahead: 0.3, side: 0.16, turn: 0.15, rank: 0.35 },
+  square: { ahead: 0.07, side: 0.05, turn: 0.06, rank: 0 }, // a gap would let horsemen in
+  skirmish: { ahead: 0.8, side: 0.45, turn: 0.35, rank: 0 },
+};
+/** From -1 to 1, always the same for the same numbers, so men don't shuffle when an order is repeated. */
+const quirk = (a: number, b: number) => { const v = Math.sin(a * 12.9898 + b * 78.233) * 43758.5453; return (v - Math.floor(v)) * 2 - 1; };
+
 function sendTo(s: Soldier, center: Point, heading: number, slot: Slot, formation: Formation) {
+  const off = UNEVEN[formation], much = s.role === 'soldier' || s.type === 'band' ? (isMounted(s.type) ? 2 : 1) : 0; // guns and flags mark the place for the others
+  const ahead = slot.ahead + quirk(s.id, 1) * off.ahead * much, side = slot.side + (quirk(s.id, 2) * off.side + quirk(s.regiment, slot.rank + 3) * off.rank) * much;
   s.goal = {
-    x: center.x + Math.sin(heading) * slot.ahead + Math.cos(heading) * slot.side,
-    z: center.z + Math.cos(heading) * slot.ahead - Math.sin(heading) * slot.side,
-    heading: heading + slot.turn,
+    x: center.x + Math.sin(heading) * ahead + Math.cos(heading) * side,
+    z: center.z + Math.cos(heading) * ahead - Math.sin(heading) * side,
+    heading: heading + slot.turn + quirk(s.id, 4) * off.turn * much,
   };
   s.formation = formation;
   s.rank = slot.rank;
@@ -601,7 +614,7 @@ export function step(battle: Battle, dt: number): Events {
     s.strikeLeft = Math.max(0, s.strikeLeft - dt);
     s.striking = Math.max(0, s.striking - dt);
     s.stumble = Math.max(0, s.stumble - dt);
-    if (s.goal || s.charging) s.post = null;
+    if (s.goal || s.charging) { s.post = null; s.glance = 0; }
     s.fatigue = Math.max(0, Math.min(1, s.fatigue + (s.charging ? dt / TIRED.after : -dt / TIRED.rested)));
     actOnOrder(battle, s);
     if (isRouting(battle, s)) {
@@ -1002,20 +1015,25 @@ function sidestep(battle: Battle, s: Soldier, heading: number): number {
   return Math.max(-SIDESTEP.turn, Math.min(SIDESTEP.turn, turn));
 }
 /** A man at rest makes room for comrades marching past, then steps back to his spot. Nobody does in a square, or while taking aim. */
-const STAND_ASIDE = { reach: 2.4, step: 1.5, most: 0.9 };
+const STAND_ASIDE = { reach: 2.4, step: 1.5, most: 0.9, turn: 1.5, turnSpeed: 4.5 }; // `turn` is how far he looks around, in radians
 function standAside(battle: Battle, s: Soldier, dt: number) {
   if (s.role === 'gun' || s.serves !== null || standsFast(s) || holdsSquare(s) || s.drill === 'aim') return;
   const post = s.post ??= { x: s.x, z: s.z };
-  let x = 0, z = 0, passing = false;
+  let x = 0, z = 0, passing = false, passer: Soldier | null = null;
   for (const m of battle.crowd.within(s, isMounted(s.type) ? STAND_ASIDE.reach * 1.6 : STAND_ASIDE.reach)) {
     if (m === s || m.side !== s.side || !(m.goal || m.charging) || m.serves !== null) continue;
     const fx = Math.sin(m.heading), fz = Math.cos(m.heading), dx = s.x - m.x, dz = s.z - m.z, ahead = dx * fx + dz * fz, aside = dx * fz - dz * fx;
     if (ahead < -0.6 || Math.abs(aside) > bulk(m) + bulk(s) + 0.3) continue;
     passing = true;
+    if (!passer || distance(s, m) < distance(s, passer)) passer = m;
     const way = Math.abs(aside) < 0.05 ? 1 : Math.sign(aside);
     x += fz * way;
     z -= fx * way;
   }
+  // He turns to look at whoever is passing, unless he is standing ready to fight. His place in the line keeps its front.
+  const toward = passer && s.drill === 'march' ? headingTo(s, passer) - s.heading : 0;
+  const look = Math.max(-STAND_ASIDE.turn, Math.min(STAND_ASIDE.turn, Math.atan2(Math.sin(toward), Math.cos(toward))));
+  s.glance += Math.max(-STAND_ASIDE.turnSpeed * dt, Math.min(STAND_ASIDE.turnSpeed * dt, look - s.glance));
   const off = distance(s, post), length = Math.hypot(x, z);
   if (passing && length > 0.01 && off < STAND_ASIDE.most) { s.x += (x / length) * STAND_ASIDE.step * dt; s.z += (z / length) * STAND_ASIDE.step * dt; }
   else if (!passing && off > 0.05) {

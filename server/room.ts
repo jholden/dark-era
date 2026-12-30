@@ -187,7 +187,7 @@ function viewFor(battle: Battle, player: Player, events: Events): BattleView {
   return {
     recruits: recruits.map(({ id, side, type, role, regiment, banner, height }) => ({ id, side, type, role, regiment, banner, height: round(height) })),
     men: visible.map((s) => [
-      s.id, round(s.x), round(s.z), round(s.heading), POSES.indexOf(poseOf(s)), isRouting(battle, s) ? 1 : 0, s.atWill ? 1 : 0, squareDuty(s),
+      s.id, round(s.x), round(s.z), round(s.heading + s.glance), POSES.indexOf(poseOf(s)), isRouting(battle, s) ? 1 : 0, s.atWill ? 1 : 0, squareDuty(s),
     ]),
     shots: events.shots.filter((shot) => ids.has(shot.from))
       .map((shot) => ({ ...shot, x: round(shot.x), z: round(shot.z), heading: round(shot.heading), reach: round(shot.reach) })),
