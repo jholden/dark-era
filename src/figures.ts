@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { paintHorse } from './horse';
 import type { Nation } from './protocol';
 import { MUSICIANS } from './sim';
-import { BLADE, BRASS, BRONZE, EYE, HAIR, LIPS, NAIL, SKIN, STEEL, ball, bend, fewer, hoop, isDetailed, limb, merge, pad, paint, posable, turned, vec, type V3 } from './shapes';
+import { BLADE, BRASS, BRONZE, EYE, GUN_STEEL, HAIR, LIPS, NAIL, SKIN, STEEL, ball, bend, fewer, hoop, isDetailed, limb, merge, pad, paint, posable, turned, vec, type V3 } from './shapes';
 
 /** Every figure has these poses, in this order. The first is the base; the rest are blended in. */
 export const FIGURE_POSES = ['march', 'ready', 'aim', 'reload', 'bite', 'ramUp', 'ramDown', 'strike', 'charge', 'kick', 'cheer', 'kneel', 'kneelAim', 'strideLeft', 'strideRight', 'sprawled', 'crumpled', 'spread', 'twisted'] as const;
@@ -236,28 +236,28 @@ function musket(hold: Hold): THREE.BufferGeometry[] {
   return [
     limb([hand.clone().addScaledVector(paper, -0.5).toArray() as V3, hand.clone().add(paper).toArray() as V3], [thick, thick], 0xe9dfc4, { sides: 6, rings: 2 }),
     limb([at(0, 0.05), at(0.18, 0.03), at(0.36), at(1.3)], [0.045, 0.036, 0.024, 0.017], WOOD, { sides: 7, rings: 9 }),
-    limb([at(0.38, -0.02), at(1.48, -0.02)], [0.014, 0.011], STEEL, { sides: 6, rings: 2 }),
+    limb([at(0.38, -0.02), at(1.48, -0.02)], [0.014, 0.011], GUN_STEEL, { sides: 6, rings: 2 }),
     limb(hold.unfixed ? [[0.172, 0.88, -0.13], [0.19, 0.46, -0.205]] : [at(1.46, -0.02), at(1.88, -0.02)], [0.009, 0.002], BLADE, { sides: 5, rings: 2 }),
     ...lockwork(hold),
     // The ramrod sits under the barrel until it is needed.
-    hold.rod === undefined ? limb([at(0.5, 0.022), at(1.42, 0.022)], [0.005, 0.005], STEEL, { sides: 4, rings: 2 }) : limb([along(hold, hold.rod), along(hold, hold.rod + 0.92)], [0.007, 0.007], STEEL, { sides: 4, rings: 2 }),
+    hold.rod === undefined ? limb([at(0.5, 0.022), at(1.42, 0.022)], [0.005, 0.005], GUN_STEEL, { sides: 4, rings: 2 }) : limb([along(hold, hold.rod), along(hold, hold.rod + 0.92)], [0.007, 0.007], GUN_STEEL, { sides: 4, rings: 2 }),
   ];
 }
-/** The firing parts: a trigger in its guard underneath, the flint and steel on the right side, and brass bands that hold the barrel to the wood. */
+/** The firing parts: a trigger in its guard underneath, the flint and steel on the right side, and steel bands that hold the barrel to the wood. */
 function lockwork(hold: Hold): THREE.BufferGeometry[] {
   const g = vec(hold.along).normalize(), over = vec([0, Math.abs(g.z), Math.abs(g.y)]).addScaledVector(g, -2 * g.y * Math.abs(g.z)).normalize(), right = g.clone().cross(over);
   const at = (d: number, up: number, out = 0): V3 => vec(along(hold, d)).addScaledVector(over, up).addScaledVector(right, out).toArray() as V3;
-  const plate = limb([at(0.345, 0.002, 0.015), at(0.4, 0.007, 0.018), at(0.465, 0.008, 0.014)], [0.009, 0.0145, 0.008], STEEL, { sides: 7, rings: 4 });
+  const plate = limb([at(0.345, 0.002, 0.015), at(0.4, 0.007, 0.018), at(0.465, 0.008, 0.014)], [0.009, 0.0145, 0.008], GUN_STEEL, { sides: 7, rings: 4 });
   if (!isDetailed()) return [plate];
-  const band = (d: number, wide: number) => limb([at(d, 0.008), at(d + 0.02, 0.008)], [wide, wide], BRASS, { sides: 9, rings: 2, flatStart: true, hollowEnd: true });
+  const band = (d: number, wide: number) => limb([at(d, 0.008), at(d + 0.02, 0.008)], [wide, wide], GUN_STEEL, { sides: 9, rings: 2, flatStart: true, hollowEnd: true });
   return [
     plate, band(0.66, 0.0275), band(0.95, 0.0255), band(1.28, 0.024),
-    limb([at(0.372, 0.006, 0.03), at(0.36, 0.028, 0.034), at(0.368, 0.05, 0.031), at(0.387, 0.056, 0.027)], [0.0085, 0.0058, 0.006, 0.0062], STEEL, { sides: 6, rings: 7 }), // the cock
+    limb([at(0.372, 0.006, 0.03), at(0.36, 0.028, 0.034), at(0.368, 0.05, 0.031), at(0.387, 0.056, 0.027)], [0.0085, 0.0058, 0.006, 0.0062], GUN_STEEL, { sides: 6, rings: 7 }), // the cock
     limb([at(0.387, 0.055, 0.027), at(0.403, 0.05, 0.026)], [0.0052, 0.003], 0x3a3a3e, { sides: 5, rings: 2 }), // its flint
-    limb([at(0.43, 0.02, 0.026), at(0.424, 0.04, 0.026), at(0.417, 0.058, 0.026)], [0.0075, 0.0058, 0.0062], STEEL, { sides: 6, rings: 3 }), // the steel it strikes
-    ball(at(0.411, 0.017, 0.028), [0.0095, 0.0095, 0.0095], BRASS, 5), // the pan
-    limb([at(0.35, -0.016), at(0.344, -0.034), at(0.35, -0.052)], [0.0042, 0.0036, 0.003], STEEL, { sides: 5, rings: 5 }), // trigger
-    limb([at(0.325, -0.021), at(0.337, -0.054), at(0.367, -0.066), at(0.4, -0.058), at(0.425, -0.02)], [0.0042, 0.0046, 0.0046, 0.0046, 0.0042], BRASS, { sides: 6, rings: 14 }),
+    limb([at(0.43, 0.02, 0.026), at(0.424, 0.04, 0.026), at(0.417, 0.058, 0.026)], [0.0075, 0.0058, 0.0062], GUN_STEEL, { sides: 6, rings: 3 }), // the steel it strikes
+    ball(at(0.411, 0.017, 0.028), [0.0095, 0.0095, 0.0095], GUN_STEEL, 5), // the pan
+    limb([at(0.35, -0.016), at(0.344, -0.034), at(0.35, -0.052)], [0.0042, 0.0036, 0.003], GUN_STEEL, { sides: 5, rings: 5 }), // trigger
+    limb([at(0.325, -0.021), at(0.337, -0.054), at(0.367, -0.066), at(0.4, -0.058), at(0.425, -0.02)], [0.0042, 0.0046, 0.0046, 0.0046, 0.0042], GUN_STEEL, { sides: 6, rings: 14 }),
   ];
 }
 function flagPole(hold: Hold, nation: Nation): THREE.BufferGeometry[] {

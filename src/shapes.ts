@@ -18,8 +18,8 @@ export const vec = (v: V3) => new THREE.Vector3(...v);
 
 /** Hair and skin are painted in these colors, then tinted for each man. Metals are polished. */
 export const HAIR = 0x4a3020, SKIN = 0xd6a07c, LIPS = 0xa8604e, EYE = 0xe6dfd2, NAIL = 0xdfae92;
-export const BRASS = 0xd8a93c, STEEL = 0xb9bec6, BLADE = 0xdfe4ea, BRONZE = 0xc08f3a;
-const finishOf = (color: number) => (color === HAIR ? 1 : [BRASS, STEEL, BLADE, BRONZE].includes(color) ? 2 : [SKIN, LIPS, EYE, NAIL].includes(color) ? 3 : 0);
+export const BRASS = 0xd8a93c, STEEL = 0xb9bec6, GUN_STEEL = 0x9a9894, BLADE = 0xdfe4ea, BRONZE = 0xc08f3a;
+const finishOf = (color: number) => (color === HAIR ? 1 : [BRASS, STEEL, GUN_STEEL, BLADE, BRONZE].includes(color) ? 2 : [SKIN, LIPS, EYE, NAIL].includes(color) ? 3 : 0);
 
 export function paint(geometry: THREE.BufferGeometry, color: number): THREE.BufferGeometry {
   let g = geometry;
