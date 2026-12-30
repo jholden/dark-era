@@ -162,6 +162,11 @@ const MUSKET: PerPose<Hold> = (() => {
     ...limp({ butt: [-0.24, 0.42, 0.14], along: [-0.03, 1, 0] }),
   };
 })();
+/** Riflemen march with the rifle at the trail: low in the right hand, nearly level, held where it balances. */
+const RIFLE: PerPose<Hold> = (() => {
+  const trail: Hold = { butt: [-0.285, 0.755, -0.47], along: [0.015, 0.09, 1], right: 0.52, left: [0.255, 0.83, 0.06] };
+  return { ...MUSKET, march: trail, strideLeft: trail, strideRight: trail };
+})();
 /**
  * The gun crew sling the rammer on their backs until there is a barrel to load. They never drill with muskets, so some of
  * those poses serve other work here: 'ready' pushes a wheel, 'aim' lifts the trail, 'bite' and 'kick' hold the wheel and the trail.
@@ -1108,7 +1113,7 @@ function riderLegs(u: Outfit, pose: FigurePose): THREE.BufferGeometry[] {
 export function sculptFigure(nation: Nation, kind: FigureKind, look = 0): THREE.BufferGeometry {
   const u = outfitFor(nation, kind, look);
   const flag = kind === 'infantryFlag' || kind === 'cavalryFlag';
-  const holds: PerPose<Hold> = kind === 'drummer' ? DRUMSTICKS : kind === 'hornist' ? COILED_HORN : isMusician(kind) ? HORN : flag ? POLE : kind === 'lancers' ? LANCE : isRider(kind) ? SABER : kind === 'crew' ? RAMMER : MUSKET;
+  const holds: PerPose<Hold> = kind === 'drummer' ? DRUMSTICKS : kind === 'hornist' ? COILED_HORN : isMusician(kind) ? HORN : flag ? POLE : kind === 'lancers' ? LANCE : isRider(kind) ? SABER : kind === 'crew' ? RAMMER : kind === 'rifleman' ? RIFLE : MUSKET;
   // Each kind of soldier starts at a different face, so that the same one seldom wears the same hair twice.
   const features = PEOPLE[(Object.keys(LOOKS).indexOf(kind) + look) % PEOPLE.length];
   const calm = trunk(u, nation, kind === 'infantry', false, features), galloping = u.cape ? trunk(u, nation, kind === 'infantry', true, features) : calm;
