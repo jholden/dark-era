@@ -95,7 +95,7 @@ const siege = ((): Pick<MapSpec, 'siege' | 'walls' | 'buildings' | 'roads'> => {
 })();
 export const MAPS: Record<Exclude<MapId, 'random'>, MapSpec> = {
   siege: {
-    ...plain, ...siege, name: 'Siege of the city', about: 'Unfair on purpose. The host attacks a walled city out of the forest: right-click a wall with cannons selected to break through', clearing: { x: 46, z: 0, halfWidth: 70, halfDepth: 118 }, seed: 1811, treeSpacing: 4.9, relief: 0.6,
+    ...plain, ...siege, name: 'Siege of the city', about: 'Unfair on purpose. Storm a walled city out of the forest, or hold it. Right-click a wall with cannons selected to break through', clearing: { x: 46, z: 0, halfWidth: 70, halfDepth: 118 }, seed: 1811, treeSpacing: 4.9, relief: 0.6,
     hills: [{ x: -13, z: -30, radius: 13, height: 3.4 }, { x: -11, z: 33, radius: 12, height: 2.8 }], copses: [{ x: 1, z: 46, halfWidth: 8, halfDepth: 6 }, { x: -2, z: -48, halfWidth: 8, halfDepth: 6 }],
   },
   forest: {

@@ -1,7 +1,7 @@
 import type { WebSocket } from 'ws';
 import { DIFFICULTIES, commandArmy, pickArmy, pickReserves, thinksNow, type Difficulty } from '../src/ai';
 import { FORMATIONS } from '../src/formation';
-import { MAP_IDS, type MapId } from '../src/battlefields';
+import { MAPS, MAP_IDS, type MapId } from '../src/battlefields';
 import { NATIONS, POSES, poseOf, type BattleView, type ClientMessage, type Nation, type ServerMessage } from '../src/protocol';
 import {
   LEADER_HP, PLAIN_ORDERS, TICK, areValidReserves, armyMorale, giveOrder, createBattle, finish, isRouting, isValidLoadout, otherSide, squareDuty, step, stormNow,
@@ -14,6 +14,7 @@ const QUIET: Events = { shots: [], deaths: [], clashes: [], flags: [], marks: []
 interface Player {
   socket: WebSocket | null; // null for the computer
   side: Side;
+  nation: Nation; // his from the moment he picks it, so nobody else can
   choice: { nation: Nation; loadout: Loadout; reserves: Loadout } | null; // null until ready
   introduced: Set<number>; // men this player has been told about
 }
@@ -32,7 +33,7 @@ export class Room {
   join(socket: WebSocket): boolean {
     if (this.players.length >= 2 || this.battle) return false;
     const side = this.players[0] ? otherSide(this.players[0].side) : 'west';
-    const player: Player = { socket, side, choice: null, introduced: new Set() };
+    const player: Player = { socket, side, nation: this.players[0]?.nation === 'france' ? 'britain' : 'france', choice: null, introduced: new Set() };
     this.players.push(player);
     socket.on('message', (raw) => {
       const message = parse(raw.toString());
@@ -80,11 +81,24 @@ export class Room {
       const opponent = this.opponentOf(player);
       if (opponent?.socket || player.choice || !DIFFICULTIES.includes(message.difficulty)) return;
       this.difficulty = message.difficulty; // choosing again changes it
-      if (!opponent) this.players.push({ socket: null, side: otherSide(player.side), choice: null, introduced: new Set() });
+      if (!opponent) this.players.push({ socket: null, side: otherSide(player.side), nation: pickEnemy(player.nation), choice: null, introduced: new Set() });
       this.sendLobby();
     } else if (message.type === 'chooseMap') {
       if (!this.mayChooseField(player) || !MAP_IDS.includes(message.map)) return;
       this.map = message.map;
+      this.sendLobby();
+    } else if (message.type === 'chooseNation') {
+      if (player.choice || !Object.hasOwn(NATIONS, message.nation)) return;
+      const opponent = this.opponentOf(player);
+      if (!opponent?.socket || opponent.nation !== message.nation) player.nation = message.nation;
+      this.sendLobby(); // also puts a refused pick back
+    } else if (message.type === 'chooseRole') {
+      const siege = this.map === 'random' ? undefined : MAPS[this.map].siege;
+      if (!this.mayChooseField(player) || !siege || (player.side === siege.defender) === (message.role === 'defend')) return;
+      for (const p of this.players) p.side = otherSide(p.side);
+      this.sendLobby();
+    } else if (message.type === 'unready') {
+      player.choice = null;
       this.sendLobby();
     } else if (message.type === 'chooseWeather') {
       if (!this.mayChooseField(player) || !FORECASTS.includes(message.forecast)) return;
@@ -94,9 +108,10 @@ export class Room {
       if (!Object.hasOwn(NATIONS, message.nation) || !isValidLoadout(message.loadout) || !areValidReserves(message.reserves)) {
         return send(player, { type: 'error', message: 'That army is not allowed.', fatal: false });
       }
-      if (this.opponentOf(player)?.choice?.nation === message.nation) {
+      if (this.opponentOf(player)?.socket && this.opponentOf(player)!.nation === message.nation) {
         return send(player, { type: 'error', message: 'Your opponent already chose that nation.', fatal: false });
       }
+      player.nation = message.nation;
       player.choice = { nation: message.nation, loadout: message.loadout, reserves: message.reserves };
       const opponent = this.opponentOf(player);
       if (opponent && !opponent.socket) {
@@ -148,7 +163,7 @@ export class Room {
     for (const p of this.players) {
       const opponent = this.opponentOf(p);
       send(p, {
-        type: 'lobby', side: p.side, ready: p.choice !== null,
+        type: 'lobby', side: p.side, ready: p.choice !== null, nation: p.nation, taken: opponent?.socket ? opponent.nation : null,
         opponent: !opponent ? 'none' : opponent.socket ? 'human' : 'computer', opponentNation: opponent?.choice?.nation ?? null,
         difficulty: opponent && !opponent.socket ? this.difficulty : null, map: this.map, forecast: this.forecast, host: p === this.players[0],
       });

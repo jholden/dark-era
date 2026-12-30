@@ -97,7 +97,7 @@ it('plays a match against the computer', async () => {
   a.send({ type: 'ready', nation: 'britain', loadout: army, reserves: [null] });
   const start = await a.until('start');
   if (start.map !== 'lake') throw new Error('wrong map');
-  if (start.nations.east !== 'france') throw new Error('computer took the wrong nation');
+  if (start.nations.east === 'britain') throw new Error('computer took the wrong nation');
   // The computer advances, so its men soon come into view.
   await a.until('state', (m) => m.view.recruits.some((r) => r.side === 'east'));
 }, 60000);

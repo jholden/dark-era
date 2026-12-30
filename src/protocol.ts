@@ -41,6 +41,9 @@ export interface BattleView {
 export type ClientMessage =
   | { type: 'chooseMap'; map: MapId }
   | { type: 'chooseWeather'; forecast: Forecast }
+  | { type: 'chooseNation'; nation: Nation }
+  | { type: 'chooseRole'; role: 'attack' | 'defend' } // on maps with a city to storm
+  | { type: 'unready' }
   | { type: 'addComputer'; difficulty: Difficulty }
   | { type: 'ready'; nation: Nation; loadout: Loadout; reserves: Loadout }
   | { type: 'surrender' }
@@ -48,7 +51,7 @@ export type ClientMessage =
   | { type: 'rematch' };
 
 export type ServerMessage =
-  | { type: 'lobby'; side: Side; ready: boolean; opponent: 'none' | 'human' | 'computer'; opponentNation: Nation | null; difficulty: Difficulty | null; map: MapId; forecast: Forecast; host: boolean }
+  | { type: 'lobby'; side: Side; ready: boolean; nation: Nation; taken: Nation | null; opponent: 'none' | 'human' | 'computer'; opponentNation: Nation | null; difficulty: Difficulty | null; map: MapId; forecast: Forecast; host: boolean }
   | { type: 'start'; side: Side; nations: Record<Side, Nation>; map: MapId; mapSeed: number }
   | { type: 'state'; view: BattleView }
   | { type: 'error'; message: string; fatal: boolean };

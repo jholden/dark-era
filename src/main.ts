@@ -179,6 +179,7 @@ const reserves: Loadout = ['infantry'];
 let nation: Nation = 'france';
 let map: MapId = 'forest';
 let ready = false;
+let taken: Nation | null = null; // the nation of the other player
 
 const choice = (parent: string, label: string, pick: () => void) => {
   const button = Object.assign(document.createElement('button'), { type: 'button', textContent: label });
@@ -187,7 +188,7 @@ const choice = (parent: string, label: string, pick: () => void) => {
   return button;
 };
 const nationButtons = Object.entries(NATIONS).map(([id, { name }]) =>
-  [id, choice('nations', name, () => { nation = id as Nation; field.prepare(nation); wearColors(nation); showSlots(); })] as const);
+  [id, choice('nations', name, () => send({ type: 'chooseNation', nation: id as Nation }))] as const);
 for (const [id, button] of nationButtons) button.prepend(Object.assign(new Image(), { src: flagPicture(id as Nation), alt: '' }));
 const mapInfo = (id: MapId) => (id === 'random' ? RANDOM_MAP : MAPS[id]);
 const mapButtons = MAP_IDS.map((id) => [id, choice('maps', mapInfo(id).name, () => send({ type: 'chooseMap', map: id }))] as const);
@@ -205,6 +206,7 @@ async function drawMaps() {
 
 const FORECAST_NAMES: Record<Forecast, string> = { surprise: 'Surprise me', clear: 'Clear', stormy: 'Stormy' };
 const forecastButtons = FORECASTS.map((id) => [id, choice('weather', FORECAST_NAMES[id], () => send({ type: 'chooseWeather', forecast: id }))] as const);
+const roleButtons = (['attack', 'defend'] as const).map((role) => [role, choice('roles', { attack: 'Attack the city', defend: 'Defend the city' }[role], () => send({ type: 'chooseRole', role }))] as const);
 const DIFFICULTY_NAMES: Record<Difficulty, string> = { easy: 'Easy', medium: 'Medium', hard: 'Hard', idle: 'Does nothing' };
 const difficultyButtons = DIFFICULTIES.map((id) => [id, choice('computer', DIFFICULTY_NAMES[id], () => send({ type: 'addComputer', difficulty: id }))] as const);
 
@@ -237,10 +239,11 @@ function showSlots() {
   for (const [type, button] of kindButtons) {
     button.disabled = ready || !army.includes(null) || (type === 'artillery' && count(army, (slot) => slot === 'artillery') >= batteries);
   }
-  for (const [id, button] of nationButtons) { button.setAttribute('aria-pressed', String(id === nation)); button.disabled = ready; }
+  for (const [id, button] of nationButtons) { button.setAttribute('aria-pressed', String(id === nation)); button.disabled = ready || id === taken; button.title = id === taken ? 'Your opponent has this nation' : ''; }
   const used = count(army, (slot) => slot !== null);
   $('slot-hint').textContent = army === loadout ? `Army: ${used} of ${SLOTS} legions. Pick more below.` : used < RESERVE_SLOTS ? 'Your army is full. Now pick one legion as your reinforcements.' : 'Everything is full. Click a legion to remove it.';
-  $<HTMLButtonElement>('ready').disabled = ready || !isValidLoadout(loadout);
+  $<HTMLButtonElement>('ready').disabled = !ready && !isValidLoadout(loadout);
+  $('ready').textContent = ready ? 'Not ready' : 'To battle';
 }
 
 $('join').onsubmit = (event) => {
@@ -249,12 +252,20 @@ $('join').onsubmit = (event) => {
   if (invite.protocol === 'http:' && invite.searchParams.has('room')) location.href = invite.href;
   else $('status').textContent = 'That is not a Dark Era invite.';
 };
-$('ready').onclick = () => send({ type: 'ready', nation, loadout, reserves });
+$('ready').onclick = () => send(ready ? { type: 'unready' } : { type: 'ready', nation, loadout, reserves });
 $('rematch').onclick = () => send({ type: 'rematch' });
 
 function showLobby(lobby: Extract<ServerMessage, { type: 'lobby' }>) {
   ready = lobby.ready;
   map = lobby.map;
+  taken = lobby.taken;
+  if (nation !== lobby.nation) { nation = lobby.nation; field.prepare(nation); wearColors(nation); }
+  const siege = map === 'random' ? undefined : MAPS[map].siege;
+  $('role-choice').hidden = !siege;
+  for (const [role, button] of roleButtons) {
+    button.setAttribute('aria-pressed', String((role === 'defend') === (lobby.side === siege?.defender)));
+    button.disabled = !lobby.host || ready || lobby.opponentNation !== null;
+  }
   $('map-about').textContent = mapInfo(map).about;
   for (const [button, isChosen] of [...mapButtons.map(([id, b]) => [b, id === map] as const), ...forecastButtons.map(([id, b]) => [b, id === lobby.forecast] as const)]) {
     button.setAttribute('aria-pressed', String(isChosen));
