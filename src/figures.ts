@@ -1179,9 +1179,13 @@ export function sculptWheel(nation: Nation): THREE.BufferGeometry {
 }
 
 /** A bronze field gun on its carriage, without its wheels. The muzzle points along +z. */
-export function sculptGun(nation: Nation): THREE.BufferGeometry {
+export function sculptGun(nation: Nation, mortar = false): THREE.BufferGeometry {
   const paintwork = PAINTWORK[nation];
-  const barrel = [
+  // A mortar is short, wide and points at the sky.
+  const barrel = mortar ? [
+    turned([[0.001, -0.5], [0.07, -0.48], [0.075, -0.43], [0.15, -0.4], [0.185, -0.3], [0.19, -0.02], [0.225, 0], [0.225, 0.06], [0.2, 0.09], [0.2, 0.4], [0.23, 0.44], [0.23, 0.52], [0.15, 0.52], [0.145, 0.1], [0.001, 0.08]], BRONZE, { sides: 18 }),
+    limb([[-0.27, 0, 0], [0.27, 0, 0]], [0.05, 0.05], BRONZE, { rings: 3 }),
+  ].map((g) => g.rotateX(Math.PI / 2 - 0.85).translate(0, 1.0, 0.08)) : [
     turned([[0.001, -0.98], [0.055, -0.96], [0.06, -0.9], [0.045, -0.87], [0.16, -0.82], [0.172, -0.78], [0.16, -0.74], [0.15, -0.2], [0.162, -0.16], [0.15, -0.12], [0.125, 0.75], [0.14, 0.8], [0.155, 0.9], [0.13, 0.95], [0.075, 0.95], [0.07, 0.7]], BRONZE, { sides: 22 }),
     limb([[-0.27, -0.1, 0], [0.27, -0.1, 0]], [0.045, 0.045], BRONZE, { rings: 3 }),
   ].map((g) => g.rotateX(Math.PI / 2 - 0.05).translate(0, 1.0, 0.25));

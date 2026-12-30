@@ -16,7 +16,7 @@ export class Smoke {
   private readonly fates = new Float32Array(MOST * 2); // age from 0 to 1, and what makes each puff different
   private readonly geometry = new THREE.BufferGeometry();
   private readonly material: THREE.ShaderMaterial;
-  private readonly balls: { mesh: THREE.Mesh; from: THREE.Vector3; to: THREE.Vector3; t: number; land: () => void }[] = [];
+  private readonly balls: { mesh: THREE.Mesh; from: THREE.Vector3; to: THREE.Vector3; t: number; land: () => void; lob?: { seconds: number; high: number } }[] = [];
 
   /** How brightly the sky lights the smoke. */
   set daylight(light: number) { this.material.uniforms.daylight.value = light; }
@@ -118,6 +118,22 @@ export class Smoke {
     this.balls.push({ mesh, from, to, t: 0, land });
   }
 
+  /** A shell that climbs high and comes down after so many seconds. What it does there is up to `burst`. */
+  shell(from: THREE.Vector3, to: THREE.Vector3, seconds: number) {
+    const mesh = new THREE.Mesh(BALL, IRON);
+    mesh.scale.setScalar(1.5);
+    this.group.add(mesh);
+    this.balls.push({ mesh, from, to, t: 0, land: () => {}, lob: { seconds, high: 9 + from.distanceTo(to) * 0.24 } });
+  }
+  burst(at: THREE.Vector3) {
+    for (let i = 0; i < 5; i++) this.add({ x: at.x + Math.random() - 0.5, y: at.y + 0.5 + Math.random() * 0.8, z: at.z + Math.random() - 0.5, vx: 0, vy: 2, vz: 0, life: 0.12 + Math.random() * 0.1, from: 1, to: 2.8, shade: 2, strength: 1 });
+    for (let i = 0; i < 16; i++) {
+      const a = Math.random() * 6.28, out = 2 + Math.random() * 5;
+      this.add({ x: at.x, y: at.y + 0.5, z: at.z, vx: Math.cos(a) * out, vy: 1 + Math.random() * 3, vz: Math.sin(a) * out, life: 2.5 + Math.random() * 3, from: 0.6, to: 2.8 + Math.random() * 1.6, shade: 0.45 + Math.random() * 0.2, strength: 0.7 });
+    }
+    this.dirt(at);
+  }
+
   clear() {
     this.puffs.length = 0;
     for (const ball of this.balls) ball.mesh.removeFromParent();
@@ -129,11 +145,11 @@ export class Smoke {
     const drift = wind.direction.value;
     for (let i = this.balls.length - 1; i >= 0; i--) {
       const ball = this.balls[i];
-      ball.t += (dt * 190) / Math.max(10, ball.from.distanceTo(ball.to));
+      ball.t += ball.lob ? dt / ball.lob.seconds : (dt * 190) / Math.max(10, ball.from.distanceTo(ball.to));
       ball.mesh.position.lerpVectors(ball.from, ball.to, Math.min(1, ball.t));
-      ball.mesh.position.y += Math.sin(Math.min(1, ball.t) * Math.PI) * 1.6;
+      ball.mesh.position.y += Math.sin(Math.min(1, ball.t) * Math.PI) * (ball.lob?.high ?? 1.6);
       if (ball.t < 1) continue;
-      this.dirt(ball.to);
+      if (!ball.lob) this.dirt(ball.to);
       ball.land();
       ball.mesh.removeFromParent();
       this.balls.splice(i, 1);

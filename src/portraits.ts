@@ -42,6 +42,7 @@ export function portraits(nation: Nation): Record<SlotType, string> {
     sabers: take(mounted('sabers'), [0.15, 1.7, 0], 6.6),
     lancers: take(mounted('lancers'), [0.15, 1.95, 0], 7.4),
     band: take([sculptFigure(nation, 'drummer')], [0, 1.25, 0], 4.2),
+    mortars: take([sculptGun(nation, true), ...WHEELS.map((at) => sculptWheel(nation).translate(...at))], [0, 0.75, 0], 5.6),
     artillery: take([sculptGun(nation), ...WHEELS.map((at) => sculptWheel(nation).translate(...at))], [0, 0.65, 0], 5.6),
   };
   renderer.dispose();

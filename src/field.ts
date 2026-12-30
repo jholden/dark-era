@@ -11,7 +11,7 @@ import { buildMist } from './mist';
 import type { MapId } from './battlefields';
 import { MAP, groundOf, type Ground, type Mark, type Point } from './map';
 import type { BattleView, Nation, Recruit } from './protocol';
-import { GUN_CREW, isMounted, isMusketeer, type Side, type UnitType } from './sim';
+import { GUN_CREW, SHELL, isMounted, isMusketeer, type Side, type UnitType } from './sim';
 import { clarity } from './weather';
 import { Smoke } from './smoke';
 import { Sound } from './sound';
@@ -345,7 +345,12 @@ export class Field {
       this.smoke.shot(muzzle, shot.heading, cannon);
       if (this.night && !STILL) this.fog.flash(muzzle, cannon ? 4 : 1.5);
       this.army.fired(shot.from);
-      if (shot.kind === 'canister') {
+      if (shot.kind === 'shell') {
+        const x = shot.x + Math.sin(shot.heading) * shot.reach, z = shot.z + Math.cos(shot.heading) * shot.reach;
+        this.smoke.shell(muzzle.setY(muzzle.y + 0.5), new THREE.Vector3(x, groundHeight(x, z) + 0.2, z), SHELL.flight);
+        this.sound.gunshot('cannon', shot.x, shot.z);
+        this.feelCannon(shot.x, shot.z);
+      } else if (shot.kind === 'canister') {
         // Dozens of balls kick up the dirt in a fan.
         for (let i = 0; i < 14; i++) {
           const a = shot.heading + (Math.random() - 0.5) * 0.5, d = shot.reach * (0.35 + Math.random() * 0.75), x = shot.x + Math.sin(a) * d, z = shot.z + Math.cos(a) * d;
@@ -364,6 +369,14 @@ export class Field {
       } else this.sound.gunshot(shooter?.recruit.type === 'riflemen' ? 'rifle' : 'musket', shot.x, shot.z);
     }
     for (const mark of marks) this.leaveMark(mark); // from guns out of sight
+    for (const { x, z } of view.blasts) {
+      const at = new THREE.Vector3(x, groundHeight(x, z) + 0.2, z);
+      this.smoke.burst(at);
+      if (this.night && !STILL) this.fog.flash(at, 5);
+      this.sound.gunshot('cannon', x, z);
+      this.feelCannon(x, z);
+      this.army.flinch(x, z);
+    }
     let cries = 0; // a few voices say enough when a whole rank goes down
     for (const id of view.deaths) {
       const f = this.army.figures.get(id), blow = f ? blowFrom(view, f) : null, hit = { id, blow, cries: cries++ < MOST_CRIES };
@@ -464,12 +477,13 @@ export class Field {
   get bestMoment(): HTMLCanvasElement | null { return this.sketch.canvas; }
 
   /** Looks for the thick of the fight. When it is fiercer than ever before, it is worth a sketch. */
-  private watch({ time, shots, deaths, clashes }: BattleView) {
+  private watch({ time, shots, deaths, clashes, blasts }: BattleView) {
     const fallen = deaths.flatMap((id) => { const f = this.army.figures.get(id); return f && !Number.isNaN(f.x) ? [f] : []; });
     const add = (at: Point, weight: number) => this.action.push({ x: at.x, z: at.z, weight, at: time });
     for (const f of fallen) add(f, 3);
     for (const shot of shots) add(shot, shot.kind === 'musket' ? 1 : 4);
     for (const at of clashes) add(at, 2);
+    for (const at of blasts) add(at, 5);
     this.action = this.action.filter((a) => time - a.at < SKETCH.moment);
     if (this.toSketch || time - this.sketch.at < SKETCH.every) return;
     let best: Point | null = null, score = Math.max(SKETCH.least, this.sketch.score * SKETCH.better);
@@ -621,6 +635,10 @@ export class Field {
 const MOST_CRIES = 4; // at the same moment
 /** Works out what killed a man from the shots and blows of the same moment. */
 function blowFrom(view: BattleView, f: Figure): Blow | null {
+  for (const blast of view.blasts) { // thrown away from where the shell burst
+    const dx = f.x - blast.x, dz = f.z - blast.z, d = Math.hypot(dx, dz) || 0.1;
+    if (d < SHELL.reach + 1) return { x: (dx / d) * (2 + Math.random() * 3), z: (dz / d) * (2 + Math.random() * 3), up: 3 + Math.random() * 3 };
+  }
   for (const shot of view.shots) {
     const fx = Math.sin(shot.heading), fz = Math.cos(shot.heading);
     const ahead = (f.x - shot.x) * fx + (f.z - shot.z) * fz;

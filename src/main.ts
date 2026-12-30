@@ -15,7 +15,7 @@ import { paintBattle } from './painting';
 import { portraits, standingGeneral } from './portraits';
 import { NATIONS, type BattleView, type ClientMessage, type Nation, type Recruit, type ServerMessage } from './protocol';
 import {
-  MOST_BATTERIES, MOST_RESERVE_BATTERIES, RESERVE_SLOTS, SLOTS, SLOT_TYPES, isMounted, isMusketeer, isValidLoadout, middle, type Command, type Loadout, type Side, type SlotType,
+  isBattery, MOST_BATTERIES, MOST_RESERVE_BATTERIES, RESERVE_SLOTS, SLOTS, SLOT_TYPES, isMounted, isMusketeer, isValidLoadout, middle, type Command, type Loadout, type Side, type SlotType,
 } from './sim';
 import { chartPicture } from './chart';
 import { LegionCards, WarMap } from './panels';
@@ -185,6 +185,7 @@ const KINDS: Record<SlotType, { name: string; about: string }> = {
   sabers: { name: 'Sword cavalry', about: '12 riders. Best in a long fight' },
   lancers: { name: 'Lancers', about: '12 spears. Best on the charge' },
   artillery: { name: 'Artillery', about: `2 cannon, 8 crew. ${MOST_BATTERIES} slots at most` },
+  mortars: { name: 'Mortars', about: '2 mortars, 8 crew. Shoot over walls, but slow and wild. Share the slots of artillery' },
   band: { name: 'Band', about: 'Men nearby march and reload faster, and stay brave' },
 };
 const loadout: Loadout = ['infantry', 'infantry', 'riflemen', 'mercenaries', 'sabers', 'lancers', 'artillery', 'band'];
@@ -251,7 +252,7 @@ function showSlots() {
     button.disabled = ready || !slot;
   }
   for (const [type, button] of kindButtons) {
-    button.disabled = ready || !army.includes(null) || (type === 'artillery' && count(army, (slot) => slot === 'artillery') >= batteries);
+    button.disabled = ready || !army.includes(null) || (isBattery(type) && count(army, (slot) => slot !== null && isBattery(slot)) >= batteries);
   }
   for (const [id, button] of nationButtons) { button.setAttribute('aria-pressed', String(id === nation)); button.disabled = ready || id === taken; button.title = id === taken ? 'Your opponent has this nation' : ''; }
   const used = count(army, (slot) => slot !== null);
@@ -541,7 +542,7 @@ function perform(action: Action) {
   else if (action === 'atWill') orderSelected({ kind: 'atWill', on: !allAtWill(chosen().filter(armed)) });
   else if (action === 'stop' || action === 'ready' || action === 'aim' || action === 'fire' || action === 'reload' || action === 'charge') orderSelected({ kind: action });
   // The men's own guns answer the rest of the drill.
-  const canCharge = () => field.seesEnemies(side) && chosen().some((f) => f.recruit.type !== 'artillery' && f.recruit.type !== 'band');
+  const canCharge = () => field.seesEnemies(side) && chosen().some((f) => !isBattery(f.recruit.type) && f.recruit.type !== 'band');
   if (action === 'fire' || (action === 'charge' && canCharge())) field.sound.order(action, nations[side]);
   else if (isFormation(action) || action === 'stop') field.sound.order('roll', nations[side]);
 }
@@ -556,7 +557,7 @@ function groundUnder(men: Figure[]): string {
 /** Who the one selected man is. A cannon has no name, but it does have a score. */
 function aboutOne({ recruit, pose }: Figure): string {
   const down = kills.get(recruit.id) ?? 0, score = down ? `. Enemies down: ${down}` : '';
-  if (recruit.role === 'gun') return `1 cannon${score}${field.needsCrew(field.figure(recruit.id)!) ? '. It needs more men: select infantry and right-click it' : ''}`;
+  if (recruit.role === 'gun') return `1 ${recruit.type === 'mortars' ? 'mortar' : 'cannon'}${score}${field.needsCrew(field.figure(recruit.id)!) ? '. It needs more men: select infantry and right-click it' : ''}`;
   const doing = pose === 'aim' ? ', aiming' : pose === 'reload' ? ', reloading' : pose === 'empty' ? ', needs to reload' : '';
   return `${from(recruit)}: ${jobOf(recruit)}${doing}${score}`;
 }
@@ -567,12 +568,12 @@ function showSelection() {
   const parts = [
     [count((f) => f.recruit.role === 'leader'), 'general'], [count((f) => f.recruit.role === 'guard'), 'bodyguards'],
     [count((f) => f.recruit.type === 'infantry'), 'infantry'], [count((f) => f.recruit.type === 'riflemen'), 'riflemen'], [count((f) => f.recruit.type === 'mercenaries'), 'mercenaries'], [count((f) => isMounted(f.recruit.type) && f.recruit.type !== 'general'), 'cavalry'],
-    [count((f) => f.recruit.type === 'artillery' && f.recruit.role !== 'gun'), 'crew'], [count((f) => f.recruit.role === 'gun'), 'cannon'],
+    [count((f) => isBattery(f.recruit.type) && f.recruit.role !== 'gun'), 'crew'], [count((f) => f.recruit.role === 'gun' && f.recruit.type === 'artillery'), 'cannon'], [count((f) => f.recruit.role === 'gun' && f.recruit.type === 'mortars'), 'mortars'],
     [count((f) => f.recruit.type === 'band'), 'bandsmen'],
   ].filter(([n]) => n).map(([n, name]) => `${n} ${name}`);
   const doing = (['ready', 'aim', 'empty', 'reload'] as const).map((pose) => [guns.filter((f) => f.pose === pose).length, { ready: 'ready', aim: 'aiming', empty: 'need to reload', reload: 'reloading' }[pose]] as const)
     .filter(([n]) => n).map(([n, name]) => `${n} ${name}`);
-  $('chosen').textContent = men.length === 1 && men[0].recruit.role === 'leader' ? 'You, the general. Your bodyguards follow you.' : men.length === 1 ? aboutOne(men[0]) + groundUnder(men) : men.length ? parts.join(', ') + (doing.length ? `: ${doing.join(', ')}` : '') + groundUnder(men) : 'Drag to select soldiers. Click a flag bearer to select his whole legion.';
+  $('chosen').textContent = men.length === 1 && men[0].recruit.role === 'leader' ? 'You, the general. Your bodyguards follow you.' : men.length === 1 ? aboutOne(men[0]) + groundUnder(men) : men.length ? parts.join(', ') + (doing.length ? `: ${doing.join(', ')}` : '') + groundUnder(men) + (men.some((f) => f.recruit.type === 'mortars') ? '. Shift + right-click the ground to shell it' : '') : 'Drag to select soldiers. Click a flag bearer to select his whole legion.';
   $('help').hidden = men.length > 0;
   const most = (pose: string) => guns.length > 0 && guns.filter((f) => f.pose === pose).length > guns.length / 2;
   const next: Action | null = most('march') ? 'ready' : most('ready') ? 'aim' : most('aim') ? 'fire' : most('empty') ? 'reload' : null;
@@ -620,6 +621,12 @@ canvas.addEventListener('pointerdown', (event) => {
       if (!destination) return;
       // Cannons sent to a city wall break it down, unless it is their own.
       const { ground } = field;
+      // Mortars shell any place you point at, even one nobody can see.
+      if (event.shiftKey && chosen().some((f) => f.recruit.type === 'mortars')) {
+        orderSelected({ kind: 'bombard', ...destination });
+        field.sound.order('fire', nations[side]);
+        return;
+      }
       if (ground.spec.siege && ground.spec.uneven!.defender !== side && ground.toRampart(destination) < 5 && chosen().some((f) => f.recruit.type === 'artillery')) {
         orderSelected({ kind: 'bombard', ...destination });
         field.sound.order('march', nations[side]);

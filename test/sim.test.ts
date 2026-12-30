@@ -8,7 +8,7 @@ import {
 } from '../src/sim';
 
 function run(battle: Battle, seconds: number): Events {
-  const all: Events = { shots: [], deaths: [], clashes: [], flags: [], marks: [], kills: [], parries: [], crews: [] };
+  const all: Events = { shots: [], deaths: [], clashes: [], flags: [], marks: [], kills: [], parries: [], crews: [], blasts: [] };
   for (let t = 0; t < seconds - 1e-9 && !battle.winner; t += TICK) {
     const events = step(battle, TICK);
     all.shots.push(...events.shots); all.deaths.push(...events.deaths); all.clashes.push(...events.clashes);
@@ -121,6 +121,19 @@ describe('the firing drill', () => {
     expect(run(battle, 5).shots).toHaveLength(0);
     order(battle, 'west', a, { kind: 'atWill', on: true });
     expect(run(battle, 12).shots.length).toBeGreaterThan(24);
+  });
+});
+
+describe('mortars', () => {
+  it('shell a spot behind a city wall that nobody can see', () => {
+    const battle = emptyBattle(3, 'siege');
+    const battery = addRegiment(battle, 'west', 'mortars', -15, 22, Math.PI / 2), men = addRegiment(battle, 'east', 'infantry', 36, 22, -Math.PI / 2, 'column');
+    step(battle, TICK);
+    expect(men.some((s) => battle.seen.west.has(s.id))).toBe(false);
+    order(battle, 'west', battery, { kind: 'bombard', x: 36, z: 22 });
+    run(battle, 45);
+    expect(alive(battle, men)).toBeLessThan(22);
+    expect(battle.ground.breaches).toHaveLength(0);
   });
 });
 

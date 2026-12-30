@@ -185,11 +185,11 @@ const kindOf = (recruit: Recruit): Kind => (recruit.role === 'gun' ? 'gun' : rec
       : recruit.role === 'leader' || recruit.role === 'guard' ? recruit.role
       : recruit.role === 'flag' ? (isMounted(recruit.type) ? 'cavalryFlag' : 'infantryFlag')
       : recruit.type === 'sabers' || recruit.type === 'lancers' ? recruit.type : recruit.type === 'mercenaries' ? 'mercenary' : recruit.type === 'riflemen' ? 'rifleman' : 'infantry');
-const lookOf = (kind: Kind, mix: number) => (kind === 'gun' ? 0 : mix % LOOKS[kind]);
+const lookOf = (kind: Kind, mix: number, type?: UnitType) => (kind === 'gun' ? Number(type === 'mortars') : mix % LOOKS[kind]); // the other look of a gun is a mortar
 /** The figures that make up each kind of regiment. */
 const CASTS: Record<UnitType, Kind[]> = {
   infantry: ['infantry', 'infantryFlag'], riflemen: ['rifleman', 'infantryFlag'], mercenaries: ['mercenary', 'infantryFlag'], sabers: ['sabers', 'cavalryFlag'], lancers: ['lancers', 'cavalryFlag'],
-  artillery: ['gun', 'crew', 'infantryFlag'], band: [...MUSICIANS, 'infantryFlag'], general: ['leader', 'guard', 'cavalryFlag'],
+  artillery: ['gun', 'crew', 'infantryFlag'], mortars: ['gun', 'crew', 'infantryFlag'], band: [...MUSICIANS, 'infantryFlag'], general: ['leader', 'guard', 'cavalryFlag'],
 };
 /** How finely men are drawn. The last two are for low graphics: close up, and from farther away. */
 export type Detail = 'near' | 'far' | 'lowNear' | 'lowFar';
@@ -223,7 +223,7 @@ export class Army {
   /** Puts a nation's figures first in line to be sculpted: all of them, or just what these regiments need. */
   prepare(nation: Nation, types: UnitType[] = [...SLOT_TYPES, 'general']) {
     const kinds = new Set(types.flatMap((type) => CASTS[type]));
-    const wanted = [...kinds].flatMap((kind) => Array.from({ length: kind === 'gun' ? 1 : LOOKS[kind] }, (_, look): [Nation, Kind, number] => [nation, kind, look]));
+    const wanted = [...kinds].flatMap((kind) => Array.from({ length: kind === 'gun' ? 2 : LOOKS[kind] }, (_, look): [Nation, Kind, number] => [nation, kind, look]));
     this.unmade.unshift(...wanted.filter((model) => !this.squads.has(model.join(' '))));
   }
   /** Sculpting takes a moment, so it happens one figure at a time. Returns whether there was one to make. */
@@ -258,7 +258,7 @@ export class Army {
       return { mesh, near, far, lowNear, lowFar };
     };
     const squad: Squad = {
-      ...model(() => (kind === 'gun' ? sculptGun(nation) : sculptFigure(nation, kind, look)), BLENDED, person, made),
+      ...model(() => (kind === 'gun' ? sculptGun(nation, look === 1) : sculptFigure(nation, kind, look)), BLENDED, person, made),
       horse: kind !== 'gun' && isRider(kind) ? model(() => sculptHorse(nation, kind, look), HORSE_WEIGHTS) : null,
       wheels: kind === 'gun' ? model(() => sculptWheel(nation), 0, new THREE.InstancedBufferAttribute(new Float32Array(capacity * WHEELS.length * 4).fill(1), 4)) : null,
       person, glances, drawn: [], painted: [],
@@ -324,7 +324,7 @@ export class Army {
     const nation = nations[recruit.side], kind = kindOf(recruit);
     // Mix the looks unevenly, so no pattern shows along a line.
     const mix = Math.imul(recruit.id + 11, 2654435761) >>> 8;
-    const look = lookOf(kind, mix), squad = dressed ?? this.squads.get([nation, kind, look].join(' ')) ?? this.muster(nation, kind, look);
+    const look = lookOf(kind, mix, recruit.type), squad = dressed ?? this.squads.get([nation, kind, look].join(' ')) ?? this.muster(nation, kind, look);
     let flag = taken;
     if (flag) this.setFlying(flag, 1);
     else if (recruit.role === 'flag') {
@@ -451,7 +451,7 @@ export class Army {
   fired(id: number) {
     const f = this.figures.get(id);
     if (!f) return;
-    if (f.recruit.role === 'gun') f.recoil = 1.5;
+    if (f.recruit.role === 'gun') f.recoil = f.recruit.type === 'mortars' ? 0.5 : 1.5;
     else f.kick = KICK_SECONDS;
   }
 
