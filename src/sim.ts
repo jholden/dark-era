@@ -769,7 +769,7 @@ export function step(battle: Battle, dt: number): Events {
       const music = !isMounted(s.type) && hearsBand(s, bands) ? BAND_MARCH : 1;
       // Neighbors drift together, so a marching line bends instead of falling apart.
       const sway = s.role === 'gun' || s.role === 'crew' ? 1 : 1 + SWAY * Math.sin(s.x * 0.3 + s.z * 0.21 + battle.time * 0.9 + s.regiment);
-      if (walk(battle, s, s.goal, dt, shape * pull * music * sway)) {
+      if (walk(battle, s, s.goal, dt, shape * pull * music * sway * inStep(battle, s))) {
         s.heading = s.goal.heading;
         s.goal = null;
       }
@@ -1079,6 +1079,15 @@ function guardGeneral(battle: Battle, s: Soldier, grid: Grid, dt: number): boole
   if (!threat) return false;
   if (distance(s, threat) > STATS.general.reach * 0.8) walk(battle, s, threat, dt, 1.6);
   return true;
+}
+
+/** A flag bearer slows down or hurries so that he has as far to go as the rest of his legion, or its guns. Everyone else walks at his own pace. */
+function inStep(battle: Battle, s: Soldier): number {
+  if (s.role !== 'flag' || s.type === 'general' || s.arriving) return 1;
+  const others = battle.soldiers.filter((m) => m.regiment === s.regiment && m !== s && m.role !== 'crew');
+  if (!others.length) return 1;
+  const left = others.reduce((sum, m) => sum + (m.goal ? distance(m, m.goal) : 0), 0) / others.length;
+  return Math.max(0.15, Math.min(1.3, 1 + (distance(s, s.goal!) - left) * 0.4));
 }
 
 /** Crews keep their hands on their gun, and guards keep their places around their general. */
