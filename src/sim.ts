@@ -93,7 +93,7 @@ export const MOST_BATTERIES = 2;
 export const RESERVE_SLOTS = 1; // legions that can be called in later
 export const MOST_RESERVE_BATTERIES = 1;
 export const COUNTDOWN_SECONDS = 5;
-export const LEADER_HP = 16;
+export const LEADER_HP = 10;
 /** Where each army starts from: opposite corners of the map. */
 export const CORNER: Record<Side, Point> = { west: { x: -MAP.halfWidth, z: -MAP.halfDepth }, east: { x: MAP.halfWidth, z: MAP.halfDepth } };
 const MIST_DEPTH = 6; // how far beyond the corner reinforcements start
@@ -111,7 +111,7 @@ export const STATS = {
   lancers: { men: 12, hp: 2, speed: 6.8, range: 0, minRange: 0, reload: 0, spacing: 2.1, reach: 3.4, strike: 1.5 },
   artillery: { men: 8, hp: 1, speed: 1.9, range: 65, minRange: 0, reload: 6, spacing: 1, reach: 1.5, strike: 1.4 },
   band: { men: 8, hp: 1, speed: 2.4, range: 0, minRange: 0, reload: 0, spacing: 1.3, reach: 1.5, strike: 1.4 },
-  general: { men: 8, hp: 4, speed: 6.8, range: 0, minRange: 0, reload: 0, spacing: 2.2, reach: 2.4, strike: 0.8 },
+  general: { men: 8, hp: 2, speed: 6.8, range: 0, minRange: 0, reload: 0, spacing: 2.2, reach: 2.4, strike: 1 },
 } satisfies Record<UnitType, object>;
 /** Men on foot with muskets or rifles, who can drill, fire and form square. */
 type Musketeer = 'infantry' | 'riflemen' | 'mercenaries';
@@ -819,7 +819,7 @@ const holdsSquare = (m: Soldier) => isMusketeer(m.type) && m.formation === 'squa
 export const squareDuty = (s: Soldier) => (holdsSquare(s) && s.role === 'soldier' ? (s.rank === 0 ? 1 : 2) : 0);
 function meleeChance(battle: Battle, s: Soldier, enemy: Soldier): number {
   if (s.role === 'crew' || s.role === 'flag' || s.type === 'band') return 0.1;
-  if (s.role === 'leader' || s.role === 'guard') return holdsSquare(enemy) ? 0.15 : 0.6;
+  if (s.role === 'leader' || s.role === 'guard') return holdsSquare(enemy) ? 0.1 : isMounted(enemy.type) ? 0.25 : 0.45; // no better than other horsemen
   if (isMounted(s.type)) {
     if (isRouting(battle, enemy)) return 0.95;
     if (holdsSquare(enemy)) return s.type === 'lancers' ? 0.045 : 0.08;
