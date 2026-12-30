@@ -791,9 +791,10 @@ const LAUREL = mirrored((s) => Array.from({ length: 7 }, (_, i): Stroke => {
   const a = 0.22 + i * 0.27, x = Math.sin(a) * 0.84, y = -Math.cos(a) * 0.86 + 0.02, along = a + (i % 2 ? 0.5 : -0.35);
   return [[[s * x, y], [s * (x + Math.cos(along) * 0.15), y + Math.sin(along) * 0.15]], [0.045, 0.065, 0.02], 0.6];
 }));
-const head = (s: number): Stroke[] => [[[[s * 0.03, 0.3], [s * 0.07, 0.52], [s * 0.13, 0.6]], [0.105, 0.085, 0.08], 1.1], [[[s * 0.15, 0.61], [s * 0.25, 0.59], [s * 0.28, 0.53]], [0.05, 0.035, 0.015], 1]];
-const EAGLE: Stroke[] = [...WINGS, ...head(1), ...crown(0.76, 0.5), [[[-0.46, -0.52], [0.46, -0.52]], [0.05, 0.065, 0.05], 0.75]];
-const TWO_HEADED_EAGLE: Stroke[] = [...WINGS, ...head(-1), ...head(1), ...crown(0.76, 0.56), [[[0, 0.14], [0, -0.1]], [0.14, 0.12, 0.05], 1.45]];
+const head = (s: number, out: number): Stroke[] => [[[[s * out * 0.3, 0.2], [s * out, 0.48], [s * (out + 0.03), 0.66]], [0.11, 0.085, 0.095], 1.3], [[[s * (out + 0.09), 0.67], [s * (out + 0.2), 0.64], [s * (out + 0.22), 0.57]], [0.055, 0.04, 0.02], 1.2]];
+const LOW_WINGS = WINGS.map(([points, thick, height]): Stroke => [points.map(([x, y]) => [x, y * 0.92 - 0.1]), thick, height]);
+const EAGLE: Stroke[] = [...LOW_WINGS, ...head(1, 0.02), ...crown(0.84, 0.42), [[[-0.46, -0.6], [0.46, -0.6]], [0.05, 0.065, 0.05], 0.75]];
+const TWO_HEADED_EAGLE: Stroke[] = [...LOW_WINGS, ...head(-1, 0.14), ...head(1, 0.14), ...crown(0.84, 0.46), [[[0, 0.03], [0, -0.2]], [0.14, 0.12, 0.05], 1.45]];
 const GRENADE: Stroke[] = [
   [[[0, -0.46], [0, -0.38]], [0.36, 0.36], 1.25], [[[-0.13, 0.02], [0.13, 0.02]], [0.07, 0.07], 1.2], [[[-0.3, -0.42], [0, -0.5], [0.3, -0.42]], [0.035, 0.035, 0.035], 1.45],
   ...[-0.55, -0.32, -0.12, 0.12, 0.32, 0.55].map((x, i): Stroke => [[[x * 0.3, 0.12], [x * 0.95, 0.42], [x * 0.7 + (i % 2 ? 0.05 : -0.05), 0.94 - Math.abs(x) * 0.55]], [0.075, 0.09, 0.02], 0.9]),
@@ -817,7 +818,7 @@ function pressed(emblem: Stroke[], x: number, y: number): number {
       const [ax, ay] = points[i], [bx, by] = points[i + 1], dx = bx - ax, dy = by - ay;
       const t = THREE.MathUtils.clamp(((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy), 0, 1), along = ((i + t) / (points.length - 1)) * (thick.length - 1), k = Math.min(thick.length - 2, Math.floor(along));
       const wide = thick[k] + (thick[k + 1] - thick[k]) * (along - k), away = Math.hypot(x - ax - dx * t, y - ay - dy * t) / wide;
-      if (away < 2) best = Math.max(best, height * Math.exp(-1.1 * away ** 2.6));
+      if (away < 2) best = Math.max(best, height * Math.exp(-1.1 * away ** (2.6 + 16 * Math.max(0, wide - 0.2))));
     }
     total += best ** 5;
   }
