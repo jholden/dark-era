@@ -941,11 +941,20 @@ function hatOf(u: Outfit, nation: Nation, features: Features): THREE.BufferGeome
       limb([[0, 1.93, 0.13], [0, 2.05, 0.03], [0, 1.99, -0.12], [0, 1.7, -0.23], [0, 1.44, -0.24]], [0.035, 0.055, 0.055, 0.045, 0.01], 0x9c1f28, { rings: 14, flatten: 0.75 }),
       upright([0.13, 1.78, 0], 0.32, 0.034, 0xf3efe4), ...hatPlate(EMBLEM[nation], SHIELD, 1.782, 0.034, roundFront(between([[1.68, 0.113], [1.73, 0.12], [1.81, 0.111], [1.87, 0.075]]), 1.12)),
     ];
-    case 'mitre': return [ // a tall stiff cloth front, in the color of the coat, on a red cloth cap
-      turned([[0.106, 1.69], [0.112, 1.75], [0.09, 1.9], [0.045, 2.03], [0.001, 2.07]], u.plume, { steps: 14 }),
-      limb([[0, 1.7, 0.075], [0, 1.8, 0.09], [0, 1.95, 0.066], [0, 2.09, 0.026], [0, 2.13, 0.012]], [0.1, 0.112, 0.088, 0.036, 0.008], u.coat, { sides: 16, rings: 14, flatten: 0.3, flatStart: true }),
-      hoop([0, 1.715, 0], 0.108, 0.018, u.trim), ball([0, 2.14, 0.01], [0.026, 0.026, 0.026], 0xf3efe4, 6),
-    ];
+    case 'mitre': { // a tall stiff cloth front, in the color of the coat, on a red cloth cap
+      // The band goes round whatever sticks out furthest: the cap at the back, the stiff front ahead.
+      const band = Array.from({ length: 33 }, (_, i): V3 => {
+        const a = (i / 32) * Math.PI * 2 + Math.PI, x = Math.sin(a), z = Math.cos(a), wide = 0.106, deep = 0.034, ahead = 0.087;
+        const A = (x / wide) ** 2 + (z / deep) ** 2, B = (-2 * z * ahead) / deep ** 2, C = (ahead / deep) ** 2 - 1, inside = B * B - 4 * A * C;
+        const r = Math.max(0.11, inside > 0 ? (-B + Math.sqrt(inside)) / (2 * A) : 0) + 0.006;
+        return [x * r, 1.714, z * r];
+      });
+      return [
+        turned([[0.106, 1.69], [0.112, 1.75], [0.09, 1.9], [0.045, 2.03], [0.001, 2.07]], u.plume, { steps: 14 }),
+        limb([[0, 1.7, 0.084], [0, 1.8, 0.094], [0, 1.95, 0.066], [0, 2.09, 0.026], [0, 2.13, 0.012]], [0.1, 0.112, 0.088, 0.036, 0.008], u.coat, { sides: 16, rings: 14, flatten: 0.3, flatStart: true }),
+        limb(band, Array(33).fill(0.0135), u.trim, { sides: 8, rings: 44 }), ball([0, 2.14, 0.01], [0.026, 0.026, 0.026], 0xf3efe4, 6),
+      ];
+    }
     case 'bicorne': {
       const lace = (z: number) => limb([[-0.3, 1.745, z], [-0.15, 1.89, z * 1.2], [0, 1.955, z * 1.3], [0.15, 1.89, z * 1.2], [0.3, 1.745, z]], [0.008, 0.013, 0.013, 0.013, 0.008], BRASS, { sides: 5, rings: 14 });
       const across = [
