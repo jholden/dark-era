@@ -4,7 +4,7 @@ import { MAP_IDS } from '../src/battlefields';
 import { distance, groundOf } from '../src/map';
 import {
   COUNTDOWN_SECONDS, RELOAD_SECONDS, TICK, addRegiment, command, createBattle, emptyBattle, isRouting,
-  isValidLoadout, middle, step, type Battle, type Command, type Events, type Side, type Soldier, type UnitType,
+  isValidLoadout, middle, step, surrender, type Battle, type Command, type Events, type Side, type Soldier, type UnitType,
 } from '../src/sim';
 
 function run(battle: Battle, seconds: number): Events {
@@ -245,6 +245,17 @@ describe('the general', () => {
     order(battle, 'west', [...men[0], ...men[2]], { kind: 'charge' });
     expect(leader.charging).toBe(false);
     expect(men[2].some((s) => s.charging)).toBe(true);
+  });
+  it('surrenders: the fighting stops at once, and the battle ends five seconds later', () => {
+    const { battle, men: [mine, theirs] } = setup(['west', 'infantry', -8, 0], ['east', 'infantry', 8, 0]);
+    order(battle, 'west', mine, { kind: 'atWill', on: true });
+    order(battle, 'east', theirs, { kind: 'atWill', on: true });
+    run(battle, 3);
+    surrender(battle, 'west', 'France has surrendered.');
+    expect(run(battle, 4.8).shots).toHaveLength(0);
+    expect(battle.winner).toBeNull();
+    run(battle, 0.5);
+    expect(battle.winner).toBe('east');
   });
   it('loses the battle by dying, and nothing else ends it', () => {
     const { battle, men, leader } = duel();

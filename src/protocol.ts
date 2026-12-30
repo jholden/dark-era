@@ -32,6 +32,7 @@ export interface BattleView {
   time: number;
   wind: number; // where it blows, as an angle
   truce: { left: number; offer: 'yours' | 'theirs' | null; ready: boolean }; // seconds left of one, and whether you may offer one
+  surrendered: Side | null; // whose white flags are going up
   storm: number; // how hard it rains or snows, from 0 to 1
   health: number; // your general's, from 0 to 1
   morale: number; // your army's, from 0 to 1

@@ -80,6 +80,7 @@ export interface Battle {
   wind: { bearing: number; next: number; shiftsAt: number };
   smoke: Cloud[];
   truce: Truce;
+  surrender: { side: Side; at: number; reason: string } | null; // `at` is when it ends the battle
   firstBanner: number;
   casualties: Record<Side, number>;
   soldiers: Soldier[];
@@ -224,7 +225,7 @@ const DEPLOYMENT: { types: SlotType[]; abreast: number; width: number; depth: nu
 export function emptyBattle(seed = 1, map: MapId = 'forest', mapSeed?: number): Battle {
   const bearing = (seed * 2.4) % (Math.PI * 2);
   return {
-    night: false, wind: { bearing, next: bearing, shiftsAt: 25 }, smoke: [], truce: { offer: null, until: 0, next: 0 },
+    night: false, wind: { bearing, next: bearing, shiftsAt: 25 }, smoke: [], truce: { offer: null, until: 0, next: 0 }, surrender: null,
     weather: CLEAR, firstBanner: seed % 997, casualties: { west: 0, east: 0 }, soldiers: [], crowd: new Grid([]), fallenFlags: [], regiments: new Map(), seen: { west: new Set(), east: new Set() }, ground: groundOf(map, mapSeed).fresh(),
     reserves: { west: [], east: [] }, countdown: 0, time: 0, leaders: {}, winner: null, reason: '', random: randomFrom(seed),
   };
@@ -412,6 +413,7 @@ const REACTION = { least: 0.05, perMeter: 0.025, farthest: 0.5, reflexes: 0.4, d
 
 /** Gives a command the way men really hear one: each acts on it a moment later, not all at once. */
 export function giveOrder(battle: Battle, side: Side, ids: number[], order: Command) {
+  if (battle.surrender) return;
   if (order.kind === 'truce' || order.kind === 'refuse') return parley(battle, side, order.kind === 'truce');
   if (atTruce(battle) && HOSTILE.has(order.kind)) return;
   const wanted = new Set(ids), men = battle.soldiers.filter((s) => wanted.has(s.id) && s.side === side);
@@ -678,7 +680,17 @@ function arrange(men: Soldier[], center: Point, heading: number, formation: Form
 
 const TRUCE = { seconds: 30, answer: 12, again: 60, tooClose: 26, backOff: 14, gap: 20, morale: 1.5 }; // seconds, distances, and extra morale a second
 const HOSTILE = new Set<Command['kind']>(['attack', 'bombard', 'fire', 'charge']);
-export const atTruce = (battle: Battle) => battle.time < battle.truce.until;
+/** Nobody fights during a truce, or once an army has surrendered. */
+export const atTruce = (battle: Battle) => battle.time < battle.truce.until || battle.surrender !== null;
+const SURRENDER_SECONDS = 5;
+/** Both armies stop where they are while the white flags go up. Then the battle is over. */
+export function surrender(battle: Battle, side: Side, reason: string) {
+  if (battle.winner || battle.surrender) return;
+  if (battle.countdown > 0) return finish(battle, otherSide(side), reason);
+  battle.surrender = { side, at: battle.time + SURRENDER_SECONDS, reason };
+  release(battle.soldiers.filter((s) => !s.arriving));
+  for (const s of battle.soldiers) s.heard = null;
+}
 
 /** Offers a truce, or answers the enemy's offer. */
 function parley(battle: Battle, side: Side, agrees: boolean) {
@@ -728,6 +740,7 @@ export function step(battle: Battle, dt: number): Events {
   battle.time += dt;
   turnWind(battle, dt);
   battle.smoke = driftSmoke(battle.smoke, battle.wind.bearing, dt);
+  if (battle.surrender && battle.time >= battle.surrender.at) { finish(battle, otherSide(battle.surrender.side), battle.surrender.reason); return events; }
   const { truce } = battle, peace = atTruce(battle);
   if (truce.offer && battle.time > truce.offer.until) { truce.offer = null; truce.next = battle.time + TRUCE.again; } // no answer means no
   const byId = new Map(battle.soldiers.map((s) => [s.id, s]));

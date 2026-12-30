@@ -443,6 +443,8 @@ const FLAGS: Record<Nation, Record<BannerKind, Design[]>> = {
   },
 };
 /** A regiment's flag, and a name for it that no other design has. `banner` is dealt out so that no two regiments of an army share one. */
+/** A plain sheet, for an army that gives up. */
+export const WHITE_FLAG = { key: 'white', design: { width: 1.3, height: 1.1, draw: (pen, w, h) => { pen.fillStyle = '#efece2'; pen.fillRect(0, 0, w, h); } } satisfies Design };
 export function flagOf(nation: Nation, type: UnitType, banner: number): { design: Design; key: string } {
   const kind = bannerKind(type), designs = FLAGS[nation][kind], i = banner % designs.length;
   return { design: designs[i], key: `${nation} ${kind} ${i}` };

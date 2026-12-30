@@ -1,7 +1,7 @@
 // Draws and animates every man, horse, gun and flag. The fallen stay where they drop.
 import * as THREE from 'three';
 import { DEATH_POSES, FIGURE_POSES, FLAG_HEIGHT, FLAG_TILT, FLAG_TOP, LOOKS, SADDLE, WHEELS, WHEEL_RADIUS, isRider, packIn, sculptFigure, sculptGun, sculptInSteps, sculptHorse, sculptWheel, type FigureKind, type FigurePose } from './figures';
-import { flagOf, makeFlagMesh, wind } from './flags';
+import { WHITE_FLAG, flagOf, makeFlagMesh, wind } from './flags';
 import type { FogOfWar } from './fog';
 import { HORSE_WEIGHTS, collapse, ride, type Motion } from './horse';
 import { groundHeight, isOpen, selectionRing } from './landscape';
@@ -279,6 +279,7 @@ export class Army {
 
   clear() {
     this.victor = null;
+    this.yielding = null;
     this.figures.clear();
     for (const squad of this.squads.values()) squad.drawn = squad.painted = [];
     for (const { mesh } of this.models()) mesh.count = 0;
@@ -326,7 +327,7 @@ export class Army {
     let flag = taken;
     if (flag) this.setFlying(flag, 1);
     else if (recruit.role === 'flag') {
-      const design = this.flagMesh(nation, recruit.type, recruit.banner);
+      const design = this.flagMesh(flagOf(nation, recruit.type, recruit.banner));
       flag = { mesh: design.mesh, slot: design.used++ };
       design.mesh.count = design.used;
       this.setFlying(flag, 1);
@@ -392,8 +393,7 @@ export class Army {
   }
 
   /** Flags are painted when a regiment first brings them. */
-  private flagMesh(nation: Nation, type: UnitType, banner: number) {
-    const { design, key } = flagOf(nation, type, banner);
+  private flagMesh({ design, key }: ReturnType<typeof flagOf>) {
     let made = this.flags.get(key);
     if (!made) {
       this.flags.set(key, made = { mesh: makeFlagMesh(design, 24), used: 0 });
@@ -419,6 +419,16 @@ export class Army {
     squad.person.setXYZW(slot, hair.r, hair.g, hair.b, SKIN_TONES[(mix >> 9) % SKIN_TONES.length]);
     squad.person.needsUpdate = true;
   }
+  private yielding: { side: Side; seconds: number } | null = null;
+  /** This army has given up: one after another, its bearers raise white flags. */
+  yield(side: Side) { this.yielding ??= { side, seconds: 0 }; }
+  private raiseWhite(f: Figure) {
+    f.flag!.mesh.setMatrixAt(f.flag!.slot, NOWHERE);
+    const white = this.flagMesh(WHITE_FLAG);
+    f.flag = { mesh: white.mesh, slot: white.used++ };
+    white.mesh.count = white.used;
+    this.setFlying(f.flag, 1);
+  }
   private setFlying(flag: NonNullable<Figure['flag']>, amount: number) {
     const attribute = flag.mesh.geometry.getAttribute('flying') as THREE.InstancedBufferAttribute;
     attribute.setX(flag.slot, amount);
@@ -438,6 +448,11 @@ export class Army {
     for (const model of this.models()) model.mesh.geometry = model[detail];
     for (const squad of this.squads.values()) squad.drawn = [];
     if (this.bearer?.steps.next().done) this.bearer = null;
+    if (this.yielding) {
+      this.yielding.seconds += dt;
+      const { side: beaten, seconds } = this.yielding, white = this.flags.get(WHITE_FLAG.key)?.mesh;
+      for (const f of this.figures.values()) if (f.flag && f.flag.mesh !== white && f.deadFor === null && f.recruit.side === beaten && seconds > 0.4 + (f.recruit.id % 9) * 0.2) this.raiseWhite(f);
+    }
     let rings = 0, shaded = 0;
     this.torches.begin();
     this.guns = [...this.figures.values()].filter((f) => f.recruit.role === 'gun' && f.deadFor === null);

@@ -4,7 +4,7 @@ import { FORMATIONS } from '../src/formation';
 import { MAPS, MAP_IDS, type MapId } from '../src/battlefields';
 import { NATIONS, POSES, poseOf, type BattleView, type ClientMessage, type Nation, type ServerMessage } from '../src/protocol';
 import {
-  LEADER_HP, PLAIN_ORDERS, TICK, areValidReserves, armyMorale, giveOrder, createBattle, finish, isRouting, isValidLoadout, otherSide, squareDuty, step, stormNow,
+  LEADER_HP, PLAIN_ORDERS, TICK, areValidReserves, armyMorale, giveOrder, createBattle, finish, surrender, isRouting, isValidLoadout, otherSide, squareDuty, step, stormNow,
   type Battle, type Command, type Events, type Loadout, type Side,
 } from '../src/sim';
 import { FORECASTS, forecastWeather, type Forecast } from '../src/weather';
@@ -49,7 +49,8 @@ export class Room {
     if (!leaver) return;
     this.players = this.players.filter((p) => p !== leaver);
     if (this.battle && !this.battle.winner) {
-      finish(this.battle, otherSide(leaver.side), 'The enemy commander left the field.');
+      const { surrender: given } = this.battle; // an army that has already surrendered stays beaten
+      finish(this.battle, otherSide(given?.side ?? leaver.side), given?.reason ?? 'The enemy commander left the field.');
       this.endBattle(QUIET);
     } else if (!this.battle) {
       this.sendLobby();
@@ -65,8 +66,8 @@ export class Room {
     }
     if (message.type === 'surrender') {
       if (!this.battle || this.battle.winner) return;
-      finish(this.battle, otherSide(player.side), `${NATIONS[player.choice!.nation].name} has surrendered.`);
-      this.endBattle(QUIET);
+      surrender(this.battle, player.side, `${NATIONS[player.choice!.nation].name} has surrendered.`);
+      if (this.battle.winner) this.endBattle(QUIET);
       return;
     }
     if (message.type === 'rematch') {
@@ -219,7 +220,7 @@ function viewFor(battle: Battle, player: Player, events: Events): BattleView {
     flags: events.flags.filter(({ by }) => player.introduced.has(by)),
     marks: events.marks,
     countdown: battle.countdown, time: battle.time, storm: Math.round(stormNow(battle) * 100) / 100, health: Math.max(0, battle.leaders[player.side]!.hp) / LEADER_HP,
-    wind: round(battle.wind.bearing), truce: { left: Math.max(0, battle.truce.until - battle.time), offer: !battle.truce.offer ? null : battle.truce.offer.side === player.side ? 'yours' : 'theirs', ready: battle.time >= battle.truce.next },
+    surrendered: battle.surrender?.side ?? null, wind: round(battle.wind.bearing), truce: { left: Math.max(0, battle.truce.until - battle.time), offer: !battle.truce.offer ? null : battle.truce.offer.side === player.side ? 'yours' : 'theirs', ready: battle.time >= battle.truce.next },
     morale: armyMorale(battle, player.side),
     legions: [...battle.regiments.values()].filter((r) => r.side === player.side && r.type !== 'general').map((r) => [r.id, Math.round(Math.max(0, r.morale))]), reserves: battle.reserves[player.side].length, casualties: { yours: battle.casualties[player.side], theirs: battle.winner ? battle.casualties[otherSide(player.side)] : null }, winner: battle.winner, reason: battle.reason,
   };

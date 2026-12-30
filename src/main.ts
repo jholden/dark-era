@@ -395,10 +395,10 @@ function showCountdown(b: BattleView) {
 }
 let lastTruce: BattleView['truce'] = { left: 0, offer: null, ready: false };
 /** Keeps the truce button up to date, and tells you what the enemy answered. */
-function showTruce({ truce, countdown, winner }: BattleView) {
+function showTruce({ truce, countdown, winner, surrendered }: BattleView) {
   const { left, offer, ready } = truce, was = lastTruce;
   lastTruce = truce;
-  truceButton.disabled = countdown > 0 || left > 0 || offer === 'yours' || (offer === null && !ready);
+  truceButton.disabled = surrendered !== null || countdown > 0 || left > 0 || offer === 'yours' || (offer === null && !ready);
   truceButton.classList.toggle('asked', offer === 'theirs');
   truceButton.title = 'Both armies stop fighting for 30 seconds, step apart and catch their breath. The enemy has to agree';
   const text = left > 0 ? `Truce: ${Math.ceil(left)}` : offer === 'theirs' ? 'Accept the truce' : offer === 'yours' ? 'Waiting for an answer' : 'Offer a truce', label = truceButton.querySelector('span')!;
@@ -427,6 +427,8 @@ function showHud(b: BattleView) {
   $<HTMLProgressElement>('morale').value = b.morale;
   $('morale').classList.toggle('low', b.morale < 0.35);
   showTruce(b);
+  if (b.surrendered && !surrender.disabled) announce(b.surrendered === side ? 'You have surrendered' : 'The enemy surrenders!', b.surrendered === side ? 'bad' : 'good');
+  surrender.disabled = b.surrendered !== null;
   reinforce.hidden = b.reserves === 0;
   reinforce.disabled = b.countdown > 0;
   reinforce.title = 'A fresh legion marches in out of the mist, behind your starting corner';

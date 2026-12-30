@@ -328,6 +328,7 @@ export class Field {
     const before = new Map(this.mine(side).map((f) => [f.recruit.id, f.pose]));
     this.army.report(view.men);
     this.storm.goal = view.storm;
+    if (view.surrendered) this.army.yield(view.surrendered);
     turnWind(view.wind);
     this.fog.clarity = clarity(this.ground.spec.snowy, view.storm, this.night);
     this.lookout = view.winner ? 'everywhere' : side;
