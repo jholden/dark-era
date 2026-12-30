@@ -141,11 +141,12 @@ function limp(weapon: Pick<Hold, 'butt' | 'along'>): Record<(typeof DEATH_POSES)
 }
 const KNEELING = 0.44;
 const MUSKET: PerPose<Hold> = (() => {
-  const march: Hold = { butt: [0.2, 0.93, 0.13], along: [0.02, 1, -0.16], left: 0.03, right: [-0.255, 0.83, 0.06] };
+  // The barrel leans on the front of his shoulder, clear of the epaulette.
+  const march: Hold = { butt: [0.2, 0.93, 0.2], along: [0.02, 1, -0.1], left: 0.03, right: [-0.255, 0.83, 0.06] };
   return {
     march, strideLeft: march, strideRight: march,
     ready: { butt: [0.03, 0.86, 0.27], along: [-0.06, 1, 0.12], right: 0.3, left: 0.68 },
-    aim: { butt: [-0.15, 1.45, 0.08], along: [0.03, 0.01, 1], right: 0.3, left: 0.74, lean: 0.05, tilt: [-0.05, -0.02, 0.03] },
+    aim: { butt: [-0.15, 1.45, 0.13], along: [0.03, 0.01, 1], right: 0.3, left: 0.74, lean: 0.05, tilt: [-0.05, -0.02, 0.03] },
     reload: { butt: [0.1, 0.03, 0.34], along: [-0.04, 1, 0.04], left: 1.02, unfixed: true, right: [0.04, 1.6, 0.38], cartridge: [0, -1, 0.1] },
     bite: { butt: [0.1, 0.03, 0.34], along: [-0.04, 1, 0.04], left: 1.02, unfixed: true, right: [-0.02, 1.6, 0.16], tilt: [0, -0.01, 0.02], cartridge: [0.3, 0.1, -0.6] },
     ramUp: { butt: [0.1, 0.03, 0.34], along: [-0.04, 1, 0.04], left: 1.02, unfixed: true, right: 1.84, rod: 1.0 },
@@ -153,12 +154,12 @@ const MUSKET: PerPose<Hold> = (() => {
     strike: { butt: [-0.2, 1.02, -0.22], along: [0.12, 0.08, 1], right: 0.34, left: 0.82, lean: 0.12 },
     charge: { butt: [-0.19, 1.04, -0.3], along: [0.1, 0.13, 1], right: 0.34, left: 0.82, lean: 0.16 },
     // The shot throws the muzzle up and the butt back into his shoulder.
-    kick: { butt: [-0.16, 1.44, -0.05], along: [0.03, 0.34, 1], right: 0.3, left: 0.7, lean: -0.1, tilt: [-0.03, 0, -0.06] },
+    kick: { butt: [-0.16, 1.44, 0.07], along: [0.03, 0.34, 1], right: 0.3, left: 0.7, lean: -0.1, tilt: [-0.03, 0, -0.06] },
     cheer: { butt: [-0.3, 1.5, 0.12], along: [0.08, 1, 0.04], right: 0.35, left: [0.36, 1.86, 0.1] },
     // On one knee, bayonet out toward the horses.
     kneel: { butt: [-0.2, 0.84, -0.36], along: [0.14, 0.4, 1], right: 0.36, left: 0.8, lean: 0.1, drop: KNEELING },
-    kneelAim: { butt: [-0.15, 1.45, 0.08], along: [0.03, 0.01, 1], right: 0.3, left: 0.74, lean: 0.05, tilt: [-0.05, -0.02, 0.03], drop: KNEELING },
-    ...limp({ butt: [-0.24, 0.42, 0.1], along: [-0.03, 1, 0] }),
+    kneelAim: { butt: [-0.15, 1.45, 0.13], along: [0.03, 0.01, 1], right: 0.3, left: 0.74, lean: 0.05, tilt: [-0.05, -0.02, 0.03], drop: KNEELING },
+    ...limp({ butt: [-0.24, 0.42, 0.14], along: [-0.03, 1, 0] }),
   };
 })();
 /**
