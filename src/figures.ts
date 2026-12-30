@@ -594,7 +594,8 @@ const CREW_FEET: Partial<Record<FigurePose, { left: V3; right: V3 }>> = {
 function legs(u: Outfit, feet: { left: V3; right: V3 }, drop = 0): THREE.BufferGeometry[] {
   return ([[1, feet.left], [-1, feet.right]] as const).flatMap(([side, ankle]) => {
     const hip: V3 = [side * 0.085, 0.9 - drop, 0];
-    const knee = bend(hip, ankle, 0.42, 0.42, [0, 0, 1]);
+    // Legs are nearly straight when he stands, with only as much length to spare as a long stride needs.
+    const half = THREE.MathUtils.clamp(vec(hip).distanceTo(vec(ankle)) / 2 + 0.001, 0.407, 0.42), knee = bend(hip, ankle, half, half, [0, 0, 1]);
     const calf = vec(knee).lerp(vec(ankle), 0.35).toArray() as V3;
     return [
       limb([hip, vec(hip).lerp(vec(knee), 0.5).toArray() as V3, knee, calf], [0.092, 0.089, 0.076, 0.058, 0.056], u.legs, { sides: 11, rings: 13 }),
