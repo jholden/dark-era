@@ -543,14 +543,14 @@ function buttons(u: Outfit): THREE.BufferGeometry[] {
 }
 
 const bell = (v: number, at: number, width: number) => Math.exp(-(((v - at) / width) ** 2));
-/** What makes one man's face different from another's. `wide` and `long` shape the whole head. Shares are 1 for an ordinary face, and `age` runs from 0 to 1. */
+/** What makes one man's face different from another's. `wide` and `long` shape the whole head; keep `long` at 1.03 or less, because longer faces look wrong. Shares are 1 for an ordinary face, and `age` runs from 0 to 1. */
 interface Features { wide: number; long: number; jaw: number; chin: number; cheekbone: number; hollow: number; nose: number; broad: number; hook: number; brow: number; gap: number; open: number; mouth: number; lips: number; age: number; iris: number }
 const PEOPLE: Features[] = [
   { wide: 1, long: 1, jaw: 1, chin: 1, cheekbone: 1, hollow: 0.3, nose: 1, broad: 1, hook: 0.2, brow: 1, gap: 0.0325, open: 1, mouth: 1, lips: 1, age: 0.3, iris: 0x4a3222 },
   { wide: 1.05, long: 0.97, jaw: 1.6, chin: 1.2, cheekbone: 0.9, hollow: 0.1, nose: 1.05, broad: 1.3, hook: 0, brow: 1.35, gap: 0.034, open: 0.82, mouth: 1.05, lips: 0.8, age: 1, iris: 0x55606a }, // an old soldier
   { wide: 1.03, long: 0.92, jaw: 0.95, chin: 0.7, cheekbone: 0.8, hollow: 0, nose: 0.78, broad: 0.88, hook: 0, brow: 0.75, gap: 0.033, open: 1.14, mouth: 0.92, lips: 1.2, age: 0, iris: 0x4d6b80 }, // a conscript of eighteen
-  { wide: 0.91, long: 1.11, jaw: 0.6, chin: 1.3, cheekbone: 1.5, hollow: 1, nose: 1.22, broad: 0.86, hook: 1, brow: 1.1, gap: 0.031, open: 0.9, mouth: 0.95, lips: 0.75, age: 0.7, iris: 0x3a2a1e }, // gaunt and hook-nosed
-  { wide: 0.96, long: 1.05, jaw: 1.3, chin: 1.45, cheekbone: 1.35, hollow: 0.5, nose: 1.02, broad: 0.92, hook: 0.35, brow: 1.2, gap: 0.0325, open: 0.94, mouth: 1.05, lips: 0.95, age: 0.15, iris: 0x5a6b4a },
+  { wide: 0.94, long: 1.01, jaw: 0.7, chin: 1.3, cheekbone: 1.5, hollow: 1, nose: 1.22, broad: 0.86, hook: 1, brow: 1.1, gap: 0.031, open: 0.9, mouth: 0.95, lips: 0.75, age: 0.7, iris: 0x3a2a1e }, // gaunt and hook-nosed
+  { wide: 0.96, long: 1.02, jaw: 1.3, chin: 1.45, cheekbone: 1.35, hollow: 0.5, nose: 1.02, broad: 0.92, hook: 0.35, brow: 1.2, gap: 0.0325, open: 0.94, mouth: 1.05, lips: 0.95, age: 0.15, iris: 0x5a6b4a },
   { wide: 1.09, long: 1.01, jaw: 1.9, chin: 0.9, cheekbone: 0.7, hollow: 0, nose: 0.98, broad: 1.45, hook: 0.1, brow: 1.45, gap: 0.0345, open: 0.84, mouth: 1.12, lips: 0.9, age: 0.75, iris: 0x4a3222 }, // heavy and broad
 ];
 const EYE_LINE = 1.665, NOSE_TOP = 1.685, noseTip = (f: Features) => 1.629 - (f.nose - 1) * 0.018;
