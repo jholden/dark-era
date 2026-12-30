@@ -157,7 +157,7 @@ const WOODS_RIDING = 0.55, WOODS_HAULING = 0.6; // speed of horses and guns amon
 const MISFIRE = { dry: 0.03, snow: 0.06 }; // chance that a musket only clicks
 const LOADING_PACE = { least: 0.87, spread: 0.26, fear: 0.25 }; // quick and slow hands, and how much a shaken legion fumbles
 const SWAY = 0.1; // how much a marching line bends
-const STUMBLE = { chance: 0.004, badGround: 4, steep: 0.9, down: 0.7, catchUp: 2, hurry: 1.3 }; // chance each second on foot
+const STUMBLE = { chance: 0.0004, badGround: 2, steep: 0.9, down: 0.7, catchUp: 2, hurry: 1.3 }; // chance each second on foot
 const TIRED = { after: 15, rested: 30, speed: 0.18, aim: 0.18 }; // seconds, then the share lost when worn out
 const FLAG_RAISED = { notice: 1.5, reach: 25, morale: 15 }; // the legion's heart lifts when its flag flies again
 /** Almost every legion fights to the last man. A rare one runs, once its heart is gone and only this share of it is left. */
