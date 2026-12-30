@@ -468,7 +468,7 @@ function hair(style: number): THREE.BufferGeometry[] {
     ];
     case 4: return [ // curls and a goatee
       crop, ...both((s) => [ball([s * 0.095, 1.68, 0.02], [0.028, 0.03, 0.03], HAIR, 6), ball([s * 0.1, 1.63, -0.02], [0.03, 0.03, 0.03], HAIR, 6), ball([s * 0.07, 1.6, -0.08], [0.032, 0.03, 0.03], HAIR, 6)]),
-      ball([0, 1.548, 0.09], [0.018, 0.028, 0.018], HAIR, 6),
+      limb([[0, 1.575, 0.081], [0, 1.557, 0.07], [0, 1.536, 0.052]], [0.007, 0.0165, 0.006], HAIR, { sides: 7, rings: 5 }),
     ];
     default: return [crop, ...sideburns(0.02), ...moustache(0.062, 0.03)]; // a grand curled moustache
   }
