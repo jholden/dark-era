@@ -14,7 +14,7 @@ function fight(map: MapId, sides: Side[]): Side | null {
 }
 
 it('only fields legal armies', () => {
-  expect(AI_LOADOUTS.every(isValidLoadout)).toBe(true);
+  expect(AI_LOADOUTS.every((army) => isValidLoadout(army))).toBe(true);
 });
 it.each(MAP_IDS)('finishes a battle against itself: %s', { timeout: 180000 }, (map) => {
   expect(fight(map, ['west', 'east'])).not.toBeNull();

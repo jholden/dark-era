@@ -4,7 +4,7 @@ import { MAP_IDS } from '../src/battlefields';
 import { distance, groundOf } from '../src/map';
 import {
   COUNTDOWN_SECONDS, RELOAD_SECONDS, TICK, addRegiment, command, createBattle, emptyBattle, isRouting,
-  isValidLoadout, middle, step, surrender, type Battle, type Command, type Events, type Side, type Soldier, type UnitType,
+  hasEnoughFlags, isValidLoadout, middle, step, surrender, type Battle, type Command, type Events, type Loadout, type Side, type Soldier, type UnitType,
 } from '../src/sim';
 
 function run(battle: Battle, seconds: number): Events {
@@ -33,6 +33,12 @@ describe('armies', () => {
     expect(isValidLoadout(slots('general'))).toBe(false);
     expect(isValidLoadout(slots('artillery', 'artillery', 'artillery'))).toBe(false);
     expect(isValidLoadout(null)).toBe(false);
+    // The testing setting has 13 slots and no limit on guns, but no two legions may carry the same flag.
+    const many = (...types: string[]) => Array.from({ length: 13 }, (_, i) => types[i % types.length]) as Loadout;
+    expect(isValidLoadout(many('artillery', 'sabers'), true)).toBe(true);
+    expect(isValidLoadout(many('infantry', 'sabers'))).toBe(false);
+    expect(hasEnoughFlags(many('artillery', 'sabers'))).toBe(true);
+    expect(hasEnoughFlags(many('infantry', 'artillery'))).toBe(false);
   });
   it('starts each army with a general, his guards, and one flag to a regiment', () => {
     for (const map of MAP_IDS) for (const type of ['infantry', 'lancers'] as const) {

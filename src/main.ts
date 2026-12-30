@@ -15,7 +15,7 @@ import { paintBattle } from './painting';
 import { portraits, standingGeneral } from './portraits';
 import { NATIONS, type BattleView, type ClientMessage, type Nation, type Recruit, type ServerMessage } from './protocol';
 import {
-  isBattery, MOST_BATTERIES, MOST_RESERVE_BATTERIES, RESERVE_SLOTS, SLOTS, SLOT_TYPES, isMounted, isMusketeer, isValidLoadout, middle, type Command, type Loadout, type Side, type SlotType,
+  TEST_SLOTS, hasEnoughFlags, hasFlagLeft, isBattery, MOST_BATTERIES, MOST_RESERVE_BATTERIES, RESERVE_SLOTS, SLOTS, SLOT_TYPES, isMounted, isMusketeer, isValidLoadout, middle, type Command, type Loadout, type Side, type SlotType,
 } from './sim';
 import { chartPicture } from './chart';
 import { LegionCards, WarMap } from './panels';
@@ -183,7 +183,7 @@ const KINDS: Record<SlotType, { name: string; about: string }> = {
   mercenaries: { name: 'Mercenaries', about: '12 foreign veterans. Quick to reload, hard to scare, and hard to spot in the woods' },
   sabers: { name: 'Sword cavalry', about: '12 riders. Best in a long fight' },
   lancers: { name: 'Lancers', about: '12 spears. Best on the charge' },
-  artillery: { name: 'Artillery', about: `2 cannon, 8 crew. ${MOST_BATTERIES} slots at most` },
+  artillery: { name: 'Artillery', about: `2 cannon, 8 crew. ${MOST_BATTERIES} slots at most, except in testing` },
   mortars: { name: 'Mortars', about: '2 mortars, 8 crew. Shoot over walls, but slow and wild. Share the slots of artillery' },
   band: { name: 'Band', about: 'Men nearby march and reload faster, and stay brave' },
 };
@@ -220,12 +220,23 @@ async function drawMaps() {
 const FORECAST_NAMES: Record<Forecast, string> = { surprise: 'Surprise me', clear: 'Clear', stormy: 'Stormy' };
 const forecastButtons = FORECASTS.map((id) => [id, choice('weather', FORECAST_NAMES[id], () => send({ type: 'chooseWeather', forecast: id }))] as const);
 const hourButtons = [false, true].map((night) => [night, choice('hours', night ? 'Night' : 'Day', () => send({ type: 'chooseNight', night }))] as const);
+const sizeButtons = [false, true].map((big) => [big, choice('sizes', big ? `Testing: ${TEST_SLOTS} legions` : `Normal: ${SLOTS} legions`, () => send({ type: 'chooseTesting', testing: big }))] as const);
 const roleButtons = (['attack', 'defend'] as const).map((role) => [role, choice('roles', { attack: 'Attack', defend: 'Defend' }[role], () => send({ type: 'chooseRole', role }))] as const);
 const DIFFICULTY_NAMES: Record<Difficulty, string> = { easy: 'Easy', medium: 'Medium', hard: 'Hard', idle: 'Does nothing' };
 const difficultyButtons = DIFFICULTIES.map((id) => [id, choice('computer', DIFFICULTY_NAMES[id], () => send({ type: 'addComputer', difficulty: id }))] as const);
 
-const slotButtons = [['slots', loadout], ['reserve-slots', reserves]].flatMap(([row, army]) =>
-  (army as Loadout).map((_, i) => [army as Loadout, i, choice(row as string, '', () => { (army as Loadout)[i] = null; showSlots(); })] as const));
+let testing = false;
+/** Makes room for more legions, or sends away those that no longer fit. */
+function setTesting(on: boolean) {
+  testing = on;
+  while (loadout.length < TEST_SLOTS && on) loadout.push(null);
+  if (on) return;
+  loadout.length = SLOTS;
+  let guns = 0;
+  loadout.forEach((slot, i) => { if (slot && isBattery(slot) && ++guns > MOST_BATTERIES) loadout[i] = null; });
+}
+const slotButtons = [['slots', loadout, TEST_SLOTS], ['reserve-slots', reserves, RESERVE_SLOTS]].flatMap(([row, army, most]) =>
+  Array.from({ length: most as number }, (_, i) => [army as Loadout, i, choice(row as string, '', () => { (army as Loadout)[i] = null; showSlots(); })] as const));
 /** New legions join the army until it is full, then the reinforcements. */
 const filling = () => (loadout.includes(null) ? loadout : reserves);
 const kindButtons = SLOT_TYPES.map((type) => {
@@ -241,9 +252,10 @@ const kindButtons = SLOT_TYPES.map((type) => {
 function showSlots() {
   const pictures = portraits(nation);
   const count = (army: Loadout, test: (slot: SlotType | null) => boolean) => army.filter(test).length;
-  const army = filling(), batteries = army === loadout ? MOST_BATTERIES : MOST_RESERVE_BATTERIES;
+  const army = filling(), batteries = army === loadout ? (testing ? TEST_SLOTS : MOST_BATTERIES) : MOST_RESERVE_BATTERIES;
   for (const [from, i, button] of slotButtons) {
     const slot = from[i];
+    button.hidden = i >= from.length;
     button.className = slot ? '' : 'empty';
     button.textContent = slot ? KINDS[slot].name : 'Empty';
     button.style.backgroundImage = slot ? pictures[slot] : '';
@@ -251,12 +263,13 @@ function showSlots() {
     button.disabled = ready || !slot;
   }
   for (const [type, button] of kindButtons) {
-    button.disabled = ready || !army.includes(null) || (isBattery(type) && count(army, (slot) => slot !== null && isBattery(slot)) >= batteries);
+    button.disabled = ready || !army.includes(null) || (isBattery(type) && count(army, (slot) => slot !== null && isBattery(slot)) >= batteries) || !hasFlagLeft([...loadout, ...reserves], type);
+    button.title = hasFlagLeft([...loadout, ...reserves], type) ? '' : 'No flags left for more of these';
   }
   for (const [id, button] of nationButtons) { button.setAttribute('aria-pressed', String(id === nation)); button.disabled = ready || id === taken; button.title = id === taken ? 'Your opponent has this nation' : ''; }
   const used = count(army, (slot) => slot !== null);
-  $('slot-hint').textContent = army === loadout ? `Army: ${used} of ${SLOTS} legions. Pick more below.` : used < RESERVE_SLOTS ? 'Your army is full. Now pick one legion as your reinforcements.' : 'Everything is full. Click a legion to remove it.';
-  $<HTMLButtonElement>('ready').disabled = !ready && !isValidLoadout(loadout);
+  $('slot-hint').textContent = army === loadout ? `Army: ${used} of ${loadout.length} legions. Pick more below.` : used < RESERVE_SLOTS ? 'Your army is full. Now pick one legion as your reinforcements.' : 'Everything is full. Click a legion to remove it.';
+  $<HTMLButtonElement>('ready').disabled = !ready && !(isValidLoadout(loadout, testing) && hasEnoughFlags([...loadout, ...reserves]));
   $('ready').textContent = ready ? 'Not ready' : 'To battle';
 }
 
@@ -298,6 +311,8 @@ function showLobby(lobby: Extract<ServerMessage, { type: 'lobby' }>) {
   ready = lobby.ready;
   map = lobby.map;
   taken = lobby.taken;
+  if (testing !== lobby.testing) setTesting(lobby.testing);
+  $('slots').classList.toggle('many', testing);
   if (nation !== lobby.nation) { nation = lobby.nation; field.prepare(nation); wearColors(nation); }
   const uneven = map === 'random' ? undefined : MAPS[map].uneven;
   $('role-choice').hidden = !uneven;
@@ -306,7 +321,7 @@ function showLobby(lobby: Extract<ServerMessage, { type: 'lobby' }>) {
     button.disabled = !lobby.host || ready || lobby.opponentNation !== null;
   }
   $('map-about').textContent = mapInfo(map).about;
-  for (const [button, isChosen] of [...mapButtons.map(([id, b]) => [b, id === map] as const), ...forecastButtons.map(([id, b]) => [b, id === lobby.forecast] as const), ...hourButtons.map(([night, b]) => [b, night === lobby.night] as const)]) {
+  for (const [button, isChosen] of [...mapButtons.map(([id, b]) => [b, id === map] as const), ...forecastButtons.map(([id, b]) => [b, id === lobby.forecast] as const), ...hourButtons.map(([night, b]) => [b, night === lobby.night] as const), ...sizeButtons.map(([big, b]) => [b, big === lobby.testing] as const)]) {
     button.setAttribute('aria-pressed', String(isChosen));
     button.disabled = !lobby.host || ready || lobby.opponentNation !== null;
   }

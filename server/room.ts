@@ -4,7 +4,7 @@ import { FORMATIONS } from '../src/formation';
 import { MAPS, MAP_IDS, type MapId } from '../src/battlefields';
 import { NATIONS, POSES, poseOf, type BattleView, type ClientMessage, type Nation, type ServerMessage } from '../src/protocol';
 import {
-  LEADER_HP, PLAIN_ORDERS, TICK, areValidReserves, armyMorale, giveOrder, createBattle, finish, surrender, isRouting, isValidLoadout, otherSide, squareDuty, step, stormNow,
+  LEADER_HP, PLAIN_ORDERS, TICK, areValidReserves, armyMorale, hasEnoughFlags, giveOrder, createBattle, finish, surrender, isRouting, isValidLoadout, otherSide, squareDuty, step, stormNow,
   type Battle, type Command, type Events, type Loadout, type Side,
 } from '../src/sim';
 import { FORECASTS, forecastWeather, type Forecast } from '../src/weather';
@@ -27,6 +27,7 @@ export class Room {
   private map: MapId = 'forest';
   private forecast: Forecast = 'surprise';
   private night = false;
+  private testing = false; // armies of 13 legions
   private difficulty: Difficulty = 'medium'; // of the computer, if one is playing
 
   get isEmpty() { return !this.players.some((p) => p.socket); }
@@ -110,8 +111,12 @@ export class Room {
       if (!this.mayChooseField(player)) return;
       this.night = message.night === true;
       this.sendLobby();
+    } else if (message.type === 'chooseTesting') {
+      if (!this.mayChooseField(player)) return;
+      this.testing = message.testing === true;
+      this.sendLobby();
     } else if (message.type === 'ready') {
-      if (!Object.hasOwn(NATIONS, message.nation) || !isValidLoadout(message.loadout) || !areValidReserves(message.reserves)) {
+      if (!Object.hasOwn(NATIONS, message.nation) || !isValidLoadout(message.loadout, this.testing) || !areValidReserves(message.reserves) || !hasEnoughFlags([...message.loadout, ...message.reserves])) {
         return send(player, { type: 'error', message: 'That army is not allowed.', fatal: false });
       }
       if (this.opponentOf(player)?.socket && this.opponentOf(player)!.nation === message.nation) {
@@ -123,7 +128,7 @@ export class Room {
       if (opponent && !opponent.socket) {
         opponent.choice = {
           nation: pickEnemy(message.nation),
-          loadout: pickArmy(this.difficulty), reserves: pickReserves(this.difficulty),
+          loadout: pickArmy(this.difficulty, this.testing), reserves: pickReserves(this.difficulty),
         };
       }
       this.sendLobby();
@@ -172,7 +177,7 @@ export class Room {
       send(p, {
         type: 'lobby', side: p.side, ready: p.choice !== null, nation: p.nation, taken: opponent?.socket ? opponent.nation : null,
         opponent: !opponent ? 'none' : opponent.socket ? 'human' : 'computer', opponentNation: opponent?.choice?.nation ?? null,
-        difficulty: opponent && !opponent.socket ? this.difficulty : null, map: this.map, forecast: this.forecast, night: this.night, host: p === this.players[0],
+        difficulty: opponent && !opponent.socket ? this.difficulty : null, map: this.map, forecast: this.forecast, night: this.night, testing: this.testing, host: p === this.players[0],
       });
     }
   }

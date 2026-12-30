@@ -14,6 +14,7 @@ import { GUN_WORK, MUSICIANS, SLOT_TYPES, isMounted, isMusketeer, type Side, typ
 
 const CAPACITY = 210; // men who share one look
 const FEW = 110;
+const SHADED = 900; // men with a shadow at their feet
 const PARRY_SECONDS = 0.4;
 /** How far a man throws himself forward as he strikes, so that his weapon lands. A saber is short, so its rider has to come closest. */
 const LUNGE = { foot: 0.12, lance: 0.25, saber: 0.55 };
@@ -209,7 +210,7 @@ export class Army {
   private readonly flags = new Map<string, { mesh: THREE.InstancedMesh; used: number }>();
   private readonly unmade: [Nation, Kind, number][] = [];
   /** Soft dark patches where feet and hooves meet the ground. */
-  private readonly contact = new THREE.InstancedMesh(new THREE.PlaneGeometry(2, 2).rotateX(-Math.PI / 2), contactMaterial(), 520);
+  private readonly contact = new THREE.InstancedMesh(new THREE.PlaneGeometry(2, 2).rotateX(-Math.PI / 2), contactMaterial(), SHADED);
   private readonly rings = new THREE.InstancedMesh(selectionRing(), new THREE.MeshBasicMaterial({ depthTest: false, depthWrite: false }), 400);
 
   constructor(private readonly fog: FogOfWar) {
@@ -475,7 +476,7 @@ export class Army {
       if (shown) { this.assign(f); this.place(f); } else f.flag?.mesh.setMatrixAt(f.flag.slot, NOWHERE);
       if (!shown || !f.visible || f.deadFor !== null) continue;
       const mounted = isMounted(f.recruit.type);
-      if (shaded < 520) {
+      if (shaded < SHADED) {
         turn.setFromAxisAngle(UP, f.heading);
         const big = f.recruit.role === 'gun' ? 1.5 : mounted ? 0.95 : 0.42;
         this.contact.setMatrixAt(shaded++, matrix.compose(position.set(f.x, f.y + 0.05, f.z), turn, scale.set(big, 1, mounted ? big * 1.7 : big)));

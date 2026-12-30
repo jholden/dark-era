@@ -36,10 +36,11 @@ const SKILLS: Record<Exclude<Difficulty, 'idle'>, Skill> = {
   hard: { thinkEvery: 0.5, legions: 8, bayonets: true, squareAt: 32, preysOn: 16, rushesReloaders: true, huntsAfter: 70 },
 };
 
-export function pickArmy(difficulty: Difficulty): Loadout {
-  const army = AI_LOADOUTS[Math.floor(Math.random() * AI_LOADOUTS.length)];
+const MORE: Loadout = ['infantry', 'riflemen', 'mercenaries', 'sabers', 'lancers']; // what a computer adds in the testing setting
+export function pickArmy(difficulty: Difficulty, testing = false): Loadout {
+  const usual = AI_LOADOUTS[Math.floor(Math.random() * AI_LOADOUTS.length)], army = testing ? [...usual, ...MORE] : usual;
   const { legions } = SKILLS[difficulty === 'idle' ? 'medium' : difficulty];
-  return army.map((slot, i) => (i < legions ? slot : null));
+  return army.map((slot, i) => (i < (legions * army.length) / usual.length ? slot : null));
 }
 /** What the computer holds back to call in when the battle turns against it. */
 export function pickReserves(difficulty: Difficulty): Loadout {
