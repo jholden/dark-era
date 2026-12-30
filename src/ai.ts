@@ -90,7 +90,7 @@ export function commandArmy(battle: Battle, side: Side, difficulty: Difficulty =
       give({ kind: 'charge' });
     } else if (target && away <= STATS[group.type].range * 0.75 && hasClearShot(battle, guns, target)) {
       // Halt an advance once in range, then work through the drill one step at a time.
-      const most = (test: (s: Soldier) => boolean) => guns.filter(test).length > guns.length / 2;
+      const most = (test: (s: Soldier) => boolean) => guns.length > 0 && guns.filter(test).length >= guns.length / 2; // half is enough, or the last two would wait for each other
       if (group.formation === 'square' && moving) continue;
       if (most((s) => s.wanted === 'march')) give({ kind: 'ready' });
       else if (most((s) => s.drill === 'aim')) give({ kind: 'fire' });
