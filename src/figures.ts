@@ -476,6 +476,18 @@ function hair(style: number): THREE.BufferGeometry[] {
 
 const upright = (at: V3, height: number, width: number, color: number) =>
   limb([at, [at[0], at[1] + height * 0.5, at[2]], [at[0], at[1] + height, at[2] - 0.01]], [width * 0.65, width, width * 0.35], color, { rings: 6 });
+/** White cords hung around the front of a hat, always just outside it, with a tassel on one side. `radius` is how wide the hat is at a height. */
+function cords(radius: (y: number) => number, high: number, low: number, depth = 1): THREE.BufferGeometry[] {
+  const at = (angle: number, y: number): V3 => { const r = radius(y) + 0.006; return [Math.sin(angle) * r, y, Math.cos(angle) * r * depth]; };
+  const loop = (sag: number) => limb(Array.from({ length: 11 }, (_, i) => { const t = i / 5 - 1; return at(t * 1.75, sag + (high - sag) * t * t); }), Array(11).fill(0.0065), LEATHER, { sides: 5, rings: 20 });
+  const end = at(-1.75, high);
+  return [loop(low), loop(low + 0.022), limb([end, [end[0] - 0.012, high - 0.05, end[2]], [end[0] - 0.012, high - 0.1, end[2]]], [0.006, 0.006, 0.006], LEATHER, { sides: 5, rings: 4 }), limb([[end[0] - 0.012, high - 0.1, end[2]], [end[0] - 0.012, high - 0.145, end[2]]], [0.014, 0.012], LEATHER, { sides: 6, rings: 2 })];
+}
+/** The straight-line value of a curve given as [position, value], sorted by position. */
+const between = (curve: [number, number][]) => (at: number) => {
+  const i = Math.max(1, Math.min(curve.length - 1, curve.findIndex(([p]) => p >= at))), [[p0, v0], [p1, v1]] = [curve[i - 1], curve[i]];
+  return v0 + ((v1 - v0) * (at - p0)) / (p1 - p0);
+};
 const visor = (color = 0x0f0f10) => ball([0, 1.715, 0.085], [0.09, 0.011, 0.068], color, 8);
 
 function hatOf(u: Outfit, nation: Nation): THREE.BufferGeometry[] {
@@ -486,8 +498,7 @@ function hatOf(u: Outfit, nation: Nation): THREE.BufferGeometry[] {
     case 'shako': return [
       turned([[0.104, 1.7], [0.108, 1.74], [top - 0.012, 1.9], [top, 1.955], [top - 0.012, 1.97], [0.001, 1.965]], 0x1c1b1d, { steps: 16 }),
       visor(), hoop([0, 1.725, 0], 0.108, 0.01, BRASS), ball([0, 1.82, 0.108], [0.042, 0.05, 0.018], BRASS, 7),
-      // White cords looped across the front.
-      limb([[-0.115, 1.89, 0.02], [0, 1.79, 0.128], [0.115, 1.89, 0.02]], [0.009, 0.01, 0.009], LEATHER, { sides: 5, rings: 9 }),
+      ...cords(between([[1.7, 0.104], [1.74, 0.108], [1.9, top - 0.012], [1.955, top]]), 1.92, 1.85),
       ...(nation !== 'britain' ? [ball([0, 1.99, 0.1], [0.035, 0.035, 0.035], u.plume, 7), upright([0, 2, 0.1], 0.21, 0.034, u.plume)]
         : [limb([[0.105, 1.9, 0.04], [0.112, 2.0, 0.04]], [0.024, 0.03], u.plume === 0xf3efe4 ? 0xc42a2c : u.plume, { rings: 4 }), limb([[0.112, 2.0, 0.04], [0.112, 2.13, 0.035]], [0.032, 0.012], u.plume, { rings: 4 })]),
     ];
@@ -499,7 +510,7 @@ function hatOf(u: Outfit, nation: Nation): THREE.BufferGeometry[] {
     case 'bearskin': return [
       turned([[0.105, 1.69], [0.13, 1.75], [0.142, 1.87], [0.128, 1.99], [0.075, 2.06], [0.001, 2.075]], FUR, { steps: 16, depth: 1.05 }),
       ball([0, 1.8, 0.128], [0.055, 0.06, 0.022], BRASS, 8),
-      limb([[-0.12, 1.96, 0.05], [0.02, 1.86, 0.15], [0.13, 1.8, 0.03]], [0.01, 0.012, 0.01], LEATHER, { sides: 5, rings: 8 }),
+      ...cords(between([[1.69, 0.105], [1.75, 0.131], [1.87, 0.144], [1.99, 0.131], [2.06, 0.078]]), 1.97, 1.885, 1.05),
       upright([0.135, 1.9, 0], 0.26, 0.032, u.plume),
     ];
     case 'dragoon': return [shell(BRASS), visor(BRASS), crest(0x15120f, 1),
@@ -598,8 +609,8 @@ function riderLegs(u: Outfit, pose: FigurePose): THREE.BufferGeometry[] {
     if (isDead(pose)) { // out of the saddle, legs as limp as anyone's
       const hip: V3 = [s * 0.085, 0.9, 0], ankle = FEET[pose]![s > 0 ? 'left' : 'right'];
       const knee = bend(hip, ankle, 0.42, 0.42, [0, 0, 1]);
-      const between = (a: V3, b: V3) => vec(a).lerp(vec(b), 0.5).toArray() as V3;
-      joints = [hip, between(hip, knee), knee, between(knee, ankle), ankle];
+      const halfway = (a: V3, b: V3) => vec(a).lerp(vec(b), 0.5).toArray() as V3;
+      joints = [hip, halfway(hip, knee), knee, halfway(knee, ankle), ankle];
     }
     const [hip, thigh, knee, calf, ankle] = joints;
     return [
