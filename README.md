@@ -16,7 +16,7 @@ To play a friend on the same network, one player sends the invite shown in the l
 | Action | Control |
 |---|---|
 | Select a soldier, or several | Click, or drag a box |
-| Select a whole legion | Double-click its flag bearer, or his flag |
+| Select a whole legion | Click its flag bearer, or his flag |
 | Add to the selection | Shift |
 | Save or recall a group | Ctrl+1 to 9, then 1 to 9 |
 | Move or attack | Right-click |

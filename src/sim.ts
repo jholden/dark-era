@@ -530,7 +530,8 @@ function march(battle: Battle, men: Soldier[], to: Point) {
   }
 }
 
-function attack(men: Soldier[], regiment: number, target: Point) {
+function attack(everyone: Soldier[], regiment: number, target: Point) {
+  const men = everyone.filter((s) => !carriesFlag(s) || everyone.some((m) => m.regiment === s.regiment && m !== s)); // no flag goes in alone
   startCharge(men.filter((s) => isMounted(s.type) || s.type === 'mercenaries'), regiment); // with the sword, the lance or the bayonet
   for (const type of ['infantry', 'riflemen', 'artillery'] as const) {
     const group = men.filter((s) => s.type === type);
@@ -780,8 +781,9 @@ export function step(battle: Battle, dt: number): Events {
     if (s.mans !== null) { manGun(battle, s, byId.get(s.mans), dt, events); continue; }
     const flag = flagSeekers.get(s);
     if (flag) fetchFlag(battle, s, flag, dt, events);
+    else if (s.chase !== null && carriesFlag(s)) hangBack(battle, s, targets, dt);
     else if (s.chase !== null) charge(battle, s, grid, targets, dt);
-    else if (!peace && (!s.goal || s.attacking) && survive(battle, s, grid, dt)) continue;
+    else if (!peace && !carriesFlag(s) && (!s.goal || s.attacking) && survive(battle, s, grid, dt)) continue;
     else if (s.goal) {
       const shape = isMusketeer(s.type) ? FORMATION_SPEED[s.formation] : 1;
       const pull = s.role === 'gun' ? Math.max(0.2, crewOf(battle, s).length / 4) : 1;
@@ -1051,6 +1053,18 @@ function enemiesByRegiment(battle: Battle): Map<number, Soldier[]> {
 }
 
 /** Runs at the regiment he was sent against, but fights whoever is close once he is in the thick of it. */
+/** The general's own standard goes wherever he does. */
+const carriesFlag = (s: Soldier) => s.role === 'flag' && s.type !== 'general';
+const HANG_BACK = { foot: 9, horse: 16 };
+/** A flag bearer never charges. He follows behind his legion, on the side away from the enemy. */
+function hangBack(battle: Battle, s: Soldier, targets: Map<number, Soldier[]>, dt: number) {
+  const mates = battle.soldiers.filter((m) => m.regiment === s.regiment && m !== s), foes = targets.get(s.chase!) ?? [];
+  if (!foes.length || mates.every((m) => m.chase === null && !m.through)) return release([s]);
+  const at = middle(mates), away = headingTo(middle(foes), at), back = isMounted(s.type) ? HANG_BACK.horse : HANG_BACK.foot;
+  const spot = clampToMap({ x: at.x + Math.sin(away) * back, z: at.z + Math.cos(away) * back });
+  if (distance(s, spot) > 2) walk(battle, s, spot, dt, isMounted(s.type) ? CHARGE_SPEED.horse * 0.8 : CHARGE_SPEED.foot);
+  else s.heading = away + Math.PI;
+}
 function charge(battle: Battle, s: Soldier, grid: Grid, targets: Map<number, Soldier[]>, dt: number) {
   const target = closest(s, targets.get(s.chase!) ?? []);
   // Horsemen ride past others to reach a distant target; men on foot can't.
@@ -1061,7 +1075,7 @@ function charge(battle: Battle, s: Soldier, grid: Grid, targets: Map<number, Sol
     release([s]);
     // The last rider to find nobody left calls the others together.
     const mates = battle.soldiers.filter((m) => m.regiment === s.regiment);
-    if (isMounted(s.type) && mates.every((m) => m.chase === null && !m.through)) arrange(mates, middle(mates), s.heading, 'line');
+    if (isMounted(s.type) && mates.every((m) => carriesFlag(m) || (m.chase === null && !m.through))) { release(mates); arrange(mates, middle(mates), s.heading, 'line'); }
   }
 }
 

@@ -572,7 +572,7 @@ function showSelection() {
   ].filter(([n]) => n).map(([n, name]) => `${n} ${name}`);
   const doing = (['ready', 'aim', 'empty', 'reload'] as const).map((pose) => [guns.filter((f) => f.pose === pose).length, { ready: 'ready', aim: 'aiming', empty: 'need to reload', reload: 'reloading' }[pose]] as const)
     .filter(([n]) => n).map(([n, name]) => `${n} ${name}`);
-  $('chosen').textContent = men.length === 1 && men[0].recruit.role === 'leader' ? 'You, the general. Your bodyguards follow you.' : men.length === 1 ? aboutOne(men[0]) + groundUnder(men) : men.length ? parts.join(', ') + (doing.length ? `: ${doing.join(', ')}` : '') + groundUnder(men) : 'Drag to select soldiers. Double-click a flag bearer to select his whole legion.';
+  $('chosen').textContent = men.length === 1 && men[0].recruit.role === 'leader' ? 'You, the general. Your bodyguards follow you.' : men.length === 1 ? aboutOne(men[0]) + groundUnder(men) : men.length ? parts.join(', ') + (doing.length ? `: ${doing.join(', ')}` : '') + groundUnder(men) : 'Drag to select soldiers. Click a flag bearer to select his whole legion.';
   $('help').hidden = men.length > 0;
   const most = (pose: string) => guns.length > 0 && guns.filter((f) => f.pose === pose).length > guns.length / 2;
   const next: Action | null = most('march') ? 'ready' : most('ready') ? 'aim' : most('aim') ? 'fire' : most('empty') ? 'reload' : null;
@@ -591,7 +591,6 @@ const dragBox = $('drag-box');
 const mouse = { x: innerWidth / 2, y: innerHeight / 2, inside: false };
 const keys = new Set<string>();
 let dragStart: { x: number; y: number } | null = null;
-let lastClick = { regiment: -1, at: 0 };
 
 const dragRect = () => ({
   left: Math.min(dragStart!.x, mouse.x), right: Math.max(dragStart!.x, mouse.x),
@@ -647,10 +646,8 @@ addEventListener('pointerup', (event) => {
   } else {
     const man = field.figureAt(event.clientX, event.clientY);
     const own = man && man.recruit.side === side && !man.routing ? man : null;
-    const regiment = own?.recruit.regiment ?? -1;
-    const double = own?.recruit.role === 'flag' && lastClick.regiment === regiment && performance.now() - lastClick.at < 350;
-    men = double ? field.mine(side).filter((f) => f.recruit.regiment === regiment) : own ? [own] : [];
-    lastClick = { regiment, at: performance.now() };
+    // A flag stands for its legion, so clicking it selects everyone.
+    men = own?.recruit.role === 'flag' ? field.mine(side).filter((f) => f.recruit.regiment === own.recruit.regiment) : own ? [own] : [];
   }
   if (!event.shiftKey) selected.clear();
   for (const man of men) selected.add(man.recruit.id);
