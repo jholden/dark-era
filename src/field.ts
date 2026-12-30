@@ -25,10 +25,12 @@ const THUNDER_AFTER = 1.1; // seconds behind the lightning
 const STILL = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const HAZE = 0.5; // how much of the distance fades away
 const NOBODY = new Set<number>();
+/** What is worth painting: a moment's length, how close together it has to happen, how much, and how much more than the last sketch. `wait` gives the smoke a few frames to spread. */
+const SKETCH = { moment: 1.5, reach: 13, least: 8, better: 1.2, every: 5, wait: 14, away: 15, up: 3.4 };
 const EDGE = 12;
 const TURN_SPEED = 1.5; // radians a second
 /** How fast time runs behind the menus. */
-export const SLOW_MOTION = 0.22;
+export const SLOW_MOTION = 0.09;
 /** A camera move behind the menus: from the first of each pair to the second. */
 export interface ScenicShot { sky: keyof typeof SKIES; from: Point; to: Point; zoom: [number, number]; turn: [number, number]; level: [number, number] }
 const FANFARE_SECONDS = 10; // the bands wait for it to end
@@ -290,6 +292,9 @@ export class Field {
 
   clear() {
     this.finale = null;
+    this.action = [];
+    this.sketch = { score: 0, at: 0, canvas: null };
+    this.toSketch = null;
     this.storm = { now: 0, goal: 0 };
     this.turned = 0;
     this.army.clear();
@@ -311,6 +316,7 @@ export class Field {
     this.fog.clarity = clarity(this.ground.spec.snowy, view.storm, this.night);
     this.lookout = view.winner ? 'everywhere' : side;
 
+    if (!view.winner) this.watch(view);
     const marks = new Set(view.marks);
     for (const shot of view.shots) {
       const cannon = shot.kind !== 'musket';
@@ -401,6 +407,8 @@ export class Field {
     this.camera.updateMatrixWorld();
     this.aimSun();
 
+    if (this.toSketch && this.toSketch.wait-- <= 0) { this.drawSketch(this.toSketch); this.toSketch = null; }
+
     // Several updates can arrive between two frames; the fog only needs the latest.
     if (this.lookout) this.fog.look(this.lookout === 'everywhere' ? null : this.living().filter((f) => f.recruit.side === this.lookout && f.recruit.role !== 'gun').map((f) => ({ x: f.toX, z: f.toZ })));
     this.lookout = null;
@@ -424,6 +432,72 @@ export class Field {
     this.playBands();
     this.renderer.render(this.scene, this.camera);
     if (QUALITY[this.quality].glow) this.glow.draw(this.renderer);
+  }
+
+  // --- The painting
+
+  private action: (Point & { weight: number; at: number })[] = []; // what happened in the last moments
+  private sketch: { score: number; at: number; canvas: HTMLCanvasElement | null } = { score: 0, at: 0, canvas: null };
+  private toSketch: (Point & { wait: number }) | null = null;
+  /** The most dramatic moment of the battle, as this player could see it. */
+  get bestMoment(): HTMLCanvasElement | null { return this.sketch.canvas; }
+
+  /** Looks for the thick of the fight. When it is fiercer than ever before, it is worth a sketch. */
+  private watch({ time, shots, deaths, clashes }: BattleView) {
+    const fallen = deaths.flatMap((id) => { const f = this.army.figures.get(id); return f && !Number.isNaN(f.x) ? [f] : []; });
+    const add = (at: Point, weight: number) => this.action.push({ x: at.x, z: at.z, weight, at: time });
+    for (const f of fallen) add(f, 3);
+    for (const shot of shots) add(shot, shot.kind === 'musket' ? 1 : 4);
+    for (const at of clashes) add(at, 2);
+    this.action = this.action.filter((a) => time - a.at < SKETCH.moment);
+    if (this.toSketch || time - this.sketch.at < SKETCH.every) return;
+    let best: Point | null = null, score = Math.max(SKETCH.least, this.sketch.score * SKETCH.better);
+    for (const a of this.action) {
+      const sum = this.action.reduce((total, b) => total + (Math.hypot(a.x - b.x, a.z - b.z) < SKETCH.reach ? b.weight : 0), 0);
+      if (sum > score) { score = sum; best = a; }
+    }
+    if (!best) return;
+    this.sketch.score = score;
+    this.sketch.at = time;
+    this.toSketch = { x: best.x, z: best.z, wait: SKETCH.wait };
+  }
+  /** Draws one frame from beside the fight, low over the ground, and keeps a copy. The player never sees it, because his own view is drawn right over it. */
+  private drawSketch(at: Point) {
+    const near = this.living().filter((f) => Math.hypot(f.x - at.x, f.z - at.z) < 24), middle = (men: Figure[]) => ({ x: men.reduce((sum, f) => sum + f.x, 0) / men.length, z: men.reduce((sum, f) => sum + f.z, 0) / men.length });
+    const west = near.filter((f) => f.recruit.side === 'west'), east = near.filter((f) => f.recruit.side === 'east');
+    if (!near.length) return;
+    // Both armies face each other across the picture.
+    let facing = near[0].heading, focus: Point = at;
+    if (west.length && east.length) { const a = middle(west), b = middle(east); facing = Math.atan2(b.x - a.x, b.z - a.z); focus = { x: (a.x + b.x + at.x) / 3, z: (a.z + b.z + at.z) / 3 }; }
+    const place = (turn: number) => ({ x: focus.x + Math.sin(turn) * SKETCH.away, z: focus.z + Math.cos(turn) * SKETCH.away });
+    const isClear = (turn: number) => { const from = place(turn); return [0.35, 0.5, 0.65, 0.8, 0.95].every((t) => { const p = { x: focus.x + (from.x - focus.x) * t, z: focus.z + (from.z - focus.z) * t }; return this.ground.outside(p, 1.2) === p && !this.ground.trees.some((tree) => Math.hypot(tree.x - p.x, tree.z - p.z) < 2.6); }); };
+    const turns = [1.3, -1.3, 1.8, -1.8, 0.8, -0.8].map((off) => facing + off), turn = turns.find(isClear) ?? turns[0], from = place(turn);
+
+    const kept = { focus: this.focus, zoom: this.zoom, turned: this.turned, position: this.camera.position.clone(), rotation: this.camera.quaternion.clone() };
+    Object.assign(this, { focus, zoom: SKETCH.away, turned: turn });
+    const height = groundHeight(focus.x, focus.z);
+    this.camera.position.set(from.x, Math.max(height + SKETCH.up, groundHeight(from.x, from.z) + 1.6), from.z);
+    this.camera.lookAt(focus.x, height + 1.5, focus.z);
+    this.camera.updateMatrixWorld();
+    this.aimSun();
+    this.fog.setHaze(SKETCH.away * 1.5, HAZE);
+    this.fog.setVeil(false);
+    drawTrees(this.landscape, 'near');
+    this.treesDrawn = null;
+    this.army.animate(0, NOBODY, QUALITY[this.quality].simple ? 'lowNear' : 'near', null, this.view.setFromProjectionMatrix(this.sight.multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse)));
+    this.renderer.render(this.scene, this.camera);
+    const screen = this.renderer.domElement, scale = Math.min(1, 1500 / screen.width), canvas = this.sketch.canvas ?? document.createElement('canvas');
+    Object.assign(canvas, { width: Math.round(screen.width * scale), height: Math.round(screen.height * scale) });
+    canvas.getContext('2d')!.drawImage(screen, 0, 0, canvas.width, canvas.height);
+    this.sketch.canvas = canvas;
+
+    this.fog.setVeil(true);
+    Object.assign(this, { focus: kept.focus, zoom: kept.zoom, turned: kept.turned });
+    this.camera.position.copy(kept.position);
+    this.camera.quaternion.copy(kept.rotation);
+    this.camera.updateMatrixWorld();
+    this.fog.setHaze(this.zoom * 1.05, HAZE + 0.35 * this.storm.now);
+    this.aimSun();
   }
 
   private treesDrawn: Detail | null = null;

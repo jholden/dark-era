@@ -11,7 +11,8 @@ import { MAPS, MAP_IDS, RANDOM_MAP, type MapId } from './battlefields';
 import { FORECASTS, type Forecast } from './weather';
 import { WALL_SHELTER } from './map';
 import { namesFor } from './names';
-import { portraits } from './portraits';
+import { paintBattle } from './painting';
+import { portraits, standingGeneral } from './portraits';
 import { NATIONS, type BattleView, type ClientMessage, type Nation, type Recruit, type ServerMessage } from './protocol';
 import {
   MOST_BATTERIES, MOST_RESERVE_BATTERIES, RESERVE_SLOTS, SLOTS, SLOT_TYPES, isMounted, isMusketeer, isValidLoadout, middle, type Command, type Loadout, type Side, type SlotType,
@@ -144,6 +145,7 @@ function goTo(screen: Screen) {
   $('hud').hidden = $('orders').hidden = $('general-orders').hidden = $('war-map').hidden = $('legions').hidden = screen !== 'battle';
   $('result').hidden = $('countdown').hidden = true;
   field.sound.playMusic(screen !== 'battle');
+  if (screen === 'battle') $('gallery').hidden = true;
   if (screen === 'lobby') { showSlots(); field.prepare(nation); void drawMaps(); }
 }
 $('play').onclick = () => goTo('lobby');
@@ -265,7 +267,19 @@ $('join').onsubmit = (event) => {
   else $('status').textContent = 'That is not a Dark Era invite.';
 };
 $('ready').onclick = () => send(ready ? { type: 'unready' } : { type: 'ready', nation, loadout, reserves });
-$('rematch').onclick = () => send({ type: 'rematch' });
+$('rematch').onclick = () => (field.bestMoment && $('result').classList.contains('won') ? showGallery(field.bestMoment) : send({ type: 'rematch' }));
+/** The winner's reward: the best moment of the battle in oil, with the general who won it standing beside. */
+function showGallery(moment: HTMLCanvasElement) {
+  paintBattle(moment, $<HTMLCanvasElement>('painting'));
+  $<HTMLImageElement>('victor').src = standingGeneral(nations[side]);
+  $('plaque').querySelector('h2')!.textContent = map === 'random' ? 'A nameless field' : mapInfo(map).name;
+  $('plaque').querySelector('p')!.textContent = `${NATIONS[nations[side]].name} victorious over ${NATIONS[nations[side === 'west' ? 'east' : 'west']].name}, after ${$('clock').textContent}`;
+  $('gallery').hidden = false;
+}
+$('leave').onclick = () => {
+  $('gallery').hidden = true;
+  if ($('lobby').hidden) send({ type: 'rematch' }); // unless a friend has already gone back there
+};
 
 function showLobby(lobby: Extract<ServerMessage, { type: 'lobby' }>) {
   ready = lobby.ready;
@@ -414,11 +428,13 @@ function showFinale(winner: Side, b: BattleView) {
   $('result').classList.toggle('won', winner === side);
   $('tally').textContent = `${$('clock').textContent} fought  ·  Your casualties: ${b.casualties.yours}  ·  Enemy casualties: ${b.casualties.theirs}`;
   showRoll();
+  if (winner === side && field.bestMoment) $('rematch').textContent = 'See the painting';
 }
 function showResult(outcome: string, reason: string) {
   $('result').className = 'panel';
   $('tally').textContent = $('bravest').textContent = '';
   $('fallen').hidden = true;
+  $('rematch').textContent = 'Back to the lobby';
   $('outcome').textContent = outcome;
   $('reason').textContent = reason;
   $('result').hidden = false;

@@ -157,6 +157,15 @@ kbd { font: 12px/1 monospace; opacity: .75; }
 #notice.shown { animation: notice 4s ease-out; }
 #countdown { position: fixed; top: 36%; left: 50%; transform: translate(-50%, -50%); font: 700 170px/1 var(--display); color: var(--bright); text-shadow: 0 4px 34px #000; pointer-events: none; }
 #countdown.beat { animation: beat .9s ease-out; }
+/* The winner's painting on the wall, with its general beside it */
+#gallery { position: fixed; inset: 0; z-index: 30; background: radial-gradient(60vw 70vh at 42% 38%, #ffdc9a38, #0000 75%), linear-gradient(#0000 calc(84vh - 14px), #1d0f08 calc(84vh - 14px), #4a2c18 calc(84vh - 9px), #2a170c 84vh, #0000 84vh), repeating-linear-gradient(90deg, #0004 0 2px, #0000 2px 9vw), linear-gradient(#4a1719 84vh, #57351d 84vh, #26150b); animation: appear 1.6s ease-out both; }
+#gallery figure { position: absolute; left: 6vw; top: 7vh; margin: 0; padding: clamp(14px, 2.1vw, 34px); background: linear-gradient(135deg, #f6dc94, #9a6a22 22%, #e8c069 45%, #7a4f16 68%, #d9ab52); box-shadow: inset 0 0 0 3px #5d3b10, inset 0 0 0 7px #e9c777, inset 0 0 18px 6px #4a2c0a99, 0 24px 60px #000c; }
+#painting { display: block; width: min(60vw, 92vh); box-shadow: 0 0 0 4px #4d300d, 0 0 0 7px #f0d189, inset 0 0 20px #000; }
+#victor { position: absolute; right: 3vw; bottom: 5vh; height: 78vh; filter: drop-shadow(-14px 8px 14px #000a); }
+#plaque { position: absolute; left: 6vw; top: calc(7vh + min(60vw, 92vh) * .627 + 2 * clamp(14px, 2.1vw, 34px) + 2vh); width: calc(min(60vw, 92vh) + 2 * clamp(14px, 2.1vw, 34px)); text-align: center; }
+#plaque h2 { font-size: 24px; text-shadow: 0 2px 8px #000; }
+#plaque p { margin: 2px 0; text-shadow: 0 1px 6px #000; }
+#leave { position: absolute; left: 6vw; bottom: 3vh; padding: 10px 30px; font: 700 17px var(--display); }
 @keyframes beat { from { transform: translate(-50%, -50%) scale(1.5); opacity: 0; } 25% { opacity: 1; } to { transform: translate(-50%, -50%) scale(1); } }
 @keyframes notice { from { opacity: 0; transform: translateX(-50%) scale(1.12); } 8% { opacity: 1; transform: translateX(-50%); } 75% { opacity: 1; } to { opacity: 0; } }
 @keyframes colors-fall { from { transform: translateY(-16px); } 14% { transform: none; } 45% { transform: none; filter: none; } to { transform: rotate(5deg) translateY(7px); filter: brightness(.6); } }
@@ -167,4 +176,4 @@ kbd { font: 12px/1 monospace; opacity: .75; }
 @keyframes glow { from { filter: brightness(1); } to { filter: brightness(1.22); } }
 @media (max-width: 1310px) { #war-map, #legions { bottom: 212px; } #war-map { width: 190px; } } /* no room beside the orders */
 @media (max-width: 1000px) { .columns, .army { grid-template-columns: 1fr; } #palette { grid-template-columns: 1fr 1fr; } }
-@media (prefers-reduced-motion: reduce) { #countdown.beat, #buttons .next, .legion.fights, #result.finale, #result.finale * { animation: none; } button, #menu button { transition: none; } }
+@media (prefers-reduced-motion: reduce) { #countdown.beat, #buttons .next, .legion.fights, #result.finale, #result.finale *, #gallery { animation: none; } button, #menu button { transition: none; } }

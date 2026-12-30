@@ -1115,7 +1115,7 @@ function riderLegs(u: Outfit, pose: FigurePose): THREE.BufferGeometry[] {
 }
 
 /** A mounted man is sculpted without his horse, so that he can fall off it. */
-export function sculptFigure(nation: Nation, kind: FigureKind, look = 0): THREE.BufferGeometry {
+export function sculptFigure(nation: Nation, kind: FigureKind, look = 0, dismounted = false): THREE.BufferGeometry {
   const u = outfitFor(nation, kind, look);
   const flag = kind === 'infantryFlag' || kind === 'cavalryFlag';
   const holds: PerPose<Hold> = kind === 'drummer' ? DRUMSTICKS : kind === 'hornist' ? COILED_HORN : isMusician(kind) ? HORN : flag ? POLE : kind === 'lancers' ? LANCE : isRider(kind) ? SABER : kind === 'crew' ? RAMMER : kind === 'rifleman' ? RIFLE : MUSKET;
@@ -1124,6 +1124,7 @@ export function sculptFigure(nation: Nation, kind: FigureKind, look = 0): THREE.
   const calm = trunk(u, nation, kind === 'infantry', false, features), galloping = u.cape ? trunk(u, nation, kind === 'infantry', true, features) : calm;
   return posable(FIGURE_POSES.map((pose) => {
     let hold = holds[pose] ?? holds.reload;
+    if (dismounted && !isDead(pose)) hold = { ...hold, left: [0.255, 0.83, 0.06] }; // no reins to hold
     if (isMusician(kind) && kind !== 'drummer' && !isDead(pose)) { // bring the mouthpiece to this man's own lips
       const lips = onFace(features, 0, MOUTH[1], 0.017), closer = lips[2] - MOUTH[2], moved = (hand: number | V3): number | V3 => (typeof hand === 'number' || hand[1] < 1 ? hand : [hand[0], hand[1], hand[2] + closer]);
       hold = { ...hold, butt: lips, left: moved(hold.left), right: moved(hold.right) };
@@ -1135,7 +1136,7 @@ export function sculptFigure(nation: Nation, kind: FigureKind, look = 0): THREE.
     // Only a charge makes the cape stream: strides are added on top of other poses, so they must not move it.
     const man = [...upperBody(u, hold, pose === 'charge' ? galloping : calm), ...tool];
     if (hold.drop) for (const part of man) part.translate(0, -hold.drop, 0);
-    return merge([...man, ...(isRider(kind) ? riderLegs(u, pose) : legs(u, feet, hold.drop))]);
+    return merge([...man, ...(isRider(kind) && !dismounted ? riderLegs(u, pose) : legs(u, feet, hold.drop))]);
   }));
 }
 

@@ -60,7 +60,7 @@ export class FogOfWar {
     mistColor: this.mistColor, mapEdge: { value: new THREE.Vector2(MAP.halfWidth, MAP.halfDepth) },
     fogMap: { value: this.texture }, fogSize: { value: new THREE.Vector2(WIDTH, DEPTH) },
     flashes: { value: Array.from({ length: FLASHES }, () => new THREE.Vector4(0, 0, 0, 0)) }, flashing: { value: 0 },
-    hazeFrom: { value: 0 }, hazeMost: { value: 0 },
+    veil: { value: 1 }, hazeFrom: { value: 0 }, hazeMost: { value: 0 },
     clouds: { value: new THREE.Vector2(0.54, 0.66) },
     windTime: wind.time, windDirection: wind.direction, windDrift: wind.drift, // clouds drift with the wind too
   };
@@ -88,6 +88,8 @@ export class FogOfWar {
 
   /** Things fade toward the color of the mist, up to `most`, the farther they are beyond a distance from the camera. */
   setHaze(from: number, most: number) { this.uniforms.hazeFrom.value = from; this.uniforms.hazeMost.value = most; }
+  /** Whether ground that nobody watches is darkened. */
+  setVeil(on: boolean) { this.uniforms.veil.value = on ? 1 : 0; }
   setClouds({ cover, shade }: { cover: number; shade: number }) { this.uniforms.clouds.value.set(cover, shade); }
 
   /** With no men given, the whole field is lit, as behind the menu. */
@@ -176,7 +178,7 @@ export class FogOfWar {
           vField = (modelMatrix * fieldPosition).xyz;`);
       shader.fragmentShader = shader.fragmentShader
         .replace('#include <common>', `#include <common>
-          varying vec3 vField; uniform sampler2D fogMap; uniform vec2 fogSize; uniform vec2 windDrift; uniform vec3 mistColor; uniform vec2 mapEdge; uniform vec2 clouds; uniform float hazeFrom; uniform float hazeMost; uniform float wet; uniform vec4 flashes[${FLASHES}]; uniform float flashing;
+          varying vec3 vField; uniform sampler2D fogMap; uniform vec2 fogSize; uniform float veil; uniform vec2 windDrift; uniform vec3 mistColor; uniform vec2 mapEdge; uniform vec2 clouds; uniform float hazeFrom; uniform float hazeMost; uniform float wet; uniform vec4 flashes[${FLASHES}]; uniform float flashing;
           ${extra.figure ? 'varying float vShine; varying float vCloth; varying float vSkin; varying float vWear; varying vec3 vBody;' : ''} ${extra.declareFragment ?? ''}
           float bell(float v) { return exp(-v * v); } // pow() of a negative number breaks on some graphics cards
           float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
@@ -197,7 +199,7 @@ export class FogOfWar {
           float cloud = noise(vField.xz * 0.028 - windDrift * 0.05) * 0.7 + noise(vField.xz * 0.07 - windDrift * 0.08) * 0.3;
           outgoingLight *= mix(1.0, clouds.y, smoothstep(1.0 - clouds.x, 1.26 - clouds.x, cloud));
           vec2 field = texture2D(fogMap, vField.xz / fogSize + 0.5).rg;
-          float lit = field.r;
+          float lit = mix(1.0, field.r, veil);
           outgoingLight = mix(outgoingLight * vec3(0.16, 0.19, 0.25), outgoingLight, lit) + diffuseColor.rgb * vec3(1.0, 0.56, 0.24) * field.g * 1.1;
           if (flashing > 0.0) for (int i = 0; i < ${FLASHES}; i++) { vec3 to = flashes[i].xyz - vField; outgoingLight += diffuseColor.rgb * vec3(1.0, 0.6, 0.27) * flashes[i].w / (1.0 + dot(to, to) * 0.12); }
           #include <opaque_fragment>`)
