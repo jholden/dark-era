@@ -128,8 +128,8 @@ function outfitFor(nation: Nation, kind: FigureKind, look: number): Outfit {
   return { ...base, hair: 5 };
 }
 
-/** What the hands do in each pose. `elbow` is which way the right one points, if not down and back. `firing` puts his finger on the trigger. `twist` turns his chest so the left shoulder comes forward. `drop` lowers the whole man onto bent knees. `unfixed` has the bayonet back in its scabbard. `cartridge` is which way the one in his right hand points. `rod` is how far along the musket its ramrod starts. A long tool runs from `butt` in direction `along`; hands grip it. */
-interface Hold { butt: V3; along: V3; right: number | V3; left: number | V3; elbow?: V3; firing?: boolean; lean?: number; twist?: number; tilt?: V3; rod?: number; drop?: number; unfixed?: boolean; cartridge?: V3 }
+/** What the hands do in each pose. `elbow` is which way the right one points, if not down and back. `firing` puts his finger on the trigger. `thumbBack` turns the right thumb toward him instead of along the weapon. `twist` turns his chest so the left shoulder comes forward. `drop` lowers the whole man onto bent knees. `unfixed` has the bayonet back in its scabbard. `cartridge` is which way the one in his right hand points. `rod` is how far along the musket its ramrod starts. A long tool runs from `butt` in direction `along`; hands grip it. */
+interface Hold { butt: V3; along: V3; right: number | V3; left: number | V3; elbow?: V3; firing?: boolean; thumbBack?: boolean; lean?: number; twist?: number; tilt?: V3; rod?: number; drop?: number; unfixed?: boolean; cartridge?: V3 }
 /** Limp arms for each death pose, with the weapon lying close along the body. */
 function limp(weapon: Pick<Hold, 'butt' | 'along'>): Record<(typeof DEATH_POSES)[number], Hold> {
   return {
@@ -208,16 +208,27 @@ const LANCE: PerPose<Hold> = (() => {
   };
 })();
 
+const MOUTH: V3 = [0, 1.587, 0.115];
 /** Bandsmen are always playing: 'march' and 'ready' are the two ends of the drumstrokes and swaying horns. */
 const DRUMSTICKS: PerPose<Hold> = (() => {
   const down: Hold = { butt: [0.1, 0.98, 0.3], along: [0, 1, 0.3], right: [-0.1, 1.05, 0.33], left: [0.28, 1.2, 0.3] };
   const up: Hold = { ...down, right: [-0.1, 1.2, 0.3], left: [0.28, 1.05, 0.33] };
   return { march: down, ready: up, aim: down, reload: down, strike: up, charge: down, kick: down, cheer: up, strideLeft: down, strideRight: down, ...limp(down) };
 })();
+/** A trumpet or bugle is held to the lips in the right hand alone. Where the lips are depends on the man, so `butt` is only a guess here. */
 const HORN: PerPose<Hold> = (() => {
-  const level: Hold = { butt: [0, 1.598, 0.125], along: [0, -0.06, 1], right: 0.2, left: 0.34 };
-  const raised: Hold = { ...level, along: [0, 0.2, 1], lean: -0.04 };
+  const level: Hold = { butt: MOUTH, along: [0, -0.04, 1], right: 0.24, left: [0.255, 0.83, 0.06], elbow: [-0.55, -0.8, -0.1], thumbBack: true };
+  const raised: Hold = { ...level, along: [0, 0.16, 1] };
   return { march: level, ready: raised, aim: level, reload: level, strike: raised, charge: level, kick: level, cheer: raised, strideLeft: level, strideRight: level, ...limp({ butt: [-0.2, 0.7, 0.14], along: [0, 1, 0] }) };
+})();
+/** The coiled horn: left hand on the tubing, right hand in the bell, which points back past his right side. `along` is the way the front of the coil runs. */
+const COILED_HORN: PerPose<Hold> = (() => {
+  const played = (sway: number): Hold => {
+    const swung = ([x, y, z]: V3): V3 => vec([x, y, z]).applyAxisAngle(vec([1, 0, 0]), -sway).add(vec(MOUTH)).toArray() as V3;
+    return { butt: MOUTH, along: [0, Math.cos(sway), -Math.sin(sway)], left: swung([0.01, -0.11, 0.335]), right: swung([-0.265, -0.29, 0.06]), elbow: [-0.7, -0.4, -0.7] };
+  };
+  const level = played(0), raised = played(0.12);
+  return { ...HORN, march: level, ready: raised, aim: level, reload: level, strike: raised, charge: level, kick: level, cheer: raised, strideLeft: level, strideRight: level };
 })();
 
 /** Where a flag's cloth meets its pole, relative to the bearer. */
@@ -319,11 +330,23 @@ function coil(hold: Hold, from: number, to: number, drop: number): THREE.BufferG
   const middleOf = (from + to) / 2;
   return limb([under(to, 0.01), under(to + 0.02, drop * 0.55), under(middleOf, drop), under(from - 0.02, drop * 0.55), under(from, 0.01)], [0.011, 0.011, 0.011, 0.011, 0.011], BRASS, { sides: 7, rings: 16 });
 }
+/** Two turns of tubing in front of him, from the mouthpiece round to a wide bell. Built with the mouthpiece at the origin, then swung up or down. */
+function coiledHorn(hold: Hold): THREE.BufferGeometry[] {
+  const center: V3 = [0, -0.11, 0.19], round = 0.145;
+  const turn = (a: number, out: number): V3 => [center[0] + out, center[1] + Math.cos(a) * round, center[2] + Math.sin(a) * round];
+  const steps = Array.from({ length: 23 }, (_, i) => i / 22), sway = Math.atan2(-hold.along[2], hold.along[1]);
+  return [
+    limb([[0, 0, 0], [0, -0.001, 0.03]], [0.013, 0.007], BRASS, { sides: 8, rings: 2 }),
+    limb([[0, -0.001, 0.025], [0, 0.006, 0.09], ...steps.map((t) => turn(-0.35 + t * (Math.PI * 5 + 0.35), 0.012 - t * 0.05))], Array(25).fill(0.0085), BRASS, { sides: 7, rings: 52 }),
+    // From the bottom of the coil the tube widens and turns back past his side.
+    limb([turn(Math.PI - 0.1, -0.037), turn(Math.PI + 0.15, -0.041), [-0.095, -0.262, 0.112], [-0.19, -0.278, 0.075], [-0.29, -0.298, 0.03]], [0.0085, 0.012, 0.021, 0.044, 0.125], BRASS, { sides: 18, rings: 20, hollowEnd: true }),
+  ].map((g) => g.rotateX(-sway).translate(...hold.butt));
+}
 const instrument = (kind: Musician, hold: Hold, nation: Nation): THREE.BufferGeometry[] =>
   kind === 'drummer' ? drum(hold, nation)
   : kind === 'bugler' ? [...brass(hold, 0.56, 0.085), coil(hold, 0.14, 0.4, 0.1)]
   : kind === 'trumpeter' ? [...brass(hold, 0.82, 0.075), coil(hold, 0.16, 0.58, 0.075)]
-  : [...brass(hold, 0.5, 0.15), coil(hold, 0.08, 0.38, 0.3), coil(hold, 0.12, 0.34, 0.25)]; // the hornist's coiled horn
+  : coiledHorn(hold);
 function rammer(hold: Hold): THREE.BufferGeometry[] {
   return [
     limb([along(hold, 0), along(hold, 1.75)], [0.017, 0.017], WOOD, { sides: 6, rings: 2 }),
@@ -508,7 +531,7 @@ function upperBody(u: Outfit, hold: Hold, still: Trunk): THREE.BufferGeometry[] 
     const shoulder = shoulderFor(side, hold);
     const armor = u.armor ? 0.03 : 0;
     // A first guess at the elbow settles how the hand turns. Then the forearm is aimed at the heel of that hand, where the wrist joins it.
-    const grasp = graspOf(vec(held).sub(vec(elbowFor(side, shoulder, held, hold, armor))), vec(hold.along), side, typeof (side < 0 ? hold.right : hold.left) === 'number');
+    const grasp = graspOf(vec(held).sub(vec(elbowFor(side, shoulder, held, hold, armor))), vec(hold.along).multiplyScalar(hold.thumbBack && side < 0 ? -1 : 1), side, typeof (side < 0 ? hold.right : hold.left) === 'number');
     const hand = grasp.level ? onHand(held, grasp, -0.0036, 0.0048, 0) : held; // low enough for the thumb to press on the wood
     const joint = onHand(hand, grasp, 0, -0.056, 0.019);
     const elbow = elbowFor(side, shoulder, joint, hold, armor);
@@ -841,8 +864,12 @@ function hatPlate(emblem: Stroke[], outline: [number, number][], y: number, size
   const base = sheet(rings.flatMap(([share, off]) => outline.map(([px, py]) => at(px * share, py * share, off))), outline.length, true, BRASS);
   base.index!.array.reverse();
   base.computeVertexNormals();
-  if (!isDetailed()) return [base];
-  // The pressed part fills the outline, or the middle of a sunburst.
+  return isDetailed() ? [base, relief(emblem, outline, y, size, front)] : [base];
+}
+/** The pressed part of a plate. A `bare` one is stamped straight into the metal of the hat, with no plate of its own around it. */
+function relief(emblem: Stroke[], outline: [number, number][], y: number, size: number, front: (x: number, y: number) => number, bare = false): THREE.BufferGeometry {
+  const at = (px: number, py: number, off: number): V3 => [px * size, y + py * size, front(px * size, y + py * size) + off];
+  // It fills the outline, or the middle of a sunburst.
   const round = outline === SUNBURST, across = 33, up = 37, top = round ? 0.84 : 1.02, bottom = round ? -0.84 : -0.98, heights: number[] = [], points: V3[] = [];
   const reach = (py: number) => {
     if (round) return Math.sqrt(Math.max(0, 0.72 - py * py));
@@ -854,16 +881,16 @@ function hatPlate(emblem: Stroke[], outline: [number, number][], y: number, size
     const py = top + ((bottom - top) * j) / (up - 1), px = ((i / (across - 1)) * 2 - 1) * reach(py), edge = i === 0 || j === 0 || i === across - 1 || j === up - 1;
     const height = edge ? 0 : pressed(emblem, px / (round ? 0.8 : 0.86), py / (round ? 0.8 : 0.9));
     heights.push(height);
-    points.push(at(px, py, edge ? 0.001 : 0.003 + height * size * 0.085));
+    points.push(at(px, py, edge && !bare ? 0.001 : (bare ? -0.0011 : 0.003) + height * size * 0.085));
   }
-  const relief = sheet(points, across, false, BRASS), color = relief.attributes.color;
+  const metal = sheet(points, across, false, BRASS), color = metal.attributes.color, flat = bare ? 0.97 : 0.66;
   // Tarnish gathers in the hollows, and polish brightens whatever stands out.
   heights.forEach((height, i) => {
     const around = [i - 1, i + 1, i - across, i + across].map((k) => heights[k] ?? height), hollow = around.reduce((sum, h) => sum + h, 0) / 4 - height;
-    const shade = THREE.MathUtils.clamp(0.66 + 0.34 * Math.min(1, height) - 1.5 * hollow, 0.3, 1.12);
+    const shade = THREE.MathUtils.clamp(flat + (1 - flat) * Math.min(1, height) - 1.5 * hollow, 0.3, 1.12);
     color.setXYZ(i, color.getX(i) * shade, color.getY(i) * shade * (0.9 + 0.1 * shade), color.getZ(i) * shade * (0.75 + 0.25 * shade));
   });
-  return [base, relief];
+  return metal;
 }
 /** The front of a round hat, from its radius at each height. */
 const roundFront = (radius: (y: number) => number, depth = 1) => (x: number, y: number) => Math.sqrt(Math.max(0, radius(y) ** 2 - x * x)) * depth;
@@ -914,12 +941,16 @@ function hatOf(u: Outfit, nation: Nation, features: Features): THREE.BufferGeome
       limb([[0, 1.93, 0.13], [0, 2.05, 0.03], [0, 1.99, -0.12], [0, 1.7, -0.23], [0, 1.44, -0.24]], [0.035, 0.055, 0.055, 0.045, 0.01], 0x9c1f28, { rings: 14, flatten: 0.75 }),
       upright([0.13, 1.78, 0], 0.32, 0.034, 0xf3efe4), ...hatPlate(EMBLEM[nation], SHIELD, 1.782, 0.034, roundFront(between([[1.68, 0.113], [1.73, 0.12], [1.81, 0.111], [1.87, 0.075]]), 1.12)),
     ];
-    case 'mitre': return [ // a tall brass plate in front of a red cloth cap
-      turned([[0.106, 1.69], [0.112, 1.75], [0.09, 1.9], [0.045, 2.03], [0.001, 2.07]], u.plume, { steps: 14 }),
-      limb([[0, 1.7, 0.075], [0, 1.8, 0.09], [0, 1.95, 0.066], [0, 2.09, 0.026], [0, 2.13, 0.012]], [0.1, 0.112, 0.088, 0.036, 0.008], BRASS, { sides: 16, rings: 14, flatten: 0.3, flatStart: true }),
-      ...hatPlate(TWO_HEADED_EAGLE, SHIELD, 1.86, 0.058, (x, y) => between([[1.7, 0.075], [1.8, 0.09], [1.95, 0.066], [2.09, 0.026]])(y) + 0.3 * Math.sqrt(Math.max(0, between([[1.7, 0.1], [1.8, 0.112], [1.95, 0.088], [2.09, 0.036]])(y) ** 2 - x * x))),
-      hoop([0, 1.715, 0], 0.108, 0.018, u.trim), ball([0, 2.14, 0.01], [0.026, 0.026, 0.026], 0xf3efe4, 6),
-    ];
+    case 'mitre': { // a tall brass plate in front of a red cloth cap, with the eagle stamped straight into it
+      const brass = limb([[0, 1.7, 0.075], [0, 1.8, 0.09], [0, 1.95, 0.066], [0, 2.09, 0.026], [0, 2.13, 0.012]], [0.1, 0.112, 0.088, 0.036, 0.008], BRASS, { sides: 16, rings: 14, flatten: 0.3, flatStart: true });
+      const ray = new THREE.Raycaster(), surface = new THREE.Mesh(brass);
+      const front = (x: number, y: number) => { ray.set(vec([x, y, 1]), vec([0, 0, -1])); return ray.intersectObject(surface)[0]?.point.z ?? 0; };
+      return [
+        turned([[0.106, 1.69], [0.112, 1.75], [0.09, 1.9], [0.045, 2.03], [0.001, 2.07]], u.plume, { steps: 14 }),
+        brass, ...(isDetailed() ? [relief(TWO_HEADED_EAGLE, SHIELD, 1.855, 0.066, front, true)] : []),
+        hoop([0, 1.715, 0], 0.108, 0.018, u.trim), ball([0, 2.14, 0.01], [0.026, 0.026, 0.026], 0xf3efe4, 6),
+      ];
+    }
     case 'bicorne': {
       const lace = (z: number) => limb([[-0.3, 1.745, z], [-0.15, 1.89, z * 1.2], [0, 1.955, z * 1.3], [0.15, 1.89, z * 1.2], [0.3, 1.745, z]], [0.008, 0.013, 0.013, 0.013, 0.008], BRASS, { sides: 5, rings: 14 });
       const across = [
@@ -1058,12 +1089,16 @@ function riderLegs(u: Outfit, pose: FigurePose): THREE.BufferGeometry[] {
 export function sculptFigure(nation: Nation, kind: FigureKind, look = 0): THREE.BufferGeometry {
   const u = outfitFor(nation, kind, look);
   const flag = kind === 'infantryFlag' || kind === 'cavalryFlag';
-  const holds: PerPose<Hold> = kind === 'drummer' ? DRUMSTICKS : isMusician(kind) ? HORN : flag ? POLE : kind === 'lancers' ? LANCE : isRider(kind) ? SABER : kind === 'crew' ? RAMMER : MUSKET;
+  const holds: PerPose<Hold> = kind === 'drummer' ? DRUMSTICKS : kind === 'hornist' ? COILED_HORN : isMusician(kind) ? HORN : flag ? POLE : kind === 'lancers' ? LANCE : isRider(kind) ? SABER : kind === 'crew' ? RAMMER : MUSKET;
   // Each kind of soldier starts at a different face, so that the same one seldom wears the same hair twice.
   const features = PEOPLE[(Object.keys(LOOKS).indexOf(kind) + look) % PEOPLE.length];
   const calm = trunk(u, nation, kind === 'infantry', false, features), galloping = u.cape ? trunk(u, nation, kind === 'infantry', true, features) : calm;
   return posable(FIGURE_POSES.map((pose) => {
-    const hold = holds[pose] ?? holds.reload;
+    let hold = holds[pose] ?? holds.reload;
+    if (isMusician(kind) && kind !== 'drummer' && !isDead(pose)) { // bring the mouthpiece to this man's own lips
+      const lips = onFace(features, 0, MOUTH[1], 0.017), closer = lips[2] - MOUTH[2], moved = (hand: number | V3): number | V3 => (typeof hand === 'number' || hand[1] < 1 ? hand : [hand[0], hand[1], hand[2] + closer]);
+      hold = { ...hold, butt: lips, left: moved(hold.left), right: moved(hold.right) };
+    }
     const tool = isMusician(kind) ? instrument(kind, hold, nation) : flag ? flagPole(hold, nation) : kind === 'lancers' ? lance(hold) : isRider(kind) ? saber(hold) : kind === 'crew' ? rammer(hold) : musket(hold);
     // A man without a pose of his own stands as he does to reload.
     const feet = kind === 'infantryFlag' && !isDead(pose) && !pose.startsWith('stride') ? FEET.march : (kind === 'crew' && CREW_FEET[pose]) || (holds[pose] && FEET[pose]) || FEET.reload;
