@@ -492,6 +492,7 @@ function trunk(u: Outfit, nation: Nation, pack: boolean, streaming: boolean, fea
     ...hair(u.hair, features),
     ...hatOf(u, nation, features),
   ];
+  for (const g of head) stretchHead(g, features);
   return { torso, head };
 }
 /** Body from the waist up, with arms reaching for whatever is held. */
@@ -542,15 +543,15 @@ function buttons(u: Outfit): THREE.BufferGeometry[] {
 }
 
 const bell = (v: number, at: number, width: number) => Math.exp(-(((v - at) / width) ** 2));
-/** What makes one man's face different from another's. Shares are 1 for an ordinary face, and `age` runs from 0 to 1. */
-interface Features { jaw: number; chin: number; cheekbone: number; hollow: number; nose: number; broad: number; hook: number; brow: number; gap: number; open: number; mouth: number; lips: number; age: number; iris: number }
+/** What makes one man's face different from another's. `wide` and `long` shape the whole head. Shares are 1 for an ordinary face, and `age` runs from 0 to 1. */
+interface Features { wide: number; long: number; jaw: number; chin: number; cheekbone: number; hollow: number; nose: number; broad: number; hook: number; brow: number; gap: number; open: number; mouth: number; lips: number; age: number; iris: number }
 const PEOPLE: Features[] = [
-  { jaw: 1, chin: 1, cheekbone: 1, hollow: 0.3, nose: 1, broad: 1, hook: 0.2, brow: 1, gap: 0.0325, open: 1, mouth: 1, lips: 1, age: 0.3, iris: 0x4a3222 },
-  { jaw: 1.35, chin: 1.2, cheekbone: 0.9, hollow: 0.1, nose: 1.05, broad: 1.3, hook: 0, brow: 1.35, gap: 0.034, open: 0.82, mouth: 1.05, lips: 0.8, age: 1, iris: 0x55606a }, // an old soldier
-  { jaw: 0.6, chin: 0.8, cheekbone: 0.8, hollow: 0, nose: 0.78, broad: 0.88, hook: 0, brow: 0.75, gap: 0.033, open: 1.14, mouth: 0.92, lips: 1.2, age: 0, iris: 0x4d6b80 }, // a conscript of eighteen
-  { jaw: 0.75, chin: 1.3, cheekbone: 1.5, hollow: 1, nose: 1.22, broad: 0.86, hook: 1, brow: 1.1, gap: 0.031, open: 0.9, mouth: 0.95, lips: 0.75, age: 0.7, iris: 0x3a2a1e }, // gaunt and hook-nosed
-  { jaw: 1.15, chin: 1.45, cheekbone: 1.35, hollow: 0.5, nose: 1.02, broad: 0.92, hook: 0.35, brow: 1.2, gap: 0.0325, open: 0.94, mouth: 1.05, lips: 0.95, age: 0.15, iris: 0x5a6b4a },
-  { jaw: 1.6, chin: 0.9, cheekbone: 0.7, hollow: 0, nose: 0.98, broad: 1.45, hook: 0.1, brow: 1.45, gap: 0.0345, open: 0.84, mouth: 1.12, lips: 0.9, age: 0.75, iris: 0x4a3222 }, // heavy and broad
+  { wide: 1, long: 1, jaw: 1, chin: 1, cheekbone: 1, hollow: 0.3, nose: 1, broad: 1, hook: 0.2, brow: 1, gap: 0.0325, open: 1, mouth: 1, lips: 1, age: 0.3, iris: 0x4a3222 },
+  { wide: 1.05, long: 0.97, jaw: 1.6, chin: 1.2, cheekbone: 0.9, hollow: 0.1, nose: 1.05, broad: 1.3, hook: 0, brow: 1.35, gap: 0.034, open: 0.82, mouth: 1.05, lips: 0.8, age: 1, iris: 0x55606a }, // an old soldier
+  { wide: 1.03, long: 0.92, jaw: 0.95, chin: 0.7, cheekbone: 0.8, hollow: 0, nose: 0.78, broad: 0.88, hook: 0, brow: 0.75, gap: 0.033, open: 1.14, mouth: 0.92, lips: 1.2, age: 0, iris: 0x4d6b80 }, // a conscript of eighteen
+  { wide: 0.91, long: 1.11, jaw: 0.6, chin: 1.3, cheekbone: 1.5, hollow: 1, nose: 1.22, broad: 0.86, hook: 1, brow: 1.1, gap: 0.031, open: 0.9, mouth: 0.95, lips: 0.75, age: 0.7, iris: 0x3a2a1e }, // gaunt and hook-nosed
+  { wide: 0.96, long: 1.05, jaw: 1.3, chin: 1.45, cheekbone: 1.35, hollow: 0.5, nose: 1.02, broad: 0.92, hook: 0.35, brow: 1.2, gap: 0.0325, open: 0.94, mouth: 1.05, lips: 0.95, age: 0.15, iris: 0x5a6b4a },
+  { wide: 1.09, long: 1.01, jaw: 1.9, chin: 0.9, cheekbone: 0.7, hollow: 0, nose: 0.98, broad: 1.45, hook: 0.1, brow: 1.45, gap: 0.0345, open: 0.84, mouth: 1.12, lips: 0.9, age: 0.75, iris: 0x4a3222 }, // heavy and broad
 ];
 const EYE_LINE = 1.665, NOSE_TOP = 1.685, noseTip = (f: Features) => 1.629 - (f.nose - 1) * 0.018;
 /** How far the nose stands out from the face at this point. */
@@ -561,7 +562,7 @@ function noseAt(x: number, y: number, f: Features): number {
   const wide = 0.0072 + 0.0052 * f.broad * t ** 1.6;
   return ridge * ends * bell(x, 0, wide) + 0.0085 * bell(Math.abs(x), 0.0118 * f.broad, 0.0052) * bell(y, tip - 0.003, 0.0068);
 }
-const headWidth = (low: number, f: Features) => 0.084 - (0.036 - 0.009 * f.jaw) * low ** (1.3 + 0.35 * f.jaw);
+const headWidth = (low: number, f: Features) => 0.084 - (0.041 - 0.014 * f.jaw) * low ** (1.3 + 0.35 * f.jaw);
 /** Moves a point on a unit ball to where it belongs on a man's head. */
 function skullPoint(x: number, y: number, z: number, f: Features) {
   const front = Math.max(0, z), low = Math.max(0, -y), side = Math.abs(x);
@@ -572,6 +573,16 @@ function skullPoint(x: number, y: number, z: number, f: Features) {
   const pz = z * 0.102 + front * (0.008 * f.brow * bell(y, 0.29, 0.12) - 0.017 * socket + 0.008 * f.chin * bell(side, 0, 0.27) * bell(y, -0.84, 0.14) + 0.0105 * bell(side, 0, 0.36) * bell(y, -0.54, 0.17) - 0.004 * bell(side, 0, 0.3) * bell(y, -0.7, 0.06))
     - low ** 2 * 0.018 * (z < 0 ? -1 : 0.4) + 0.004 + cheek * 0.0045 * f.cheekbone - hollow * 0.004 + (z > 0 ? noseAt(px, py, f) : 0);
   return { at: [px, py, pz] as V3, front, socket, cheek, hollow };
+}
+/** Stretches a finished head to its own width and length. Everything above the hat line keeps its size, so that every hat fits. */
+function stretchHead(g: THREE.BufferGeometry, f: Features) {
+  const position = g.attributes.position, HAT_LINE = 1.71;
+  for (let i = 0; i < position.count; i++) {
+    const below = Math.max(0, HAT_LINE - position.getY(i)), share = 1 + (f.wide - 1) * THREE.MathUtils.smoothstep(below, 0, 0.03);
+    position.setX(i, position.getX(i) * share);
+    // The whole head rises with a long face, so that every chin clears the collar.
+    position.setY(i, position.getY(i) - below * (f.long - 1) + (f.long - 1) * 0.17);
+  }
 }
 /** The point on the front of the face at this width and height, `off` meters clear of the skin. */
 function onFace(f: Features, x: number, y: number, off: number): V3 {
