@@ -136,6 +136,7 @@ const BAND_MARCH = 1.2; // marching speed on foot
 const BAND_STEADY = 0.6; // share of the usual morale lost when a man falls
 const VETERAN_NERVE = 0.6; // and of what anything costs mercenaries, who have seen it all before
 const nerve = (r: { type: UnitType }) => (r.type === 'mercenaries' ? VETERAN_NERVE : 1);
+const BAND_LOADING = 0.9; // share of the usual time to reload, in step with the drums
 const BAND_RECOVERY = 2; // how much faster morale returns
 const BAND_CHEER = 0.8; // morale gained each second, even in the thick of it
 /** Morale lost when a flag bearer falls: by his own legion, and by every other. */
@@ -832,7 +833,7 @@ function fearOf(battle: Battle, s: Soldier): number {
 
 /** How long this man takes to load this time. */
 function loadingTime(battle: Battle, s: Soldier): number {
-  return STATS[s.type].reload * (LOADING_PACE.least + battle.random() * LOADING_PACE.spread) * (1 + SHAKEN.loading * fearOf(battle, s));
+  return STATS[s.type].reload * (LOADING_PACE.least + battle.random() * LOADING_PACE.spread) * (1 + SHAKEN.loading * fearOf(battle, s)) * (hearsBand(s, playingBands(battle)) ? BAND_LOADING : 1);
 }
 
 function workGun(battle: Battle, s: Soldier, dt: number, wound: (s: Soldier) => void, events: Events) {
