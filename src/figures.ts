@@ -660,7 +660,7 @@ function skullPoint(x: number, y: number, z: number, f: Features) {
   const cheek = front * bell(side, 0.62, 0.19) * bell(y, -0.12, 0.16);
   const hollow = front * bell(side, 0.6, 0.22) * bell(y, -0.46, 0.17) * f.hollow;
   const px = x * headWidth(low, f) + Math.sign(x) * (0.007 * cheek * f.cheekbone - 0.007 * hollow), py = 1.655 + y * 0.12;
-  const pz = z * 0.102 + front * (0.008 * f.brow * bell(y, 0.29, 0.12) - 0.017 * socket + 0.008 * f.chin * bell(side, 0, 0.27) * bell(y, -0.84, 0.14) + 0.0105 * bell(side, 0, 0.36) * bell(y, -0.49, 0.17) - 0.004 * bell(side, 0, 0.3) * bell(y, -0.65, 0.06))
+  const pz = z * 0.102 + front * (0.008 * f.brow * bell(y, 0.29, 0.12) - 0.017 * socket + (0.038 + 0.013 * f.chin) * bell(side, 0, 0.35) * bell(y, -0.83, 0.15) + 0.0105 * bell(side, 0, 0.36) * bell(y, -0.49, 0.17) - 0.004 * bell(side, 0, 0.3) * bell(y, -0.65, 0.06))
     - low ** 2 * 0.018 * (z < 0 ? -1 : 0.4) + 0.004 + cheek * 0.0045 * f.cheekbone - hollow * 0.004 + (z > 0 ? noseAt(px, py, f) : 0);
   return { at: [px, py, pz] as V3, front, socket, cheek, hollow };
 }
@@ -882,7 +882,7 @@ function hair(style: number, f: Features): THREE.BufferGeometry[] {
         const lock = (y: number, out: number, wave: number): V3 => [x * (0.09 + out) + z * wave, y, z * (0.094 + out) - 0.018 - x * wave];
         return limb([lock(1.71, 0, 0), lock(1.67, 0.012, 0.008), lock(1.71 - long * 0.75, 0.008, -0.008), lock(1.71 - long, 0.02, 0.004)], [0.02, 0.023, 0.018, 0.005], HAIR, { sides: 6, rings: 7 });
       }),
-      limb([onFace(f, 0, 1.576, 0), onFace(f, 0, 1.559, 0), [0, 1.532, 0.058]], [0.007, 0.0165, 0.006], HAIR, { sides: 7, rings: 5 }),
+      limb([onFace(f, 0, 1.576, 0), onFace(f, 0, 1.559, 0), [0, 1.532, 0.082]], [0.007, 0.0165, 0.006], HAIR, { sides: 7, rings: 5 }),
     ];
     default: return [crop, ...sideburns(0.02), ...moustache(0.062, 0.03)]; // a grand curled moustache
   }
