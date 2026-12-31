@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { wind } from './flags';
-import { buildBanks, buildUndergrowth, buildYards } from './countryside';
+import { buildBanks, buildFences, buildUndergrowth, buildYards } from './countryside';
 import { Land } from './cover';
 import type { FogOfWar } from './fog';
 import { ACROSS, FORWARD, type Building, type Wall } from './battlefields';
@@ -39,7 +39,7 @@ export const sway = (stiffness: string, amount: number) => `
   vec2 lean = vec2(dot(instanceMatrix[0].xz, windDirection), dot(instanceMatrix[2].xz, windDirection));
   transformed.xz += lean * bendBy;`;
 
-export interface Landscape { group: THREE.Group; surface: THREE.Mesh; grass: THREE.Object3D; falling: Falling; ground: Ground; scarred: boolean; lamps: boolean; chimneys: THREE.Vector3[]; built: THREE.Material } // `built` is for what sappers build
+export interface Landscape { group: THREE.Group; surface: THREE.Mesh; grass: THREE.Object3D; falling: Falling; ground: Ground; scarred: boolean; lamps: boolean; chimneys: THREE.Vector3[]; built: THREE.Material; fences: THREE.Mesh[] } // `built` is for what sappers build
 export function buildLandscape(fog: FogOfWar, ground: Ground, lamps: boolean): Landscape {
   setGround(ground);
   const group = new THREE.Group();
@@ -49,9 +49,10 @@ export function buildLandscape(fog: FogOfWar, ground: Ground, lamps: boolean): L
   const { snowy, desert } = ground.spec;
   if (!snowy && !desert) grass.add(buildFlowers(fog, ground, land));
   if (!desert) grass.add(...buildUndergrowth(fog, ground, land), ...buildBanks(fog, ground));
+  const fences = desert ? [] : buildFences(fog, ground, land);
   const falling = snowy ? buildFlakes(new THREE.Color(1, 1, 1), 0.75, CALM_FLAKES) : desert ? buildFlakes(new THREE.Color(0.8, 0.6, 0.36), 0.5, 0) : buildRain();
-  group.add(surface, grass, ...buildTrees(fog, ground), rocks, ...buildFarms(fog, ground, land, lamps), ...buildRiver(fog, ground), falling);
-  return { group, surface, grass, falling, ground, scarred: false, lamps, chimneys: ground.buildings.filter((b) => b.kind === 'house' && b.look % 3 !== 2 && !desert).map(chimneyTop), built: fog.apply(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 }), { color: 'diffuseColor.rgb *= 0.65 + 0.6 * noise(vField.xz * 6.0 + vField.y * 5.0);' }) };
+  group.add(surface, grass, ...buildTrees(fog, ground), rocks, ...buildFarms(fog, ground, lamps), ...buildRiver(fog, ground), ...fences, falling);
+  return { group, surface, grass, fences, falling, ground, scarred: false, lamps, chimneys: ground.buildings.filter((b) => b.kind === 'house' && b.look % 3 !== 2 && !desert).map(chimneyTop), built: fog.apply(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 }), { color: 'diffuseColor.rgb *= 0.65 + 0.6 * noise(vField.xz * 6.0 + vField.y * 5.0);' }) };
 }
 
 /** Digs a crater into the ground, or knocks a hole in a wall. */
@@ -729,7 +730,7 @@ const PANE = 0x1d2329, CHURCH_PANE = 0x20262c;
 const CANDLELIGHT = `
   if (${[PANE, CHURCH_PANE].map((hex) => { const { r, g, b } = new THREE.Color(hex); return `distance(vColor.rgb, vec3(${r.toFixed(5)}, ${g.toFixed(5)}, ${b.toFixed(5)})) < 0.0015`; }).join(' || ')})
     totalEmissiveRadiance += vec3(1.0, 0.36, 0.07) * (0.55 + 0.6 * hash(floor(vField.xz * 0.15))) * (0.94 + 0.06 * sin(windTime * 7.0 + vField.x));`;
-function buildFarms(fog: FogOfWar, ground: Ground, land: Land, lamps: boolean): THREE.Mesh[] {
+function buildFarms(fog: FogOfWar, ground: Ground, lamps: boolean): THREE.Mesh[] {
   if (!ground.buildings.length) return [];
   const parts: THREE.BufferGeometry[] = [], stones: Stone[] = [];
   for (const building of ground.buildings) {
@@ -737,7 +738,7 @@ function buildFarms(fog: FogOfWar, ground: Ground, land: Land, lamps: boolean): 
     for (const part of { house: ground.spec.desert ? mudHouse : house, barn, church, mill, tower, pyramid }[kind](building, ground.openingsOf(building))) parts.push(darkenFoot(part).rotateY(turn).translate(x, groundHeight(x, z), z));
   }
   if (ground.spec.siege) { const { gate } = ground.spec.uneven!; for (const part of gateArch(5.4)) parts.push(part.translate(gate.x, groundHeight(gate.x, gate.z), gate.z)); }
-  if (!ground.spec.desert) parts.push(...buildYards(ground, land));
+  parts.push(...buildYards(ground));
   const random = randomFrom(31);
   let first = parts.reduce((sum, part) => sum + part.attributes.position.count, 0);
   for (const { from, to, earth, rampart } of ground.walls) {

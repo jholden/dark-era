@@ -5,6 +5,7 @@ import { Army, type Blow, type Detail, type Figure } from './army';
 import { blow, turnWind } from './flags';
 import { FogOfWar } from './fog';
 import { Glow } from './glow';
+import { trample } from './countryside';
 import { buildLandscape, drawTrees, groundHeight, letFall, driftFalling, scar, setGround, type Landscape } from './landscape';
 import { lightOf, type Light } from './light';
 import { buildMist } from './mist';
@@ -501,6 +502,7 @@ export class Field {
     driftFalling(falling, new THREE.Vector3(over.x + sin * this.zoom * 0.35, height + this.zoom * 0.25, over.z + cos * this.zoom * 0.35), over.clone().sub(this.wasOver), Math.max(16, this.zoom * 1.3), this.storm.now, pace);
     this.wasOver = over;
     falling.material.uniforms.pixels.value = this.renderer.domElement.height;
+    for (const fences of this.landscape.fences) if (trample(fences, this.living(), pace)) this.landscape.scarred = true;
     if (this.clock > this.nextHearth) {
       this.nextHearth = this.clock + HEARTH_EVERY;
       for (const at of this.landscape.chimneys) if (Math.hypot(at.x - this.focus.x, at.z - this.focus.z) < 25 + this.zoom * 1.3) this.smoke.chimney(at);

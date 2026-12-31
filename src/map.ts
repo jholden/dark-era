@@ -10,6 +10,9 @@ export interface Opening { wall: 0 | 1 | 2 | 3; along: number; floor: 0 | 1 }
 export interface Post extends Point { heading: number; floor: 0 | 1 }
 export const FLOOR_HEIGHT = 2.25;
 const AT_WINDOW = 0.42; // how far behind the outside of the wall he stands
+/** Something that stands beside a building. Nobody can walk through the ones with a size. */
+export interface Prop extends Point { kind: 'woodpile' | 'barrel' | 'well' | 'haystack' | 'cart' | 'loadedCart' | 'graves'; turn: number }
+const PROP_SIZE: Partial<Record<Prop['kind'], [halfWidth: number, halfDepth: number]>> = { well: [0.75, 0.75], haystack: [1.15, 1.15], cart: [1.5, 0.6], loadedCart: [1.5, 0.6] };
 const PALM = 3; // the other kinds are oaks, birches and firs
 const FARM_REACH = 14; // from the middle of a farm to its farthest corner
 const YARD = { halfWidth: 11, halfDepth: 8, gate: 1.7 };
@@ -96,6 +99,7 @@ export class Ground {
   readonly trees: Tree[] = [];
   readonly buildings: Building[] = [];
   readonly walls: Wall[] = [];
+  readonly props: Prop[] = [];
   private readonly hollows: Point[][] = []; // each a line along its bottom
   private readonly roads: Wall[] = []; // only for looks, but no tree stands on one
   private readonly craters = new Map<number, Mark[]>();
@@ -109,7 +113,6 @@ export class Ground {
     for (const farm of spec.farms) this.layOut(farm);
     this.buildings.push(...spec.buildings);
     this.walls.push(...spec.walls);
-    this.blocks.push(...this.buildings, ...this.wallBlocks(), ...this.cliffs());
     if (spec.river) this.runRiver();
     this.layRoads();
     this.washOut();
@@ -126,6 +129,40 @@ export class Ground {
       const keys = new Set([-1, 0, 1].flatMap((dx) => [-1, 0, 1].map((dz) => cellKey(tree.x + dx, tree.z + dz))));
       for (const key of keys) this.trunks.set(key, [...(this.trunks.get(key) ?? []), tree]);
     }
+    if (!spec.desert) this.furnish();
+    this.gatherBlocks();
+  }
+  /** Whether nothing else stands within `room` of this spot. */
+  isRoomFor(p: Point, room: number, own?: Building): boolean {
+    return this.buildings.every((b) => b === own || distance(b, p) > Math.hypot(b.halfWidth, b.halfDepth) + room) && this.toWall(p) > room && this.toRoad(p) > room + 0.8 && this.toRiver(p) > RIVER.half + room + 2 && !this.trees.some((t) => distance(t, p) < room + 0.8);
+  }
+  /** Puts woodpiles, barrels, haystacks, carts and wells beside the houses and barns. */
+  private furnish() {
+    for (const b of this.buildings) {
+      const { kind, look, halfWidth: w, halfDepth: d } = b, end = look % 2 ? 1 : -1;
+      /** So far along the building and out from it, as the building sees it. */
+      const beside = (what: Prop['kind'], across: number, ahead: number, room: number, turn: number) => {
+        const p = this.outOf(b, across, ahead);
+        if (this.isRoomFor(p, room, b)) this.props.push({ ...p, kind: what, turn: b.turn + turn });
+      };
+      if (kind === 'house') {
+        if (look % 3 !== 1) beside('woodpile', end * (w + 0.42), -d * 0.25, 0.8, 0);
+        if (look % 3 !== 0) for (const k of [0, 0.68]) beside('barrel', end * (w * 0.36 + k), d + 0.42, 0.5, 0);
+        if (look % 4 === 1) beside('well', -end * (w + 1.5), 0.3, 1, 0.3);
+      } else if (kind === 'barn') {
+        beside('haystack', end * (w + 1.9), 0.2, 1.5, 0);
+        beside(look % 2 ? 'cart' : 'loadedCart', -end * w * 0.55, d + 1.2, 1.3, end > 0 ? 0.12 : Math.PI + 0.12);
+      } else if (kind === 'church') for (const side of [-1, 1]) beside('graves', w * 0.3, side * (d + 2.1), 2.2, side > 0 ? Math.PI : 0);
+    }
+  }
+  /** The props too big to walk through, and the stone sides of the bridges, which reach a little way onto the banks. */
+  private obstacles(): Block[] {
+    const props = this.props.flatMap(({ kind, x, z, turn }) => { const size = PROP_SIZE[kind]; return size ? [{ x, z, turn, halfWidth: size[0], halfDepth: size[1] }] : []; });
+    const sides = this.reaches.filter((r) => r.kind === 'bridge' && !r.timber).flatMap(({ from, to }) => {
+      const middle = midpoint(from, to), long = distance(from, to), dx = (to.x - from.x) / long, dz = (to.z - from.z) / long, half = RIVER.half + 1.4;
+      return [-1, 1].map((side) => { const off = side * (RIVER.bridge / 2 + 0.12), at = (d: number): Point => ({ x: middle.x + dx * off - dz * d, z: middle.z + dz * off + dx * d }); return blockAlong(at(-half), at(half), 0.2); });
+    });
+    return [...props, ...sides];
   }
 
   /** The same ground before anyone fired a cannon at it, for a battle to wreck. */
@@ -189,7 +226,7 @@ export class Ground {
     this.gatherBlocks();
     if (city) this.openWays(ends);
   }
-  private gatherBlocks() { this.blocks.splice(0, Infinity, ...this.buildings, ...this.wallBlocks(), ...this.cliffs(), ...this.deepWater()); }
+  private gatherBlocks() { this.blocks.splice(0, Infinity, ...this.buildings, ...this.wallBlocks(), ...this.cliffs(), ...this.deepWater(), ...this.obstacles()); }
   /** After the ground has changed so much that the old ways may no longer lead anywhere. They are worked out again when someone needs them. */
   private chartAgain() { this.gatherBlocks(); this.corners = new Map(); }
   private wallBlocks(): Block[] { return this.walls.map(({ from, to, rampart }) => blockAlong(from, to, rampart ? RAMPART.half : WALL_HALF_THICKNESS)); }
@@ -355,7 +392,6 @@ export class Ground {
       s = crossing.at + half;
     }
     deep(s, RIVER_END);
-    this.blocks.push(...this.deepWater());
   }
   private deepWater(): Block[] { return this.reaches.filter((reach) => reach.kind === 'deep').map(({ from, to }) => blockAlong(from, to, RIVER.half)); }
   /** How far `p` is from the middle of the river. */
