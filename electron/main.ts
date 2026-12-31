@@ -4,9 +4,10 @@ import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { networkInterfaces } from 'node:os';
 import { join } from 'node:path';
-import { BrowserWindow, Menu, app, ipcMain, session, shell } from 'electron';
+import { BrowserWindow, Menu, app, ipcMain, session } from 'electron';
 import { autoUpdater } from 'electron-updater';
 import { createGameServer } from '../server/server';
+import { fetchMacUpdate, installMacUpdate } from './mac-update';
 import type { UpdateState } from '../src/updates';
 
 const PREFERRED_PORT = 3000;
@@ -33,26 +34,34 @@ const isInvite = (link: string) => {
 app.commandLine.appendSwitch('ignore-gpu-blocklist');
 app.commandLine.appendSwitch('force_high_performance_gpu');
 
-const MAC_DOWNLOAD = 'https://github.com/jholden/dark-era/releases/latest/download/Dark-Era-mac-universal.dmg'; // always the newest one
-/** Fetches new versions in the background, and tells the menu about it. A new one is installed when the player asks for it, or else when he closes the game. */
+const RELEASES = 'https://github.com/jholden/dark-era/releases/download';
+/** Fetches new versions in the background, and tells the menu about it. A new one is installed when the player asks for it, or else, except on a Mac, when he closes the game. */
 function keepUpToDate(window: BrowserWindow, home: string) {
   if (!app.isPackaged) return;
-  const version = app.getVersion(), mac = process.platform === 'darwin'; // a Mac only lets an app replace itself if it is signed with a paid certificate, so there the player downloads it himself
+  const version = app.getVersion(), mac = process.platform === 'darwin';
   let state: UpdateState = { step: 'checking', version };
   const isHome = () => window.webContents.getURL().startsWith(home); // a friend's page has no say in this
   const tell = (next: UpdateState) => { state = next; if (!window.isDestroyed() && isHome()) window.webContents.send('update', state); };
   const check = () => { tell({ step: 'checking', version }); autoUpdater.checkForUpdates().catch(() => {}); }; // the error handler has already told why
   autoUpdater.autoDownload = !mac;
   autoUpdater.on('update-not-available', () => tell({ step: 'latest', version }));
-  autoUpdater.on('update-available', (info) => tell(mac ? { step: 'download', version, next: info.version } : { step: 'downloading', version, percent: 0 }));
+  const failed = (error: Error) => { console.error('No update:', error.message); tell({ step: 'failed', version }); };
+  autoUpdater.on('update-available', (info) => {
+    tell({ step: 'downloading', version, percent: 0 });
+    if (!mac) return;
+    const [{ url, sha512 }] = info.files;
+    fetchMacUpdate(`${RELEASES}/v${info.version}/${url}`, sha512, (percent) => tell({ step: 'downloading', version, percent })).then(() => tell({ step: 'ready', version, next: info.version }), failed);
+  });
   autoUpdater.on('download-progress', ({ percent }) => tell({ step: 'downloading', version, percent: Math.round(percent) }));
   autoUpdater.on('update-downloaded', (info) => tell({ step: 'ready', version, next: info.version }));
-  autoUpdater.on('error', (error) => { console.error('No update:', error.message); tell({ step: 'failed', version }); });
+  autoUpdater.on('error', failed);
   ipcMain.on('update-watch', () => tell(state));
   ipcMain.on('update-act', () => {
     if (!isHome()) return;
-    if (state.step === 'ready') autoUpdater.quitAndInstall();
-    else if (state.step === 'download') void shell.openExternal(MAC_DOWNLOAD);
+    if (state.step === 'ready') {
+      state = { step: 'checking', version }; // a second click does nothing
+      if (mac) void installMacUpdate(); else autoUpdater.quitAndInstall();
+    }
     else if (state.step === 'latest' || state.step === 'failed') check();
   });
   check();

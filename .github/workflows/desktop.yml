@@ -1,6 +1,6 @@
 name: Release
 # Checks that the code fits together, builds the installers for Linux, Mac and Windows, and puts them on the Releases page.
-# Installed copies on Linux and Windows then update themselves.
+# Installed copies then update themselves.
 on: workflow_dispatch
 permissions:
   contents: write
