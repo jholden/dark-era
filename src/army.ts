@@ -44,6 +44,14 @@ const BITE = poseSlot('bite'), POUR = poseSlot('reload'), RAM_UP = poseSlot('ram
 const STRIKE = poseSlot('strike');
 const KNEEL = poseSlot('kneel'), KNEEL_AIM = poseSlot('kneelAim');
 /** Poses with the musket held out in both hands. On the way there from the shoulder, or back, he takes it across his chest first, so his hands can move along it. */
+/** Three ways of walking, and every man keeps his own: how often he steps and how far, how much he bobs, rocks from side to side and leans forward, and how stiffly his legs swing (1 is loose). */
+const WALKS = [
+  { cadence: 1, reach: 1, bob: 0.035, rock: 0.012, lean: 0, swing: 1 }, // steady
+  { cadence: 0.86, reach: 1.16, bob: 0.055, rock: 0.05, lean: -0.015, swing: 1.15 }, // long, rolling strides
+  { cadence: 1.18, reach: 0.85, bob: 0.02, rock: 0.02, lean: 0.06, swing: 0.6 }, // short, brisk and stiff
+];
+/** Flag bearers and gunners walk steadily, because they have their hands full. */
+const walkOf = ({ id, role }: Recruit) => WALKS[role === 'flag' || role === 'crew' ? 0 : Math.floor(((id * 0.618) % 1) * WALKS.length)];
 const MARCH = poseSlot('march');
 /** How far a man at a wall goes down toward his knee, in each pose. */
 const LEAN: Record<number, number> = { [MARCH]: 0.2, [READY]: 0.35, [AIM]: 0.48 };
@@ -554,7 +562,7 @@ export class Army {
       f.z += dz;
       f.rolled += dx * Math.sin(f.heading) + dz * Math.cos(f.heading);
       f.speed += ((dt > 0 ? Math.hypot(dx, dz) / dt : 0) - f.speed) * Math.min(1, dt * 8);
-      f.stride += (f.speed * dt * 4.3) / f.recruit.height;
+      f.stride += (f.speed * dt * 4.3 * walkOf(f.recruit).cadence) / f.recruit.height;
       const off = f.toHeading - f.heading;
       f.heading += Math.atan2(Math.sin(off), Math.cos(off)) * blend;
     }
@@ -586,7 +594,7 @@ export class Army {
     }
     if (f.flag && f.deadFor === null) this.turnFlag(f, dt);
     const moving = f.deadFor === null && !f.horse ? Math.min(1, f.speed / 1.1) : 0;
-    const swing = Math.sin(f.stride) * moving;
+    const gait = walkOf(f.recruit), step = Math.sin(f.stride), swing = Math.sign(step) * Math.abs(step) ** gait.swing * gait.reach * moving;
     // He holds his aim for a moment after firing, while the kick passes, before he starts to reload.
     f.loading = f.pose === 'reload' && f.kick === 0 ? f.loading + dt : 0;
     const wanted = f.parry > 0 && f.pose !== 'strike' && !f.kneeling ? READY : CREW_WORK[f.pose] ?? (f.kneeling && (f.kick > 0 || f.pose === 'aim') ? KNEEL_AIM : f.kneeling && AT_REST.includes(f.pose) ? KNEEL : f.covering && AT_REST.includes(f.pose) ? AIM
@@ -644,10 +652,11 @@ export class Army {
     let fallen = 0;
     if (f.deadFor === null) {
       const moving = Math.min(1, f.speed / 1.5);
-      position.y += f.horse ? f.horse.motion.rise : Math.abs(Math.cos(f.stride)) * moving * 0.035;
+      position.y += f.horse ? f.horse.motion.rise : Math.abs(Math.cos(f.stride)) * moving * walkOf(f.recruit).bob;
       // A man leans into a run. A horse rocks with the gallop and tilts with the slope.
-      const pitch = f.horse ? f.horse.motion.pitch + f.horse.lean : f.recruit.role === 'gun' ? f.lifted * TRAIL_UP : f.speed * 0.012 + f.bow;
+      const pitch = f.horse ? f.horse.motion.pitch + f.horse.lean : f.recruit.role === 'gun' ? f.lifted * TRAIL_UP : f.speed * 0.012 + f.bow + walkOf(f.recruit).lean * moving;
       turn.multiply(tip.setFromAxisAngle(SIDEWAYS, pitch));
+      if (!f.horse && f.recruit.role !== 'gun') turn.multiply(tip.setFromAxisAngle(FORWARD, Math.sin(f.stride) * walkOf(f.recruit).rock * moving)); // his weight goes from one leg to the other
       scale.setScalar(size);
       if (f.idle > 0 && !f.horse && !f.flag) { // he breathes, and shifts his weight from one leg to the other
         const t = wind.time.value + f.recruit.id * 2.3, calm = Math.min(1, f.idle / IDLE.after);
