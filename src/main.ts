@@ -1,6 +1,8 @@
 import '@fontsource/cinzel/latin-500.css';
 import '@fontsource/cinzel/latin-700.css';
 import '@fontsource/eb-garamond/latin-400.css';
+import '@fontsource/eb-garamond/latin-400-italic.css';
+import '@fontsource/pinyon-script/latin-400.css';
 import { DIFFICULTIES, type Difficulty } from './ai';
 import type { Figure } from './army';
 import { FORMATIONS, type Formation } from './formation';
@@ -19,6 +21,7 @@ import {
   TEST_SLOTS, otherSide, dealFlags, hasEnoughFlags, hasFlagLeft, isBattery, RESERVE_SLOTS, SLOTS, SLOT_TYPES, isMounted, isMusketeer, isValidLoadout, middle, type Command, type Loadout, type Side, type SlotType,
 } from './sim';
 import { chartPicture } from './chart';
+import { Letter, type Writer } from './letter';
 import { LegionCards, WarMap } from './panels';
 import { joinParty, openParty, readCode, type Line } from './party';
 import { readSaved, save } from './saved';
@@ -110,6 +113,7 @@ function receive(text: string) {
     field.clear();
     field.setMap(message.map, message.mapSeed, message.night);
     lastTruce = { left: 0, offer: null, ready: false };
+    letter.clear();
     void loadBattle();
     $<HTMLImageElement>('flag').src = flagPicture(ownNation());
     justStarted = true;
@@ -536,7 +540,9 @@ function showTeam({ commands, winner }: BattleView) {
   else announce(`${teammate} is out of the fight. His army is yours now`, 'bad');
 }
 let lastTruce: BattleView['truce'] = { left: 0, offer: null, ready: false };
-/** Keeps the truce button up to date, and tells you what the enemy answered. */
+const letter = new Letter($('desk'), (agrees) => { if (agrees) offerTruce(); else send({ type: 'command', ids: [], command: { kind: 'refuse' } }); });
+const writer = (of: Side): Writer => { const on = armies.filter((a) => a.side === of); return { name: on.map((a) => a.name).filter(Boolean).join(' and '), nation: on[0].nation }; };
+/** Keeps the truce button up to date, and shows the letters that go back and forth. */
 function showTruce({ truce, countdown, winner, surrendered }: BattleView) {
   const { left, offer, ready } = truce, was = lastTruce;
   lastTruce = truce;
@@ -545,11 +551,11 @@ function showTruce({ truce, countdown, winner, surrendered }: BattleView) {
   truceButton.title = 'Both armies stop fighting for 30 seconds, step apart and catch their breath. The enemy has to agree';
   const text = left > 0 ? `Truce: ${Math.ceil(left)}` : offer === 'theirs' ? 'Accept the truce' : offer === 'yours' ? 'Waiting for an answer' : 'Offer a truce', label = truceButton.querySelector('span')!;
   if (label.textContent !== text) label.textContent = text;
-  if (winner) return;
+  if (winner || surrendered) return letter.clear();
+  if (offer && offer !== was.offer) { const [from, to] = offer === 'yours' ? [side, otherSide(side)] : [otherSide(side), side]; letter.open(writer(from), writer(to), `after ${$('clock').textContent}`, offer === 'yours'); }
+  else if (was.offer && !offer) letter.stamp(left > 0);
   if (left > 0 && was.left === 0) { announce('A truce. Hold your fire', 'sky'); field.sound.horn(); }
   else if (left === 0 && was.left > 0) { announce('The truce is over'); field.sound.horn(); }
-  else if (offer === 'theirs' && was.offer !== 'theirs') announce('The enemy asks for a truce. Press Y to accept', 'sky');
-  else if (was.offer === 'yours' && offer === null && left === 0) announce('The enemy refuses a truce');
 }
 let storming = false;
 /** Says so when the weather turns, and what it means. */

@@ -53,6 +53,7 @@ export function thinksNow(difficulty: Difficulty, tick: number, tickSeconds: num
 }
 
 const CALLS_RESERVES_BELOW = 0.6; // morale
+const READS_FOR = 9; // a truce lapses 12 seconds after it is offered, so he answers after about 3
 const TRUCE_BELOW = { agrees: 0.7, asks: 0.35 }; // morale: a computer that is winning won't stop
 interface Group { id: number; type: UnitType; men: Soldier[]; at: Point; formation: Formation }
 
@@ -75,7 +76,7 @@ export function commandArmy(battle: Battle, side: Side, difficulty: Difficulty =
   if (!seats.length) return;
   const skill = SKILLS[difficulty], { offer, next } = battle.truce, spirit = armyMorale(battle, side);
   if (atTruce(battle)) return; // its men rest
-  if (partner) { /* his friend decides */ } else if (offer && offer.side !== side) giveOrder(battle, side, [], { kind: spirit < TRUCE_BELOW.agrees ? 'truce' : 'refuse' });
+  if (partner) { /* his friend decides */ } else if (offer && offer.side !== side) { if (battle.time > offer.until - READS_FOR) giveOrder(battle, side, [], { kind: spirit < TRUCE_BELOW.agrees ? 'truce' : 'refuse' }); }
   else if (spirit < TRUCE_BELOW.asks && !offer && battle.time >= next) giveOrder(battle, side, [], { kind: 'truce' });
   if (battle.reserves[side].some((legion) => seats.includes(legion.seat)) && spirit < CALLS_RESERVES_BELOW) giveOrder(battle, side, [], { kind: 'reinforce' }, seats);
   const enemies = groups(battle, (s) => s.side !== side && battle.seen[side].has(s.id));
