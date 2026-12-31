@@ -202,7 +202,7 @@ const KINDS: Record<SlotType, { name: string; about: string }> = {
   lancers: { name: 'Lancers', about: '12 spears. Best on the charge' },
   artillery: { name: 'Artillery', about: '2 cannon, 8 crew. Hit hard from far away' },
   mortars: { name: 'Mortars', about: '2 mortars, 8 crew. Shoot over walls, but slow and wild' },
-  sappers: { name: 'Sappers', about: '14 men with axes, hammers and shovels. Dig earth walls, lay bridges and break down walls, but poor fighters. Can build 4 things' },
+  sappers: { name: 'Sappers', about: '8 men with axes, hammers and shovels. Dig earth walls, lay bridges and break down walls, but poor fighters. Can build 4 things' },
   band: { name: 'Band', about: 'Men nearby march and reload faster, and stay brave' },
 };
 const loadout: Loadout = ['infantry', 'infantry', 'riflemen', 'mercenaries', 'sabers', 'lancers', 'artillery', 'band'];

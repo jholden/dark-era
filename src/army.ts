@@ -185,6 +185,12 @@ function tumble(f: Figure, fall: Fall, dt: number) {
     fall.tiltSpeed = fall.tiltSpeed > 1.2 ? -fall.tiltSpeed * 0.2 : 0;
   }
 }
+/** A white flag swings from side to side in a long, flat eight. How far its pole tips, in tilts, and how fast it goes sideways. */
+const WAVING = { sideways: 1.9, forward: 0.7, pace: 3.3, trails: 1.6 }; // `trails` is how much the cloth lags behind its pole, against the wind
+function wavedPole(id: number) {
+  const t = wind.time.value * WAVING.pace * (0.9 + (id % 5) * 0.05) + id * 1.7;
+  return { sideways: Math.sin(t) * WAVING.sideways, forward: Math.sin(t * 2) * WAVING.forward, speed: Math.cos(t) };
+}
 /** How much of each tilt a flag bearer has: a little to one side, and a little forward or back. */
 function tiltOf(id: number, pose: number): number {
   const sideways = Math.sin(id * 12.9898) * 0.75, forward = Math.sin(id * 78.233) * 0.6;
@@ -519,6 +525,7 @@ export class Army {
     white.mesh.visible = true;
     this.setFlying(f.flag, 1);
   }
+  private waves(f: Figure) { return this.yielding !== null && f.deadFor === null && f.flag?.mesh === this.flags.get(WHITE_FLAG.key)?.mesh; }
   private setFlying(flag: NonNullable<Figure['flag']>, amount: number) {
     const attribute = flag.mesh.geometry.getAttribute('flying') as THREE.InstancedBufferAttribute;
     attribute.setX(flag.slot, amount);
@@ -592,6 +599,7 @@ export class Army {
   }
 
   private move(f: Figure, dt: number) {
+    const waves = this.waves(f);
     if (f.deadFor !== null) {
       f.deadFor += dt;
       const done = f.squad.horse ? HORSE_FALL_SECONDS + HORSE_LIES_SECONDS + HORSE_SINKS_SECONDS : 0;
@@ -599,7 +607,7 @@ export class Army {
       if (f.deadFor > Math.max(done, SETTLE_SECONDS) + 0.4 && (!f.runaway || f.runaway.gone)) f.settled = true;
       if (f.fall && f.deadFor < SETTLE_SECONDS) for (let step = 0; step < 3; step++) tumble(f, f.fall, dt / 3);
     } else {
-      if (this.victor && f.recruit.side !== this.victor && f.recruit.role !== 'gun') runHome(f, dt);
+      if (this.victor && f.recruit.side !== this.victor && f.recruit.role !== 'gun' && !(f.flag && this.yielding)) runHome(f, dt); // whoever is to wave a white flag stays where he is
       const blend = f.floor === null ? 1 - Math.exp(-dt * 9) : 1; // nobody sees how a man gets from one window to the next
       const dx = (f.toX - f.x) * blend, dz = (f.toZ - f.z) * blend;
       f.x += dx;
@@ -620,6 +628,7 @@ export class Army {
       f.y += here - horse.dent;
     }
     const cheers = f.deadFor === null && f.recruit.side === this.victor && f.recruit.type !== 'band' && f.recruit.role !== 'gun';
+    const waved = waves ? wavedPole(f.recruit.id) : null;
     const cheer = cheers ? Math.sin(wind.time.value * 6.5 + f.recruit.id * 1.9) : 0; // each man in his own time
     if (cheers && !f.horse) f.y += Math.max(0, cheer) * 0.14;
     f.recoil *= Math.exp(-dt * 2.6);
@@ -664,6 +673,7 @@ export class Army {
         f.weights[i] = 0.5 + 0.5 * Math.sin(wind.time.value * pace + (f.recruit.role === 'drummer' ? 0 : f.recruit.id));
       } else if (cheers) f.weights[i] += ((i === CHEER ? 0.6 + 0.4 * cheer : 0) - f.weights[i]) * blend;
       else if (f.pose === 'dig' && f.deadFor === null && moving < 0.3) f.weights[i] = i === READY ? 1 - blow : i === STRIKE ? blow : f.weights[i] * (1 - blend);
+      else if (waved && (i === READY || i === AIM || i === POUR || i === KICK)) f.weights[i] += (Math.max(0, i === READY ? waved.sideways : i === AIM ? -waved.sideways : i === POUR ? waved.forward : -waved.forward) - f.weights[i]) * blend;
       else if (i === LEFT) f.weights[i] = Math.max(0, swing);
       else if (i === RIGHT) f.weights[i] = Math.max(0, -swing);
       else if (f.kick > 0 && f.deadFor === null && !f.kneeling) f.weights[i] = i === KICK ? kicked * (1 - low) : i === AIM ? (1 - kicked) * (1 - low) : low && i === KNEEL_AIM ? low : 0;
@@ -824,12 +834,13 @@ export class Army {
   /** A flag hangs downwind at rest and streams out behind its bearer when he moves. */
   private turnFlag(f: Figure, dt: number) {
     const moving = Math.min(1, f.speed / 1.6);
-    const x = wind.direction.value.x * (1 - moving) - Math.sin(f.heading) * moving * 1.2;
-    const z = wind.direction.value.y * (1 - moving) - Math.cos(f.heading) * moving * 1.2;
+    const waves = this.waves(f), swept = waves ? wavedPole(f.recruit.id).speed * WAVING.trails : 0;
+    const x = wind.direction.value.x * (1 - moving) - Math.sin(f.heading) * moving * 1.2 - Math.cos(f.heading) * swept;
+    const z = wind.direction.value.y * (1 - moving) - Math.cos(f.heading) * moving * 1.2 + Math.sin(f.heading) * swept;
     const goal = Math.atan2(-z, x);
     if (Number.isNaN(f.flagTurn)) f.flagTurn = goal;
     const off = goal - f.flagTurn;
-    f.flagTurn += Math.atan2(Math.sin(off), Math.cos(off)) * (1 - Math.exp(-dt * 3));
+    f.flagTurn += Math.atan2(Math.sin(off), Math.cos(off)) * (1 - Math.exp(-dt * (waves ? 7 : 3)));
   }
 
   private placeFlag(f: Figure, flag: NonNullable<Figure['flag']>, size: number, fallen: number) {

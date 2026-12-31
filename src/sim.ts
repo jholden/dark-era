@@ -148,7 +148,7 @@ export const STATS = {
   lancers: { men: 12, hp: 2, speed: 6.8, range: 0, minRange: 0, reload: 0, spacing: 2.1, reach: 3.4, strike: 1.5 },
   artillery: { men: 8, hp: 1, speed: 1.9, range: 65, minRange: 0, reload: 6, spacing: 1, reach: 1.5, strike: 1.4 },
   mortars: { men: 8, hp: 1, speed: 1.2, range: 60, minRange: 18, reload: 10, spacing: 1, reach: 1.5, strike: 1.4 },
-  sappers: { men: 14, hp: 1, speed: 2.5, range: 0, minRange: 0, reload: 0, spacing: 1, reach: 1.7, strike: 1.4 },
+  sappers: { men: 8, hp: 1, speed: 2.5, range: 0, minRange: 0, reload: 0, spacing: 1, reach: 1.7, strike: 1.4 },
   band: { men: 8, hp: 1, speed: 2.4, range: 0, minRange: 0, reload: 0, spacing: 1.3, reach: 1.5, strike: 1.4 },
   general: { men: 8, hp: 3, speed: 6.8, range: 0, minRange: 0, reload: 0, spacing: 2.2, reach: 2.4, strike: 1 },
 } satisfies Record<UnitType, object>;
@@ -645,7 +645,7 @@ function lineWalls(battle: Battle, side: Side, men: Soldier[], sentTo?: Point) {
 }
 
 /** Sappers throw up a bank of earth in a few parts next to each other, so far ahead of them, with a ditch in front of it. They also hack holes in walls and bridge rivers. Times are for one man; a full legion shares the work. */
-const SAPPERS = { works: 4, bank: 10, parts: 5, ahead: 3, bankTime: 62, ditch: { ahead: 1.8, radius: 1.35, depth: 0.55 }, reach: 26, wallTime: 170, cityTime: 560, bridgeTime: 430, close: 7 };
+const SAPPERS = { works: 4, bank: 10, parts: 5, ahead: 3, bankTime: 35, ditch: { ahead: 1.8, radius: 1.35, depth: 0.55 }, reach: 26, wallTime: 97, cityTime: 320, bridgeTime: 245, close: 7 };
 const canBuild = (battle: Battle, group: Soldier[]) => battle.regiments.get(group[0].regiment)!.works > 0;
 function digIn(battle: Battle, side: Side, men: Soldier[]) {
   for (const group of byRegiment(men.filter((s) => s.type === 'sappers'))) {
