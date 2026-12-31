@@ -1,5 +1,6 @@
 // Draws the battlefields: rolling or frozen ground, swaying grass, trees, rocks and falling snow.
 import * as THREE from 'three';
+import { buildLawn, leafed, type Lawn } from './lawn';
 import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { wind } from './flags';
 import { buildBanks, buildFences, buildUndergrowth, buildYards } from './countryside';
@@ -39,7 +40,7 @@ export const sway = (stiffness: string, amount: number) => `
   vec2 lean = vec2(dot(instanceMatrix[0].xz, windDirection), dot(instanceMatrix[2].xz, windDirection));
   transformed.xz += lean * bendBy;`;
 
-export interface Landscape { group: THREE.Group; surface: THREE.Mesh; grass: THREE.Object3D; falling: Falling; ground: Ground; scarred: boolean; lamps: boolean; chimneys: THREE.Vector3[]; built: THREE.Material; fences: THREE.Mesh[] } // `built` is for what sappers build
+export interface Landscape { group: THREE.Group; surface: THREE.Mesh; grass: THREE.Object3D; falling: Falling; ground: Ground; scarred: boolean; lamps: boolean; chimneys: THREE.Vector3[]; built: THREE.Material; fences: THREE.Mesh[]; lawn?: Lawn } // `built` is for what sappers build
 export function buildLandscape(fog: FogOfWar, ground: Ground, lamps: boolean): Landscape {
   setGround(ground);
   const group = new THREE.Group();
@@ -55,6 +56,14 @@ export function buildLandscape(fog: FogOfWar, ground: Ground, lamps: boolean): L
   return { group, surface, grass, fences, falling, ground, scarred: false, lamps, chimneys: ground.buildings.filter((b) => b.kind === 'house' && b.look % 3 !== 2 && !desert).map(chimneyTop), built: fog.apply(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 }), { color: 'diffuseColor.rgb *= 0.65 + 0.6 * noise(vField.xz * 6.0 + vField.y * 5.0);' }) };
 }
 
+/** Lets grass and wheat grow around the camera, for the highest graphics. Not much of it does in snow or sand. */
+export function sowLawn(landscape: Landscape, fog: FogOfWar) {
+  const { ground, group, surface } = landscape;
+  if (landscape.lawn || ground.spec.snowy || ground.spec.desert) return;
+  landscape.lawn = buildLawn(fog, ground, surface, GRID.columns, GRID.rows, MAP.halfWidth * 2 + 60, MAP.halfDepth * 2 + 60);
+  group.add(landscape.lawn.mesh);
+}
+
 /** Digs a crater into the ground, or knocks a hole in a wall. */
 export function scar(landscape: Landscape, mark: Mark) {
   const { ground, group, surface, grass } = landscape;
@@ -62,6 +71,7 @@ export function scar(landscape: Landscape, mark: Mark) {
   landscape.scarred = true;
   if (mark.depth) {
     dig(surface.geometry, ground, mark);
+    landscape.lawn?.regrow();
     const away = new THREE.Matrix4().makeScale(0, 0, 0), matrix = new THREE.Matrix4();
     grass.traverse((plants) => {
       if (!(plants instanceof THREE.InstancedMesh)) return;
@@ -169,12 +179,13 @@ const PUDDLES = `
     normal = normalize(mix(normal, normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz), puddle));
   }`;
 const CLIFF_ROCK = 0x77736b;
+const GRID = { columns: 280, rows: 210 };
 function buildSurface(fog: FogOfWar, ground: Ground, land: Land): THREE.Mesh {
-  const { snowy, desert } = ground.spec, columns = 280, rows = 210;
+  const { snowy, desert } = ground.spec, { columns, rows } = GRID;
   const geometry = new THREE.PlaneGeometry(MAP.halfWidth * 2 + 60, MAP.halfDepth * 2 + 60, columns, rows).rotateX(-Math.PI / 2);
   const position = geometry.attributes.position;
   const colors: number[] = [], ice: number[] = [], covers: number[] = [];
-  const [open, patchy, woods] = snowy ? [0xc6d1de, 0xa9b8ca, 0x8f9db0] : desert ? [0xc39d64, 0xb08850, 0x85793f] : [0x66753a, 0x8b8648, 0x4a3f2a];
+  const [open, patchy, woods] = snowy ? [0xc6d1de, 0xa9b8ca, 0x8f9db0] : desert ? [0xc39d64, 0xb08850, 0x85793f] : [0x5f6b3b, 0x827d4b, 0x4a3f2a];
   const meadow = new THREE.Color(open), dry = new THREE.Color(patchy), soil = new THREE.Color(woods), mud = new THREE.Color(0x3b3524), mixed = new THREE.Color(), cliff = new THREE.Color();
   const crest = new THREE.Color(snowy ? 0xe6edf5 : desert ? 0xe2c48c : 0x9a9a55), bare = new THREE.Color(snowy ? 0x75746f : desert ? 0xb08a56 : 0x776145);
   const heights = Array.from({ length: position.count }, (_, i) => ground.bed(position.getX(i), position.getZ(i)));
@@ -220,7 +231,7 @@ function buildSurface(fog: FogOfWar, ground: Ground, land: Land): THREE.Mesh {
     float close = 1.0 - smoothstep(14.0, 60.0, length(vField - cameraPosition));
     float blades = noise(vField.xz * vec2(34.0, 19.0)) * 0.5 + noise(vField.zx * vec2(47.0, 26.0) + vField.xz * 9.0) * 0.5;
     diffuseColor.rgb *= 1.0 + (blades - 0.5) * 0.6 * close;
-    diffuseColor.rgb *= mix(vec3(0.84, 1.04, 0.8), vec3(1.16, 1.02, 0.86), noise(vField.xz * 0.09 + 20.0) * 0.65 + noise(vField.xz * 0.8 + 4.0) * 0.35);
+    diffuseColor.rgb *= mix(vec3(0.86, 1.0, 0.84), vec3(1.12, 1.0, 0.88), noise(vField.xz * 0.09 + 20.0) * 0.65 + noise(vField.xz * 0.8 + 4.0) * 0.35);
     diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.19, 0.145, 0.085), smoothstep(0.62, 0.8, noise(vField.xz * 0.23 + 7.0) * 0.7 + grain * 0.35) * 0.55);`;
   // Wind ripples that bend around each other, and grains that catch the light.
   const ripples = 'sin(p.x * 5.5 + p.y * 2.2 + noise(p * 0.45) * 9.0)';
@@ -488,9 +499,21 @@ export const RAGGED = `
 const PATCH = 60;
 const DISTANT_LEAVES = 650, DISTANT_WOOD = 140;
 /** Swaps every tree for a simpler one, or back. */
-export function drawTrees({ group }: Landscape, detail: 'near' | 'distant') {
-  for (const trees of group.children) if (trees instanceof THREE.InstancedMesh && trees.userData.near) trees.geometry = trees.userData[detail];
+export function drawTrees({ group }: Landscape, detail: 'near' | 'distant' | 'lush') {
+  group.traverse((plants) => {
+    if (!(plants instanceof THREE.InstancedMesh) || !plants.userData.near) return;
+    const { near, distant, lush } = plants.userData as Foliage;
+    plants.geometry = detail === 'lush' && lush ? lush.shape() : detail === 'distant' && distant ? distant : near;
+    if (lush) plants.material = detail === 'lush' ? lush.material : lush.plain;
+  });
 }
+/** The shapes a plant can have. `lush` has leaves of its own, which are only made if somebody wants to see them. */
+export interface Foliage { near: THREE.BufferGeometry; distant?: THREE.BufferGeometry; lush?: { shape(): THREE.BufferGeometry; material: THREE.Material; plain: THREE.Material } }
+export function inLeaf(crown: THREE.BufferGeometry, [count, long, wide, seed]: [number, number, number, number], plain: THREE.Material, material: THREE.Material): Foliage['lush'] {
+  let made: THREE.BufferGeometry | null = null;
+  return { shape: () => (made ??= leafed(crown, count, long, wide, seed)), material, plain };
+}
+const LEAVES: [number, number, number, number][] = [[2600, 0.27, 0.15, 3], [1400, 0.2, 0.12, 5], [1800, 0.4, 0.07, 7]]; // how many an oak, a birch and a fir have, and how long and wide they are
 function buildTrees(fog: FogOfWar, ground: Ground): THREE.InstancedMesh[] {
   const random = randomFrom(11);
   const relief = ground.spec.snowy ? SNOW_CAPS : undefined;
@@ -506,7 +529,11 @@ function buildTrees(fog: FogOfWar, ground: Ground): THREE.InstancedMesh[] {
         // Darker underneath and toward the trunk, like real foliage.
         diffuseColor.rgb *= (0.45 + leafy * 0.95) * smoothstep(-3.0, 6.0, vField.y);`,
     });
-    const shapes = { wood: { near: model.wood, distant: simplified(model.wood, DISTANT_WOOD) }, leaves: { near: model.leaves, distant: simplified(model.leaves, DISTANT_LEAVES) } };
+    const lushMaterial = fog.apply(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8, side: THREE.DoubleSide }), {
+      relief, litFromAbove: true, vertex: sway('max(0.0, position.y - 2.0)', 0.028) + '\n transformed += normal * sin(windTime * 5.0 + dot(position, vec3(9.0, 7.0, 11.0))) * 0.012;', // every leaf trembles a little
+      color: 'diffuseColor.rgb *= (0.7 + 0.45 * noise(vField.xz * 2.0 + vField.y)) * smoothstep(-3.0, 6.0, vField.y);',
+    });
+    const shapes: { wood: Foliage; leaves: Foliage } = { wood: { near: model.wood, distant: simplified(model.wood, DISTANT_WOOD) }, leaves: { near: model.leaves, distant: simplified(model.leaves, DISTANT_LEAVES), lush: LEAVES[kind] && inLeaf(model.leaves, LEAVES[kind], leafMaterial, lushMaterial) } };
     const patches = new Map<string, typeof trees>();
     for (const tree of trees) { const key = `${Math.floor(tree.x / PATCH)} ${Math.floor(tree.z / PATCH)}`; patches.set(key, [...(patches.get(key) ?? []), tree]); }
     return [...patches.values()].flatMap((patch) => {
@@ -801,7 +828,7 @@ function buildRiver(fog: FogOfWar, ground: Ground): THREE.Mesh[] {
   surface.setAttribute('bank', new THREE.Float32BufferAttribute(banks, 1)); // -1 on one bank and 1 on the other
   surface.setIndex(faces);
   const water = new THREE.Mesh(surface, fog.apply(new THREE.MeshStandardMaterial({ color: 0x2c474b, roughness: 0.16, side: THREE.DoubleSide }), {
-    declare: 'attribute float bank; varying float vBank;', vertex: 'vBank = bank;', declareFragment: 'varying float vBank; uniform float windTime;',
+    declare: 'attribute float bank; varying float vBank;', vertex: 'vBank = bank;', declareFragment: 'varying float vBank; uniform float windTime;', mirror: true,
     // Brown and shallow at the edges, dark in the middle, with long streaks drawn out by the current and a little foam along the banks.
     color: `
       float edge = smoothstep(0.35, 0.76, abs(vBank)), down = dot(vField.xz, ${DOWNSTREAM}), over = dot(vField.xz, vec2(${FORWARD.x}, ${FORWARD.z}));

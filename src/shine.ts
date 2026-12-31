@@ -14,7 +14,7 @@ type Uniforms = Record<string, THREE.IUniform>;
 const pass = (fragmentShader: string, uniforms: Uniforms) => new THREE.ShaderMaterial({ vertexShader: VERTEX, fragmentShader: `varying vec2 vAt; uniform sampler2D picture; ${fragmentShader}`, uniforms: { picture: { value: null }, ...uniforms }, depthTest: false, depthWrite: false, blending: THREE.NoBlending });
 
 /** The light of the scene, for the beams and the water. `beams` is how thick they are. */
-export interface Shining { sun: THREE.DirectionalLight; beams: number; sky: THREE.Color; river: boolean }
+export interface Shining { sun: THREE.DirectionalLight; beams: number; sky: THREE.Color }
 
 export class Shine {
   private readonly camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
@@ -56,9 +56,9 @@ export class Shine {
           vec2 at = vAt + vec2(cos(a), sin(a)) * r * texel;
           vec3 to = worldAt(at, texture2D(depths, at).r) - p;
           float d = length(to);
-          shut += max(0.0, dot(normal, to / max(d, 0.001)) - 0.12) * smoothstep(1.7, 0.2, d);
+          shut += max(0.0, dot(normal, to / max(d, 0.001)) - 0.2) * smoothstep(1.7, 0.2, d);
         }
-        open = clamp(1.0 - shut / 12.0 * 2.6, 0.0, 1.0);
+        open = clamp(1.0 - shut / 12.0 * 1.9, 0.0, 1.0);
       }
       gl_FragColor = vec4(light, open, 0.0, 1.0);
     }`,
@@ -85,10 +85,10 @@ export class Shine {
     }`, { stride: { value: new THREE.Vector2() } });
 
   private readonly finish = pass(`${WORLD}
-    uniform sampler2D air; uniform sampler2D glow; uniform vec3 sunColor; uniform vec3 sunWay; uniform vec3 sky; uniform float beams; uniform float river; uniform float time; uniform vec2 drift;
+    uniform sampler2D air; uniform sampler2D glow; uniform vec3 sunColor; uniform vec3 sunWay; uniform vec3 sky; uniform float beams; uniform float time; uniform vec2 drift;
     /** What a mirror on the water would show: whatever stands on the banks, or the sky. */
     vec3 mirrored(vec3 p, vec3 way) {
-      vec3 found = mix(sky, vec3(0.56, 0.72, 0.92), clamp(way.y * 1.3, 0.0, 1.0));
+      vec3 found = mix(sky, vec3(0.55, 0.65, 0.76), clamp(way.y * 1.3, 0.0, 1.0));
       float step = 0.35;
       for (int i = 0; i < 26; i++) {
         p += way * step; step *= 1.13;
@@ -101,16 +101,17 @@ export class Shine {
       return found;
     }
     void main() {
-      vec3 color = texture2D(picture, vAt).rgb;
+      vec4 drawn = texture2D(picture, vAt); vec3 color = drawn.rgb;
       float depth = texture2D(depths, vAt).r;
       vec2 a = texture2D(air, vAt).rg;
       vec3 p = worldAt(vAt, min(depth, 0.99999)), look = normalize(p - eye);
-      if (river > 0.5 && depth < 0.99999 && abs(p.y - ${RIVER.water.toFixed(2)}) < 0.035) {
+      float water = clamp((1.0 - drawn.a) * 2.0, 0.0, 1.0);
+      if (water > 0.05) {
         vec2 q = p.xz - drift * 0.6;
         vec3 up = normalize(vec3(noise(q * 1.7 + time * 0.5) + noise(q * 4.3 - time * 0.8) * 0.5 - 0.75, 9.0, noise(q * 1.7 + 40.0 - time * 0.4) + noise(q * 4.3 + 17.0 + time * 0.7) * 0.5 - 0.75));
         float shy = 0.24 + 0.76 * pow(1.0 - max(0.0, dot(-look, up)), 4.0);
         vec3 way = reflect(look, up); way.y = abs(way.y) + 0.02;
-        color = mix(color * vec3(0.72, 0.86, 0.84), mirrored(p, normalize(way)), shy) + sunColor * pow(max(0.0, dot(normalize(way), sunWay)), 220.0) * 1.4;
+        color = mix(color, mix(color * vec3(0.72, 0.86, 0.84), mirrored(p, normalize(way)), shy) + sunColor * pow(max(0.0, dot(normalize(way), sunWay)), 220.0) * 1.4, water);
         a.g = 1.0;
       }
       // Shade is cooler than sunlight.
@@ -121,14 +122,14 @@ export class Shine {
       color += texture2D(glow, vAt).rgb * 0.42;
       // Deeper shadows, warmer light and fuller colors.
       float bright = dot(color, vec3(0.3, 0.59, 0.11));
-      color = mix(vec3(bright), color, 1.16);
+      color = mix(vec3(bright), color, 1.02);
       color = mix(color, color * color * (3.0 - 2.0 * color), 0.5 * step(bright, 1.0));
-      color *= mix(vec3(0.93, 0.98, 1.09), vec3(1.06, 1.01, 0.92), smoothstep(0.1, 0.75, bright));
+      color *= mix(vec3(0.94, 0.98, 1.07), vec3(1.05, 1.0, 0.94), smoothstep(0.1, 0.75, bright));
       vec2 rim = vAt - 0.5;
       color *= 1.0 - 0.55 * dot(rim, rim);
       color += (hash(gl_FragCoord.xy) - 0.5) / 255.0; // or wide, smooth shades would show steps
       gl_FragColor = vec4(color, 1.0);
-    }`, { ...this.world, air: { value: null }, glow: { value: null }, sunColor: { value: new THREE.Color() }, sunWay: { value: new THREE.Vector3() }, sky: { value: new THREE.Color() }, beams: { value: 1 }, river: { value: 0 }, time: wind.time, drift: wind.drift });
+    }`, { ...this.world, air: { value: null }, glow: { value: null }, sunColor: { value: new THREE.Color() }, sunWay: { value: new THREE.Vector3() }, sky: { value: new THREE.Color() }, beams: { value: 1 }, time: wind.time, drift: wind.drift });
 
   constructor() { this.sheet.frustumCulled = false; }
 
@@ -139,7 +140,7 @@ export class Shine {
   }
 
   /** Draws the scene with everything on. */
-  draw(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.PerspectiveCamera, { sun, beams, sky, river }: Shining) {
+  draw(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.PerspectiveCamera, { sun, beams, sky }: Shining) {
     const size = renderer.getDrawingBufferSize(new THREE.Vector2());
     if (!size.equals(this.size)) {
       this.size.copy(size);
@@ -179,7 +180,6 @@ export class Shine {
     uniforms.sunWay.value.copy(sun.position).sub(sun.target.position).normalize();
     uniforms.sky.value.copy(sky).convertLinearToSRGB();
     uniforms.beams.value = shadows ? beams : 0;
-    uniforms.river.value = Number(river);
     this.run(renderer, finish, this.scene.texture, null);
   }
   private run(renderer: THREE.WebGLRenderer, material: THREE.ShaderMaterial, from: THREE.Texture | null, to: THREE.WebGLRenderTarget | null) {

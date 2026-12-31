@@ -6,7 +6,7 @@ import { blow, turnWind } from './flags';
 import { FogOfWar } from './fog';
 import { Shine } from './shine';
 import { trample } from './countryside';
-import { buildLandscape, drawTrees, groundHeight, letFall, driftFalling, scar, setGround, type Landscape } from './landscape';
+import { buildLandscape, drawTrees, groundHeight, letFall, driftFalling, scar, setGround, sowLawn, type Landscape } from './landscape';
 import { lightOf, type Light } from './light';
 import { buildMist } from './mist';
 import type { MapId } from './battlefields';
@@ -47,7 +47,7 @@ const QUALITY = [
   { sharpness: 0.5, shadows: false, grass: false, shine: false, simple: true, potato: true }, // for computers that can't even manage low
 ];
 export type Graphics = 'auto' | 'high' | 'medium' | 'low' | 'potato';
-const BEAMS = 1; // how thick the sunbeams are on a clear day
+const BEAMS = 1.5; // how thick the sunbeams are on a clear day
 const HEARTH_EVERY = 0.5; // seconds between puffs from a chimney
 const TOO_SLOW = 1 / 32; // seconds per frame
 
@@ -189,15 +189,22 @@ export class Field {
   }
   private applyQuality() {
     const { shadows, shine } = QUALITY[this.quality], sharp = shine ? 4096 : 2048;
+    this.fog.mirrors.value = Number(shine);
     this.sun.castShadow = shadows;
     if (this.sun.shadow.mapSize.x !== sharp) { this.sun.shadow.mapSize.set(sharp, sharp); this.sun.shadow.map?.dispose(); this.sun.shadow.map = null; }
     this.landscape.grass.visible = QUALITY[this.quality].grass;
     this.smoke.thin = this.army.stiff = QUALITY[this.quality].potato;
     this.winter.prints.visible = !QUALITY[this.quality].potato;
     this.treesDrawn = null;
+    this.growLawn();
     this.resize();
   }
 
+  private growLawn() {
+    const { shine } = QUALITY[this.quality];
+    if (shine) sowLawn(this.landscape, this.fog);
+    if (this.landscape.lawn) this.landscape.lawn.mesh.visible = shine;
+  }
   private resize() {
     this.renderer.setPixelRatio(Math.min(devicePixelRatio, QUALITY[this.quality].sharpness));
     this.renderer.setSize(innerWidth, innerHeight, false);
@@ -499,13 +506,14 @@ export class Field {
       this.nextSculpt = time + 0.25;
     }
     const detail = this.detail();
-    if (detail !== this.treesDrawn) { this.treesDrawn = detail; drawTrees(this.landscape, detail === 'lowFar' ? 'distant' : 'near'); }
+    if (detail !== this.treesDrawn) { this.treesDrawn = detail; drawTrees(this.landscape, this.foliage(detail)); }
     this.army.animate(pace, this.scenic ? NOBODY : selected, detail, this.scenic ? null : this.side, this.view.setFromProjectionMatrix(this.sight.multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse)));
     const { falling } = this.landscape, over = new THREE.Vector3(this.focus.x, height, this.focus.z);
     driftFalling(falling, new THREE.Vector3(over.x + sin * this.zoom * 0.35, height + this.zoom * 0.25, over.z + cos * this.zoom * 0.35), over.clone().sub(this.wasOver), Math.max(16, this.zoom * 1.3), this.storm.now, pace);
     this.wasOver = over;
     falling.material.uniforms.pixels.value = this.renderer.domElement.height;
     for (const fences of this.landscape.fences) if (trample(fences, this.living(), pace)) this.landscape.scarred = true;
+    this.landscape.lawn?.follow(this.focus.x, this.focus.z);
     if (this.clock > this.nextHearth) {
       this.nextHearth = this.clock + HEARTH_EVERY;
       for (const at of this.landscape.chimneys) if (Math.hypot(at.x - this.focus.x, at.z - this.focus.z) < 25 + this.zoom * 1.3) this.smoke.chimney(at);
@@ -518,7 +526,7 @@ export class Field {
     this.sound.footsteps(walkers.map((f) => ({ id: f.recruit.id, x: f.x, z: f.z, mounted: isMounted(f.recruit.type), steps: f.horse ? Math.floor(f.horse.motion.cycle * 4) : Math.floor(f.stride / Math.PI) })));
     if (!this.night && !this.ground.spec.snowy && !this.ground.spec.desert && this.storm.now < 0.3) this.sound.birdsong(time);
     this.playBands();
-    if (QUALITY[this.quality].shine) this.shine.draw(this.renderer, this.scene, this.camera, { sun: this.sun, sky: this.background, river: !!this.ground.spec.river, beams: BEAMS * Math.min(1, this.sun.intensity / 3) * (this.scenic ? 0.5 : 1) });
+    if (QUALITY[this.quality].shine) this.shine.draw(this.renderer, this.scene, this.camera, { sun: this.sun, sky: this.background, beams: BEAMS * Math.min(1, this.sun.intensity / 3) * (this.scenic ? 0.5 : 1) });
     else this.renderer.render(this.scene, this.camera);
   }
 
@@ -571,7 +579,7 @@ export class Field {
     this.aimSun();
     this.fog.setHaze(SKETCH.away * 1.5, HAZE);
     this.fog.setVeil(false);
-    drawTrees(this.landscape, 'near');
+    drawTrees(this.landscape, this.foliage('near'));
     this.treesDrawn = null;
     this.army.animate(0, NOBODY, QUALITY[this.quality].simple ? 'lowNear' : 'near', null, this.view.setFromProjectionMatrix(this.sight.multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse)));
     this.renderer.render(this.scene, this.camera);
@@ -589,6 +597,7 @@ export class Field {
     this.aimSun();
   }
 
+  private foliage(detail: Detail) { return detail === 'lowFar' ? 'distant' : QUALITY[this.quality].shine ? 'lush' : 'near'; }
   private treesDrawn: Detail | null = null;
   private readonly view = new THREE.Frustum();
   private readonly sight = new THREE.Matrix4();

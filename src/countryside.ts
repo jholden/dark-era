@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import type { Land } from './cover';
 import type { FogOfWar } from './fog';
-import { RAGGED, SNOW_CAPS, box, groundHeight, leafMass, sway } from './landscape';
+import { type Foliage, RAGGED, SNOW_CAPS, box, groundHeight, inLeaf, leafMass, sway } from './landscape';
 import { MAP, RIVER, distance, randomFrom, type Ground, type Point, type Prop } from './map';
 import { limb, merge, paint, turned } from './shapes';
 
@@ -10,7 +10,7 @@ import { limb, merge, paint, turned } from './shapes';
 interface Spot extends Point { turn: number; size: number; tall: number; color: THREE.Color; sink?: number }
 const PATCH = 60;
 /** Drawn in patches, so those off the screen cost nothing. */
-function plant(geometry: THREE.BufferGeometry, material: THREE.Material, spots: Spot[]): THREE.InstancedMesh[] {
+function plant(geometry: THREE.BufferGeometry, material: THREE.Material, spots: Spot[], lush?: Foliage['lush']): THREE.InstancedMesh[] {
   const patches = new Map<string, Spot[]>(), matrix = new THREE.Matrix4(), turn = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0);
   for (const spot of spots) { const key = `${Math.floor(spot.x / PATCH)} ${Math.floor(spot.z / PATCH)}`; patches.set(key, [...(patches.get(key) ?? []), spot]); }
   return [...patches.values()].map((patch) => {
@@ -19,6 +19,7 @@ function plant(geometry: THREE.BufferGeometry, material: THREE.Material, spots: 
       mesh.setMatrixAt(i, matrix.compose(new THREE.Vector3(x, groundHeight(x, z) - sink, z), turn.setFromAxisAngle(up, a), new THREE.Vector3(size, tall, size)));
       mesh.setColorAt(i, color);
     });
+    if (lush) mesh.userData = { near: geometry, lush } satisfies Foliage;
     mesh.receiveShadow = true; // but they cast none, which would double the work of drawing them
     mesh.computeBoundingSphere();
     return mesh;
@@ -41,6 +42,7 @@ export function buildUndergrowth(fog: FogOfWar, ground: Ground, land: Land): THR
   const leafy = (dark: number) => (snowy ? new THREE.Color().setHSL(0.08 + random() * 0.03, 0.22, dark * 0.75) : new THREE.Color().setHSL(0.17 + random() * 0.11, 0.3, dark + random() * 0.25));
   const wild = (low: number, high: number) => { const size = low + random() * (high - low); return { turn: random() * 6.28, size, tall: size * (0.75 + random() * 0.5) }; };
   const leaves = fog.apply(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.88 }), { relief: RAGGED + (relief ?? ''), vertex: sway('max(0.0, position.y - 0.3)', 0.05), color: 'diffuseColor.rgb *= 0.4 + 1.1 * (noise(vField.xz * 6.0 + vField.y * 4.0) * 0.55 + noise(vField.zy * 13.0 + vField.x * 6.0) * 0.45);' });
+  const lushLeaves = fog.apply(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.82, side: THREE.DoubleSide }), { relief, litFromAbove: true, vertex: sway('max(0.0, position.y - 0.3)', 0.05), color: 'diffuseColor.rgb *= 0.7 + 0.5 * noise(vField.xz * 3.0 + vField.y * 2.0);' });
   const wood = fog.apply(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 }), { relief, color: 'diffuseColor.rgb *= 0.6 + 0.7 * noise(vField.xz * 7.0 + vField.y * 9.0);' });
   const bush = merge([leafMass([0, 0.45, 0], [0.85, 0.7, 0.8], 3, 0x587238, 2), leafMass([0.65, 0.3, 0.3], [0.6, 0.5, 0.6], 8, 0x4c6530, 2), leafMass([-0.45, 0.32, -0.5], [0.65, 0.5, 0.55], 5, 0x647c3e, 2)]);
   const sapling = merge([limb([[0, -0.2, 0], [0.04, 1, 0], [0, 2.1, 0.03]], [0.06, 0.045, 0.02], 0x6a5842, { sides: 5, rings: 4 }), leafMass([0, 1.75, 0], [0.55, 0.75, 0.55], 2, 0x6b8a3c, 2), leafMass([0.18, 2.4, 0.05], [0.36, 0.5, 0.36], 6, 0x7a9846, 2)]);
@@ -49,8 +51,8 @@ export function buildUndergrowth(fog: FogOfWar, ground: Ground, land: Land): THR
   const stump = merge([paint(new THREE.CylinderGeometry(0.3, 0.45, 0.85, 10).translate(0, 0.1, 0), bark), paint(new THREE.CylinderGeometry(0.27, 0.27, 0.03, 10).translate(0, 0.53, 0), cut)]);
   const plain = () => new THREE.Color().setScalar(0.75 + random() * 0.35);
   return [
-    ...plant(bush, leaves, spots(BUSHES, 0.97, 1.17, 1.1, () => ({ ...wild(0.65, 1.5), color: leafy(0.5) }))),
-    ...(snowy ? [] : plant(sapling, leaves, spots(SAPLINGS, 0.96, 1.13, 1.4, () => ({ ...wild(0.7, 1.7), color: leafy(0.6) })))),
+    ...plant(bush, leaves, spots(BUSHES, 0.97, 1.17, 1.1, () => ({ ...wild(0.65, 1.5), color: leafy(0.5) })), inLeaf(bush, [800, 0.17, 0.095, 11], leaves, lushLeaves)),
+    ...(snowy ? [] : plant(sapling, leaves, spots(SAPLINGS, 0.96, 1.13, 1.4, () => ({ ...wild(0.7, 1.7), color: leafy(0.6) })), inLeaf(sapling, [520, 0.14, 0.08, 13], leaves, lushLeaves))),
     ...plant(log, wood, spots(LOGS, 1, 1.4, 1.8, () => ({ ...wild(0.8, 1.3), color: plain() }))),
     ...plant(stump, wood, spots(STUMPS, 0.94, 1.25, 1.2, () => ({ ...wild(0.7, 1.2), color: plain() }))),
   ];

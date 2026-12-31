@@ -57,12 +57,14 @@ export class FogOfWar {
   clarity = 1;
   /** The same for men who carry a torch. */
   torchClarity = 1;
+  /** 1 while water leaves a mark in the picture for its mirror image to be added later. */
+  readonly mirrors = { value: 0 };
   private readonly uniforms = {
     wet: this.wet,
     mistColor: this.mistColor, mapEdge: { value: new THREE.Vector2(MAP.halfWidth, MAP.halfDepth) },
     fogMap: { value: this.texture }, fogSize: { value: new THREE.Vector2(WIDTH, DEPTH) },
     flashes: { value: Array.from({ length: FLASHES }, () => new THREE.Vector4(0, 0, 0, 0)) }, flashing: { value: 0 },
-    veil: { value: 1 }, hazeFrom: { value: 0 }, hazeMost: { value: 0 },
+    veil: { value: 1 }, mirrors: this.mirrors, hazeFrom: { value: 0 }, hazeMost: { value: 0 },
     clouds: { value: new THREE.Vector2(0.54, 0.66) },
     windTime: wind.time, windDirection: wind.direction, windDrift: wind.drift, // clouds drift with the wind too
   };
@@ -146,11 +148,11 @@ export class FogOfWar {
    * Makes a material darken in the fog and under passing clouds. The options add shader code: `vertex` moves points,
    * `color` changes the base color, `relief` runs once the surface direction is known, and `figure` tints and polishes men.
    */
-  apply<T extends THREE.Material>(material: T, extra: { declare?: string; declareFragment?: string; vertex?: string; color?: string; relief?: string; figure?: boolean; litFromAbove?: boolean; uniforms?: Record<string, THREE.IUniform> } = {}): T {
+  apply<T extends THREE.Material>(material: T, extra: { declare?: string; declareFragment?: string; vertex?: string; color?: string; relief?: string; figure?: boolean; litFromAbove?: boolean; mirror?: boolean; uniforms?: Record<string, THREE.IUniform> } = {}): T {
     // Three.js reuses compiled shaders unless told that these differ.
     // A material that already changes its shader, like the waving flags, keeps doing so.
     const earlier = Object.hasOwn(material, 'onBeforeCompile') ? material.onBeforeCompile : null, name = earlier ? material.customProgramCacheKey() : '';
-    material.customProgramCacheKey = () => name + JSON.stringify([extra.vertex, extra.color, extra.relief, extra.figure, extra.litFromAbove]);
+    material.customProgramCacheKey = () => name + JSON.stringify([extra.vertex, extra.color, extra.relief, extra.figure, extra.litFromAbove, extra.mirror]);
     material.onBeforeCompile = (shader, renderer) => {
       earlier?.call(material, shader, renderer);
       const wind = shader.vertexShader.includes('uniform float windTime') ? '' : 'uniform float windTime; uniform vec2 windDirection;';
@@ -180,7 +182,7 @@ export class FogOfWar {
           vField = (modelMatrix * fieldPosition).xyz;`);
       shader.fragmentShader = shader.fragmentShader
         .replace('#include <common>', `#include <common>
-          varying vec3 vField; uniform sampler2D fogMap; uniform vec2 fogSize; uniform float veil; uniform vec2 windDrift; uniform vec3 mistColor; uniform vec2 mapEdge; uniform vec2 clouds; uniform float hazeFrom; uniform float hazeMost; uniform float wet; uniform vec4 flashes[${FLASHES}]; uniform float flashing;
+          varying vec3 vField; uniform sampler2D fogMap; uniform vec2 fogSize; uniform float veil; uniform float mirrors; uniform vec2 windDrift; uniform vec3 mistColor; uniform vec2 mapEdge; uniform vec2 clouds; uniform float hazeFrom; uniform float hazeMost; uniform float wet; uniform vec4 flashes[${FLASHES}]; uniform float flashing;
           ${extra.figure ? 'varying float vShine; varying float vCloth; varying float vSkin; varying float vWear; varying vec3 vBody;' : ''} ${extra.declareFragment ?? ''}
           float bell(float v) { return exp(-v * v); } // pow() of a negative number breaks on some graphics cards
           float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
@@ -210,7 +212,8 @@ export class FogOfWar {
           float beyond = length(max(abs(vField.xz) - mapEdge + 4.0, 0.0));
           beyond += (noise(vField.xz * 0.07 - windDrift * 0.12) - 0.5) * 9.0 * smoothstep(0.0, 6.0, beyond);
           gl_FragColor.rgb = mix(gl_FragColor.rgb, mistColor, hazeMost * (1.0 - exp(-max(length(vField - cameraPosition) - hazeFrom, 0.0) / 55.0)));
-          gl_FragColor.rgb = mix(gl_FragColor.rgb, mistColor, smoothstep(0.0, 23.0, beyond));`);
+          gl_FragColor.rgb = mix(gl_FragColor.rgb, mistColor, smoothstep(0.0, 23.0, beyond));
+          ${extra.mirror ? 'gl_FragColor.a = 1.0 - 0.5 * mirrors * (1.0 - smoothstep(0.0, 8.0, beyond));' : ''}`);
     };
     return material;
   }
