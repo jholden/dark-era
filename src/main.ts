@@ -201,6 +201,7 @@ const KINDS: Record<SlotType, { name: string; about: string }> = {
   lancers: { name: 'Lancers', about: '12 spears. Best on the charge' },
   artillery: { name: 'Artillery', about: '2 cannon, 8 crew. Hit hard from far away' },
   mortars: { name: 'Mortars', about: '2 mortars, 8 crew. Shoot over walls, but slow and wild' },
+  sappers: { name: 'Sappers', about: '14 men with axes, hammers and shovels. Throw up earth walls and break through stone ones, but poor fighters' },
   band: { name: 'Band', about: 'Men nearby march and reload faster, and stay brave' },
 };
 const loadout: Loadout = ['infantry', 'infantry', 'riflemen', 'mercenaries', 'sabers', 'lancers', 'artillery', 'band'];
@@ -441,7 +442,7 @@ const known = (man: Recruit) => nameOf(army.get(man.id) ?? man, nations[side][ma
 const called = (man: Recruit) => known(man).name;
 const from = (man: Recruit) => `${called(man)}, from ${known(man).town}`;
 const jobOf = ({ role, type }: Recruit) => role === 'guard' ? 'bodyguard' : role === 'flag' ? 'flag bearer' : role === 'crew' ? 'gunner'
-  : type === 'riflemen' ? 'rifleman' : type === 'mercenaries' ? 'mercenary' : type === 'sabers' ? 'swordsman' : type === 'lancers' ? 'lancer' : type === 'band' ? 'bandsman' : 'infantryman';
+  : type === 'riflemen' ? 'rifleman' : type === 'mercenaries' ? 'mercenary' : type === 'sabers' ? 'swordsman' : type === 'lancers' ? 'lancer' : type === 'band' ? 'bandsman' : type === 'sappers' ? 'sapper' : 'infantryman';
 /** Your man who has taken down the most enemies. You and the cannon don't count. */
 function bravest(): Recruit | undefined {
   return [...army.values()].filter((man) => man.role !== 'gun' && man.role !== 'leader' && kills.has(man.id)).sort((a, b) => kills.get(b.id)! - kills.get(a.id)!)[0];
@@ -618,6 +619,8 @@ const ACTIONS: { action: Action; key: string; label: string; hint: string }[] = 
   { action: 'skirmish', key: 'K', label: 'Skirmish', hint: 'Spread out: much harder to shoot, but cavalry cuts them down' },
   { action: 'face', key: 'N', label: 'Face enemy', hint: 'Turn toward the nearest enemy you can see, in the same formation' },
   { action: 'wall', key: 'J', label: 'Man the wall', hint: 'Line up along the nearest low walls and rest muskets on top. Better aim, and good cover' },
+  { action: 'dig', key: 'O', label: 'Dig in', hint: 'Sappers throw up an earth wall in front of them, facing the enemy. A full legion takes about 15 seconds' },
+  { action: 'break', key: 'P', label: 'Break wall', hint: 'Sappers hack a hole in the nearest wall. A city wall takes three times as long' },
   { action: 'stop', key: 'X', label: 'Stop', hint: 'Halt and shoulder arms' },
   { action: 'general', key: 'Space', label: 'You', hint: 'Find and select yourself' },
 ];
@@ -656,6 +659,12 @@ function perform(action: Action) {
   if (isFormation(action)) orderSelected({ kind: 'form', formation: action });
   else if (action === 'atWill') orderSelected({ kind: 'atWill', on: !allAtWill(chosen().filter(armed)) });
   else if (action === 'stop' || action === 'face' || action === 'ready' || action === 'aim' || action === 'fire' || action === 'reload' || action === 'charge') orderSelected({ kind: action });
+  else if (action === 'dig' || action === 'break') {
+    const sappers = chosen().filter((f) => f.recruit.type === 'sappers');
+    if (!sappers.length) return;
+    if (action === 'break' && !sappers.some((f) => field.ground.nearestWall(f, WALL_NEAR))) { announce('There is no wall near enough'); return; }
+    orderSelected({ kind: action });
+  }
   else if (action === 'wall') {
     const men = chosen().filter((f) => isMusketeer(f.recruit.type));
     if (!men.some((f) => field.ground.lowWalls(f, WALL_NEAR).length)) { announce(men.length ? 'There is no low wall near enough' : 'Only infantry, riflemen and mercenaries can man a wall'); return; }
@@ -664,7 +673,7 @@ function perform(action: Action) {
   // The men's own guns answer the rest of the drill.
   const canCharge = () => field.seesEnemies(side) && chosen().some((f) => !isBattery(f.recruit.type) && f.recruit.type !== 'band');
   if (action === 'fire' || (action === 'charge' && canCharge())) field.sound.order(action, ownNation());
-  else if (isFormation(action) || action === 'stop' || action === 'face' || action === 'wall') field.sound.order('roll', ownNation());
+  else if (isFormation(action) || action === 'stop' || action === 'face' || action === 'wall' || action === 'dig' || action === 'break') field.sound.order('roll', ownNation());
 }
 
 /** Lists who is selected and lights up the next step of the drill. */
@@ -687,7 +696,7 @@ function showSelection() {
   const count = (test: (f: Figure) => boolean) => men.filter(test).length;
   const parts = [
     [count((f) => f.recruit.role === 'leader'), 'general'], [count((f) => f.recruit.role === 'guard'), 'bodyguards'],
-    [count((f) => f.recruit.type === 'infantry'), 'infantry'], [count((f) => f.recruit.type === 'riflemen'), 'riflemen'], [count((f) => f.recruit.type === 'mercenaries'), 'mercenaries'], [count((f) => isMounted(f.recruit.type) && f.recruit.type !== 'general'), 'cavalry'],
+    [count((f) => f.recruit.type === 'infantry'), 'infantry'], [count((f) => f.recruit.type === 'riflemen'), 'riflemen'], [count((f) => f.recruit.type === 'mercenaries'), 'mercenaries'], [count((f) => f.recruit.type === 'sappers'), 'sappers'], [count((f) => isMounted(f.recruit.type) && f.recruit.type !== 'general'), 'cavalry'],
     [count((f) => isBattery(f.recruit.type) && f.recruit.role !== 'gun'), 'crew'], [count((f) => f.recruit.role === 'gun' && f.recruit.type === 'artillery'), 'cannon'], [count((f) => f.recruit.role === 'gun' && f.recruit.type === 'mortars'), 'mortars'],
     [count((f) => f.recruit.type === 'band'), 'bandsmen'],
   ].filter(([n]) => n).map(([n, name]) => `${n} ${name}`);
@@ -700,6 +709,7 @@ function showSelection() {
   for (const [action, button] of buttons) {
     button.disabled = men.length === 0 && action !== 'general';
     button.classList.toggle('next', action === next);
+    if (action === 'dig' || action === 'break') button.hidden = !men.some((f) => f.recruit.type === 'sappers');
   }
   buttons.get('atWill')!.setAttribute('aria-pressed', String(allAtWill(guns)));
 }

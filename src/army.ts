@@ -51,6 +51,8 @@ const WALKS = [
 ];
 /** Flag bearers and gunners walk steadily, because they have their hands full. */
 const walkOf = ({ id, role }: Recruit) => WALKS[role === 'flag' || role === 'crew' ? 0 : Math.floor(((id * 0.618) % 1) * WALKS.length)];
+/** How far down a sapper's pickaxe is while he works, from 0 to 1: a slow lift and a quick blow, each man in his own time. */
+const digBlow = ({ recruit: { id } }: Figure) => { const t = (wind.time.value * (0.62 + (id % 7) * 0.02) + id * 0.37) % 1; return t < 0.6 ? 1 - THREE.MathUtils.smoothstep(t, 0.1, 0.6) : THREE.MathUtils.smoothstep(t, 0.72, 0.84); };
 const MARCH = poseSlot('march');
 /** How far a man at a wall goes down toward his knee, in each pose. */
 const LEAN: Record<number, number> = { [MARCH]: 0.2, [READY]: 0.35, [AIM]: 0.48 };
@@ -216,11 +218,11 @@ const kindOf = (recruit: Recruit): Kind => (recruit.role === 'gun' ? 'gun' : rec
       : recruit.role === 'drummer' || recruit.role === 'bugler' || recruit.role === 'hornist' || recruit.role === 'trumpeter' ? recruit.role
       : recruit.role === 'leader' || recruit.role === 'guard' ? recruit.role
       : recruit.role === 'flag' ? (isMounted(recruit.type) ? 'cavalryFlag' : 'infantryFlag')
-      : recruit.type === 'sabers' || recruit.type === 'lancers' ? recruit.type : recruit.type === 'mercenaries' ? 'mercenary' : recruit.type === 'riflemen' ? 'rifleman' : 'infantry');
+      : recruit.type === 'sabers' || recruit.type === 'lancers' ? recruit.type : recruit.type === 'mercenaries' ? 'mercenary' : recruit.type === 'riflemen' ? 'rifleman' : recruit.type === 'sappers' ? 'sapper' : 'infantry');
 const lookOf = (kind: Kind, mix: number, type?: UnitType) => (kind === 'gun' ? Number(type === 'mortars') : mix % LOOKS[kind]); // the other look of a gun is a mortar
 /** The figures that make up each kind of regiment. */
 const CASTS: Record<UnitType, Kind[]> = {
-  infantry: ['infantry', 'infantryFlag'], riflemen: ['rifleman', 'infantryFlag'], mercenaries: ['mercenary', 'infantryFlag'], sabers: ['sabers', 'cavalryFlag'], lancers: ['lancers', 'cavalryFlag'],
+  infantry: ['infantry', 'infantryFlag'], riflemen: ['rifleman', 'infantryFlag'], mercenaries: ['mercenary', 'infantryFlag'], sabers: ['sabers', 'cavalryFlag'], lancers: ['lancers', 'cavalryFlag'], sappers: ['sapper', 'infantryFlag'],
   artillery: ['gun', 'crew', 'infantryFlag'], mortars: ['gun', 'crew', 'infantryFlag'], band: [...MUSICIANS, 'infantryFlag'], general: ['leader', 'guard', 'cavalryFlag'],
 };
 /** How finely men are drawn. The last two are for low graphics: close up, and from farther away. */
@@ -623,7 +625,7 @@ export class Army {
     // At a wall he bends his knees until his musket lies on top of it.
     const low = !f.leaning || f.deadFor !== null || f.speed > 0.4 ? 0 : LEAN[pose] ?? 0, lowered = pose === AIM ? KNEEL_AIM : KNEEL;
     const crouch = f.ducking > 0 && musketeer && (pose === READY || pose === AIM) && f.speed < 0.4 ? FLINCH.crouch : 0;
-    const blend = 1 - Math.exp(-dt * (musketeer ? 14 : 9));
+    const blend = 1 - Math.exp(-dt * (musketeer ? 14 : 9)), blow = f.pose === 'dig' ? digBlow(f) : 0;
     for (let i = 0; i < BLENDED; i++) {
       if (f.fall) {
         // Limbs flail on the way down, then come to rest in his own mixture of poses.
@@ -636,6 +638,7 @@ export class Army {
         const pace = f.recruit.role === 'drummer' ? 13 : 2.2;
         f.weights[i] = 0.5 + 0.5 * Math.sin(wind.time.value * pace + (f.recruit.role === 'drummer' ? 0 : f.recruit.id));
       } else if (cheers) f.weights[i] += ((i === CHEER ? 0.6 + 0.4 * cheer : 0) - f.weights[i]) * blend;
+      else if (f.pose === 'dig' && f.deadFor === null && moving < 0.3) f.weights[i] = i === READY ? 1 - blow : i === STRIKE ? blow : f.weights[i] * (1 - blend);
       else if (i === LEFT) f.weights[i] = Math.max(0, swing);
       else if (i === RIGHT) f.weights[i] = Math.max(0, -swing);
       else if (f.kick > 0 && f.deadFor === null && !f.kneeling) f.weights[i] = i === KICK ? kicked * (1 - low) : i === AIM ? (1 - kicked) * (1 - low) : low && i === KNEEL_AIM ? low : 0;
@@ -662,7 +665,7 @@ export class Army {
     turn.setFromAxisAngle(UP, f.heading);
     position.set(f.x, f.y, f.z);
     if (f.recoil > 0.01) { position.x -= Math.sin(f.heading) * f.recoil; position.z -= Math.cos(f.heading) * f.recoil; }
-    if (f.weights[STRIKE] > 0.01 && f.deadFor === null) {
+    if (f.weights[STRIKE] > 0.01 && f.deadFor === null && f.pose !== 'dig') {
       const lunge = f.weights[STRIKE] * (!f.horse ? LUNGE.foot : f.recruit.type === 'lancers' ? LUNGE.lance : LUNGE.saber);
       position.x += Math.sin(f.heading) * lunge; position.z += Math.cos(f.heading) * lunge;
     }

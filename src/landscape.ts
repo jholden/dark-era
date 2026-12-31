@@ -5,7 +5,7 @@ import { wind } from './flags';
 import { buildBanks, buildUndergrowth, buildYards } from './countryside';
 import { Land } from './cover';
 import type { FogOfWar } from './fog';
-import { ACROSS, FORWARD, type Building } from './battlefields';
+import { ACROSS, FORWARD, type Building, type Wall } from './battlefields';
 import { MAP, RAMPART, RIVER, distance, groundOf, randomFrom, type Ground, type Mark } from './map';
 import { simplified } from './simplify';
 import { hoop, limb, merge, paint, turned, type V3 } from './shapes';
@@ -38,7 +38,7 @@ export const sway = (stiffness: string, amount: number) => `
   vec2 lean = vec2(dot(instanceMatrix[0].xz, windDirection), dot(instanceMatrix[2].xz, windDirection));
   transformed.xz += lean * bendBy;`;
 
-export interface Landscape { group: THREE.Group; surface: THREE.Mesh; grass: THREE.Object3D; falling: Falling; ground: Ground; scarred: boolean; lamps: boolean; chimneys: THREE.Vector3[] }
+export interface Landscape { group: THREE.Group; surface: THREE.Mesh; grass: THREE.Object3D; falling: Falling; ground: Ground; scarred: boolean; lamps: boolean; chimneys: THREE.Vector3[]; earth: THREE.Material }
 export function buildLandscape(fog: FogOfWar, ground: Ground, lamps: boolean): Landscape {
   setGround(ground);
   const group = new THREE.Group();
@@ -49,7 +49,7 @@ export function buildLandscape(fog: FogOfWar, ground: Ground, lamps: boolean): L
   grass.add(...buildUndergrowth(fog, ground, land), ...buildBanks(fog, ground));
   const falling = ground.spec.snowy ? buildSnowfall() : buildRain();
   group.add(surface, grass, ...buildTrees(fog, ground), rocks, ...buildFarms(fog, ground, land, lamps), ...buildRiver(fog, ground), falling);
-  return { group, surface, grass, falling, ground, scarred: false, lamps, chimneys: ground.buildings.filter((b) => b.kind === 'house' && b.look % 3 !== 2).map(chimneyTop) };
+  return { group, surface, grass, falling, ground, scarred: false, lamps, chimneys: ground.buildings.filter((b) => b.kind === 'house' && b.look % 3 !== 2).map(chimneyTop), earth: fog.apply(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 }), { color: 'diffuseColor.rgb *= 0.65 + 0.6 * noise(vField.xz * 6.0 + vField.y * 5.0);' }) };
 }
 
 /** Digs a crater into the ground, or knocks a hole in a wall. */
@@ -75,6 +75,7 @@ export function scar(landscape: Landscape, mark: Mark) {
       rocks.instanceMatrix.needsUpdate = true;
     }
   }
+  if (mark.raised) group.add(earthwork(mark.raised, landscape.earth));
   const { breach, cracked } = mark;
   if (breach || cracked) for (const farms of group.children) if (farms instanceof THREE.Mesh && farms.userData.stones) {
     const { stones } = farms.userData, city = ground.breaches.includes(breach!);
@@ -597,6 +598,25 @@ function darkenFoot(part: THREE.BufferGeometry): THREE.BufferGeometry {
   for (let i = 0; i < position.count; i++) if (position.getY(i) < 0.3) color.setXYZ(i, color.getX(i) * 0.5, color.getY(i) * 0.5, color.getZ(i) * 0.52);
   return part;
 }
+/** The heaps that make up a bank of earth. */
+function heaps(from: { x: number; z: number }, to: { x: number; z: number }, random: () => number) {
+  const pieces = Math.max(1, Math.round(distance(from, to) / 0.7));
+  return Array.from({ length: pieces + 1 }, (_, i) => {
+    const t = i / pieces, x = from.x + (to.x - from.x) * t, z = from.z + (to.z - from.z) * t, high = 1.2 + random() * 0.16;
+    const heap = leafMass([0, 0, 0], [1.5, high, 0.85 + random() * 0.12], random() * 9, new THREE.Color(0x5f4a30).multiplyScalar(0.85 + random() * 0.25).getHex(), 2);
+    return { heap: heap.rotateY(Math.atan2(from.z - to.z, to.x - from.x) + (random() - 0.5) * 0.25).translate(x, groundHeight(x, z), z), x, z };
+  });
+}
+/** A bank that sappers have thrown up in the middle of a battle. */
+function earthwork({ from, to }: Wall, material: THREE.Material): THREE.Mesh {
+  const made = heaps(from, to, Math.random), stones: Stone[] = [];
+  let first = 0;
+  for (const { heap, x, z } of made) { stones.push({ x, z, first, count: heap.attributes.position.count }); first += heap.attributes.position.count; }
+  const mesh = new THREE.Mesh(merge(made.map(({ heap }) => heap)), material);
+  mesh.castShadow = mesh.receiveShadow = true;
+  mesh.userData.stones = stones;
+  return mesh;
+}
 /** Houses, barns and the dry stone walls around their yards. */
 const PANE = 0x1d2329, CHURCH_PANE = 0x20262c;
 /** Candlelight behind the window panes, which are known by their color. */
@@ -626,11 +646,8 @@ function buildFarms(fog: FogOfWar, ground: Ground, land: Land, lamps: boolean): 
       continue;
     }
     if (earth) { // a bank of heaped earth, bare on top and steep
-      const length = distance(from, to), pieces = Math.max(1, Math.round(length / 0.7));
-      for (let i = 0; i <= pieces; i++) {
-        const t = i / pieces, x = from.x + (to.x - from.x) * t, z = from.z + (to.z - from.z) * t, high = 1.2 + random() * 0.16;
-        const heap = paint(new THREE.CylinderGeometry(0.3 + random() * 0.08, 1 + random() * 0.15, high + 0.7, 7), new THREE.Color(0x5f4a30).multiplyScalar(0.8 + random() * 0.4).getHex());
-        parts.push(heap.rotateY(random() * 6).translate(x, groundHeight(x, z) + high / 2 - 0.35, z));
+      for (const { heap, x, z } of heaps(from, to, random)) {
+        parts.push(heap);
         stones.push({ x, z, first, count: heap.attributes.position.count });
         first += heap.attributes.position.count;
       }

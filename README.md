@@ -1,6 +1,6 @@
 # Dark Era
 
-A Napoleonic real-time tactics game for Linux, Mac and Windows. You are a general on the field with your army. Lead France, Britain, Prussia, Russia or Austria. Fill eight slots with infantry, riflemen, mercenaries, cavalry, artillery or a band, choose one more legion as reinforcements, then kill the enemy general before he kills you, against the computer or a friend. Up to four can play, 2 against 1 or 2 against 2, with four slots for each general of a pair. If one of a pair falls, his teammate takes over his army.
+A Napoleonic real-time tactics game for Linux, Mac and Windows. You are a general on the field with your army. Lead France, Britain, Prussia, Russia or Austria. Fill eight slots with infantry, riflemen, mercenaries, cavalry, artillery, sappers or a band, choose one more legion as reinforcements, then kill the enemy general before he kills you, against the computer or a friend. Up to four can play, 2 against 1 or 2 against 2, with four slots for each general of a pair. If one of a pair falls, his teammate takes over his army.
 
 ## Run from source
 

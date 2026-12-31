@@ -39,6 +39,7 @@ export function portraits(nation: Nation): Record<SlotType, string> {
     infantry: take([sculptFigure(nation, 'infantry')], [0, 1.35, 0], 3.6),
     riflemen: take([sculptFigure(nation, 'rifleman')], [0, 1.35, 0], 3.6),
     mercenaries: take([sculptFigure(nation, 'mercenary')], [0, 1.35, 0], 3.6),
+    sappers: take([sculptFigure(nation, 'sapper')], [0, 1.35, 0], 3.6),
     sabers: take(mounted('sabers'), [0.15, 1.7, 0], 6.6),
     lancers: take(mounted('lancers'), [0.15, 1.95, 0], 7.4),
     band: take([sculptFigure(nation, 'drummer')], [0, 1.25, 0], 4.2),

@@ -79,7 +79,7 @@ function distanceToLine(p: Point, from: Point, to: Point): number {
 const blockAlong = (from: Point, to: Point, halfDepth: number): Block => ({ ...midpoint(from, to), halfWidth: distance(from, to) / 2, halfDepth, turn: Math.atan2(from.z - to.z, to.x - from.x) });
 
 /** What a cannonball did to the ground: a crater, unless its depth is 0, and perhaps a hole in a wall. */
-export interface Mark extends Point { radius: number; depth: number; breach: Point | null; cracked?: Point } // `cracked`: a hit that a city wall withstood
+export interface Mark extends Point { radius: number; depth: number; breach: Point | null; cracked?: Point; raised?: Wall } // `cracked`: a hit that a city wall withstood; `raised`: a bank of earth that sappers threw up
 
 const CELL = 4;
 const cellKey = (x: number, z: number) => Math.floor(x / CELL) * 1000 + Math.floor(z / CELL);
@@ -146,6 +146,11 @@ export class Ground {
       this.craters.set(key, [...(this.craters.get(key) ?? []), mark]);
     }
     if (mark.cracked) this.hits.push(mark.cracked);
+    if (mark.raised) {
+      this.walls.push(mark.raised);
+      this.blocks.push(blockAlong(mark.raised.from, mark.raised.to, WALL_HALF_THICKNESS));
+      this.corners = new Map(); // the old ways may lead straight through it
+    }
     if (!mark.breach) return;
     const { breach } = mark, city = this.spec.siege && this.toRampart(breach) < 0.5, wide = city ? RAMPART.breach : BREACH;
     const ends: Wall[] = []; // what is left on either side of the hole
@@ -448,6 +453,22 @@ export class Ground {
         return { x: from.x + along.x * t - out.x * LEANING.back, z: from.z + along.z * t - out.z * LEANING.back, heading: Math.atan2(out.x, out.z) };
       });
     }).filter((spot) => distance(spot, p) < reach && !this.trunkAt(spot) && distance(this.outside(spot, 0.48), spot) < 0.05);
+  }
+  /** Whether sappers can throw up a bank of earth from one point to the other. */
+  canRaise(from: Point, to: Point): boolean {
+    return [0, 0.25, 0.5, 0.75, 1].every((t) => {
+      const p = { x: from.x + (to.x - from.x) * t, z: from.z + (to.z - from.z) * t };
+      return Math.abs(p.x) < MAP.halfWidth - 1 && Math.abs(p.z) < MAP.halfDepth - 1 && this.toBuilding(p) > 1.3 && this.toWall(p) > 0.75 && this.toRiver(p) > RIVER.half + 1 && this.iceDepth(p) > 1.05 && !this.trees.some((tree) => distance(tree, p) < 1);
+    });
+  }
+  /** The nearest spot on any wall within `reach`, city walls included. */
+  nearestWall(p: Point, reach: number): (Point & { rampart: boolean }) | null {
+    let best: (Point & { rampart: boolean }) | null = null, nearest = reach;
+    for (const { from, to, rampart } of this.walls) {
+      const dx = to.x - from.x, dz = to.z - from.z, t = Math.max(0.1, Math.min(0.9, ((p.x - from.x) * dx + (p.z - from.z) * dz) / (dx * dx + dz * dz))), at = { x: from.x + dx * t, z: from.z + dz * t }, away = distance(at, p);
+      if (away < nearest) { nearest = away; best = { ...at, rampart: !!rampart }; }
+    }
+    return best;
   }
   /** Whether a man here stands close enough to a low wall, and faces it, to rest his musket on top. */
   isLeaning(p: Point, heading: number): boolean {

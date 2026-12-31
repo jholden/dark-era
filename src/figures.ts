@@ -15,20 +15,20 @@ const isDead = (pose: FigurePose) => (DEATH_POSES as readonly string[]).includes
 type MusketOnly = 'bite' | 'ramUp' | 'ramDown' | 'kneel' | 'kneelAim';
 type PerPose<T> = Record<Exclude<FigurePose, MusketOnly>, T> & Partial<Record<MusketOnly, T>>;
 type Musician = (typeof MUSICIANS)[number];
-export type FigureKind = 'infantry' | 'infantryFlag' | 'rifleman' | 'mercenary' | 'sabers' | 'lancers' | 'cavalryFlag' | 'crew' | 'leader' | 'guard' | Musician;
+export type FigureKind = 'infantry' | 'infantryFlag' | 'rifleman' | 'mercenary' | 'sabers' | 'lancers' | 'cavalryFlag' | 'crew' | 'leader' | 'guard' | 'sapper' | Musician;
 /** How many different looks each kind of man has. */
-export const LOOKS: Record<FigureKind, number> = { infantry: 6, infantryFlag: 1, rifleman: 3, mercenary: 4, sabers: 3, lancers: 3, cavalryFlag: 1, crew: 2, leader: 1, guard: 1, drummer: 1, bugler: 1, hornist: 1, trumpeter: 1 };
+export const LOOKS: Record<FigureKind, number> = { infantry: 6, infantryFlag: 1, rifleman: 3, mercenary: 4, sabers: 3, lancers: 3, cavalryFlag: 1, crew: 2, leader: 1, guard: 1, drummer: 1, bugler: 1, hornist: 1, trumpeter: 1, sapper: 4 };
 export const isRider = (kind: FigureKind) => ['sabers', 'lancers', 'cavalryFlag', 'leader', 'guard'].includes(kind);
 const isMusician = (kind: FigureKind): kind is Musician => (MUSICIANS as readonly string[]).includes(kind);
 
 type Hat = 'shako' | 'bearskin' | 'covered' | 'dragoon' | 'tarleton' | 'czapka' | 'colpack' | 'guardHelmet' | 'bicorne' | 'mitre';
 interface Outfit {
   coat: number; front: number; trim: number; legs: number; boots: number; plume: number; cloth: number; horse: number;
-  hat: Hat; fringed: boolean; armor: number; cape: number; hair: number; belts: number; sidearm: boolean;
+  hat: Hat; fringed: boolean; armor: number; cape: number; hair: number; belts: number; sidearm: boolean; apron: number;
 }
 const DARK = 0x1f1a18, LEATHER = 0xefe9da, WOOD = 0x6a4023, FUR = 0x1a1512;
 const GRENADE_RED = 0xb3262b, GOLD_LACE = 0xd0ac4a;
-const PLAIN = { boots: 0x201d1c, plume: 0xc42a2c, cloth: 0x234a35, horse: 0x5b3820, fringed: false, armor: 0, cape: 0, hair: 0, belts: LEATHER, sidearm: false };
+const PLAIN = { boots: 0x201d1c, plume: 0xc42a2c, cloth: 0x234a35, horse: 0x5b3820, fringed: false, armor: 0, cape: 0, hair: 0, belts: LEATHER, sidearm: false, apron: 0 };
 const FRANCE: Outfit = { ...PLAIN, coat: 0x24386b, front: 0xf0ebdd, trim: GRENADE_RED, legs: 0xf0ebdd, hat: 'shako' };
 const BRITAIN: Outfit = { ...PLAIN, coat: 0xa3262b, front: 0xa3262b, trim: GOLD_LACE, legs: 0x8d9096, plume: 0xf3efe4, cloth: 0x27386e, horse: 0x3f2a1c, hat: 'shako' };
 
@@ -124,6 +124,7 @@ function outfitFor(nation: Nation, kind: FigureKind, look: number): Outfit {
   if (kind === 'leader') return { ...base, ...GENERAL[nation], hair: 0 };
   if (kind === 'guard') return { ...base, ...GUARD[nation] };
   if (isMusician(kind)) return { ...base, ...BANDSMAN, hair: MUSICIANS.indexOf(kind) + 1 };
+  if (kind === 'sapper') return { ...base, hat: look % 2 ? 'covered' : 'bearskin', fringed: true, trim: GRENADE_RED, hair: 1, apron: look % 2 ? 0xd8c8a4 : LEATHER }; // sappers wore their beards long and leather over their coats
   if (kind === 'crew') return { ...base, ...GUNNERS[nation], trim: GRENADE_RED, hat: look ? 'covered' : 'shako', hair: look * 3 + 1 };
   return { ...base, hair: 5 };
 }
@@ -186,6 +187,18 @@ const RAMMER: PerPose<Hold> = (() => {
     bite: onGun(0.2, 1.383, 0.5, { lean: 0.06 }),
     kick: onGun(0.07, 0.56, 0.5, { lean: 0.3, drop: 0.3 }),
     reload: drawn, ramUp: drawn, ramDown: home,
+  };
+})();
+/** Sappers carry their tools over the right shoulder, clear of the epaulette. 'ready' is the top of a swing and 'strike' the bottom, in a fight as in digging. */
+const TOOL: PerPose<Hold> = (() => {
+  const march: Hold = { butt: [-0.215, 1.2, 0.35], along: [-0.05, 0.74, -0.67], right: 0.08, left: [0.255, 0.83, 0.06] };
+  const across: Hold = { butt: [0.2, 0.95, 0.3], along: [-0.55, 0.7, 0.1], right: 0.5, left: 0.08 };
+  return {
+    march, strideLeft: march, strideRight: march, aim: across, reload: across, kick: across,
+    ready: { butt: [0.05, 1.52, 0.4], along: [-0.3, 0.85, -0.12], right: 0.32, left: 0.04 },
+    strike: { butt: [0.05, 0.98, 0.36], along: [-0.1, -0.5, 0.86], right: 0.4, left: 0.05, lean: 0.34 },
+    charge: { ...across, lean: 0.16 }, cheer: { butt: [-0.34, 1.55, 0.2], along: [-0.05, 1, 0.05], right: 0.12, left: [0.36, 1.86, 0.1] },
+    ...limp({ butt: [-0.24, 0.42, 0.14], along: [-0.03, 1, 0] }),
   };
 })();
 /** A flag bearer never drills with a musket, so those poses tip his pole instead: left, right, forward and back. */
@@ -364,6 +377,26 @@ function rammer(hold: Hold): THREE.BufferGeometry[] {
     limb([along(hold, 1.7), along(hold, 1.92)], [0.05, 0.05], 0xd9d3c4, { sides: 8, rings: 3 }),
   ];
 }
+
+/** Each look has a tool of its own: a pickaxe, an axe, a sledgehammer or a shovel. The head stands in the plane of the blow. */
+function sapperTool(hold: Hold, look: number): THREE.BufferGeometry[] {
+  const way = vec(hold.along).normalize(), side = vec([1, 0, 0]).addScaledVector(way, -way.x).normalize(), across = side.clone().cross(way), at = (d: number, out: number): V3 => vec(along(hold, d)).addScaledVector(across, out).toArray() as V3;
+  /** A flat piece of steel, its corners given along the handle and out from it. */
+  const plate = (corners: [number, number][], out: THREE.Vector3, thick: number) => paint(new THREE.ExtrudeGeometry(new THREE.Shape(corners.map(([d, o]) => new THREE.Vector2(d, o))), { depth: thick, bevelEnabled: false }).translate(0, 0, -thick / 2)
+    .applyMatrix4(new THREE.Matrix4().makeBasis(way, out, way.clone().cross(out)).setPosition(...hold.butt)), GUN_STEEL);
+  const metal = (points: [number, number][], radii: number[], flatten = 1) => limb(points.map(([d, out]) => at(d, out)), radii, GUN_STEEL, { sides: 8, rings: 9, flatten });
+  return [
+    limb([along(hold, 0), along(hold, 0.5), along(hold, 0.96)], [0.016, 0.017, 0.02], WOOD, { sides: 7, rings: 4 }),
+    ...[
+      () => [metal([[0.8, -0.32], [0.89, -0.17], [0.92, 0], [0.89, 0.17], [0.8, 0.32]], [0.005, 0.02, 0.03, 0.022, 0.012])],
+      () => [metal([[0.9, 0.05], [0.9, -0.05]], [0.034, 0.03]), plate([[0.93, -0.04], [0.99, -0.2], [0.9, -0.225], [0.77, -0.2], [0.86, -0.04]], across, 0.014)],
+      () => [metal([[0.9, -0.13], [0.9, -0.125], [0.9, 0.125], [0.9, 0.13]], [0.035, 0.056, 0.056, 0.035])],
+      () => [plate([[0.92, -0.09], [0.92, 0.09], [1.12, 0.095], [1.21, 0], [1.12, -0.095]], side, 0.012)],
+    ][look % 4](),
+  ];
+}
+/** The top of a leather apron, up to the chest, and the string around the neck. */
+const bib = (color: number) => [limb([onChest(0, 0.93, 0.012), onChest(0, 1.1, 0.014), onChest(0, 1.27, 0.012)], [0.15, 0.13, 0.1], color, { sides: 10, rings: 6, flatten: 0.12 })];
 
 const TORSO: [number, number][] = [[0.02, 0.87], [0.198, 0.835], [0.195, 0.87], [0.178, 0.95], [0.14, 1.06], [0.155, 1.17], [0.183, 1.3], [0.186, 1.37], [0.15, 1.445], [0.075, 1.49], [0.056, 1.54]];
 const TORSO_DEPTH = 0.74;
@@ -545,7 +578,7 @@ function trunk(u: Outfit, nation: Nation, pack: boolean, streaming: boolean, fea
 function upperBody(u: Outfit, hold: Hold, still: Trunk): THREE.BufferGeometry[] {
   const lean = hold.lean ?? 0;
   const tilt = hold.tilt ?? [0, 0, 0];
-  const torso = still.torso.map((g) => g.clone()), head = still.head.map((g) => g.clone());
+  const torso = [...still.torso.map((g) => g.clone()), ...(u.apron ? bib(u.apron) : [])], head = still.head.map((g) => g.clone());
   for (const g of head) g.translate(...tilt);
   if (hold.twist) for (const g of torso) twistBody(g, hold.twist);
   for (const g of [...torso, ...head]) leanBody(g, lean);
@@ -1126,8 +1159,8 @@ export function sculptFigure(nation: Nation, kind: FigureKind, look = 0, part: P
 export function* sculptInSteps(nation: Nation, kind: FigureKind, look: number, part: Part): Generator<void, THREE.BufferGeometry> {
   const u = outfitFor(nation, kind, look);
   const flag = part === 'bearer' || kind === 'infantryFlag' || kind === 'cavalryFlag', dismounted = part === 'dismounted';
-  const serves = part === 'crewman' || kind === 'crew', pack = kind === 'infantry' && !serves; // his pack would be in the way of the rammer
-  const holds: PerPose<Hold> = kind === 'drummer' ? DRUMSTICKS : kind === 'hornist' ? COILED_HORN : isMusician(kind) ? HORN : flag ? POLE : kind === 'lancers' ? LANCE : isRider(kind) ? SABER : serves ? RAMMER : kind === 'rifleman' ? RIFLE : MUSKET;
+  const serves = part === 'crewman' || kind === 'crew', pack = (kind === 'infantry' || kind === 'sapper') && !serves; // his pack would be in the way of the rammer
+  const holds: PerPose<Hold> = kind === 'drummer' ? DRUMSTICKS : kind === 'hornist' ? COILED_HORN : isMusician(kind) ? HORN : flag ? POLE : kind === 'lancers' ? LANCE : isRider(kind) ? SABER : serves ? RAMMER : kind === 'rifleman' ? RIFLE : kind === 'sapper' ? TOOL : MUSKET;
   // Each kind of soldier starts at a different face, so that the same one seldom wears the same hair twice.
   const features = PEOPLE[(Object.keys(LOOKS).indexOf(kind) + look) % PEOPLE.length];
   const calm = trunk(u, nation, pack, false, features), galloping = u.cape ? trunk(u, nation, pack, true, features) : calm;
@@ -1139,14 +1172,14 @@ export function* sculptInSteps(nation: Nation, kind: FigureKind, look: number, p
       const lips = onFace(features, 0, MOUTH[1], 0.017), closer = lips[2] - MOUTH[2], moved = (hand: number | V3): number | V3 => (typeof hand === 'number' || hand[1] < 1 ? hand : [hand[0], hand[1], hand[2] + closer]);
       hold = { ...hold, butt: lips, left: moved(hold.left), right: moved(hold.right) };
     }
-    const tool = isMusician(kind) ? instrument(kind, hold, nation) : flag ? flagPole(hold, nation) : kind === 'lancers' ? lance(hold) : isRider(kind) ? saber(hold) : serves ? rammer(hold) : musket(hold);
+    const tool = isMusician(kind) ? instrument(kind, hold, nation) : flag ? flagPole(hold, nation) : kind === 'lancers' ? lance(hold) : isRider(kind) ? saber(hold) : serves ? rammer(hold) : kind === 'sapper' ? sapperTool(hold, look) : musket(hold);
     if (hold.slung) for (const g of tool) leanBody(g, hold.lean ?? 0);
     // A man without a pose of his own stands as he does to reload.
     const feet = flag && !isDead(pose) && !pose.startsWith('stride') ? FEET.march : (serves && CREW_FEET[pose]) || (holds[pose] && FEET[pose]) || FEET.reload;
     // Only a charge makes the cape stream: strides are added on top of other poses, so they must not move it.
     const man = [...upperBody(u, hold, pose === 'charge' ? galloping : calm), ...tool];
     if (hold.drop) for (const part of man) part.translate(0, -hold.drop, 0);
-    poses.push(merge([...man, ...(isRider(kind) && !dismounted ? riderLegs(u, pose) : legs(u, feet, hold.drop))]));
+    poses.push(merge([...man, ...(isRider(kind) && !dismounted ? riderLegs(u, pose) : [...legs(u, feet, hold.drop), ...(u.apron ? [pad([0, 0.72, 0.135], [0.33, 0.4, 0.02], u.apron, -0.05)] : [])])]));
     yield;
   }
   return posable(poses);

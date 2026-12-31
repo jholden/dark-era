@@ -7,7 +7,7 @@ import { SMOKE, addSmoke, driftSmoke, type Cloud } from './powder';
 import { MAP, clampToMap, distance, groundOf, lookouts, randomFrom, type Ground, type Point, type Mark } from './map';
 
 export type Side = 'west' | 'east';
-export const SLOT_TYPES = ['infantry', 'riflemen', 'mercenaries', 'sabers', 'lancers', 'artillery', 'mortars', 'band'] as const;
+export const SLOT_TYPES = ['infantry', 'riflemen', 'mercenaries', 'sabers', 'lancers', 'artillery', 'mortars', 'sappers', 'band'] as const;
 export type SlotType = (typeof SLOT_TYPES)[number];
 export type UnitType = SlotType | 'general'; // the general's own party: himself, his bodyguard and his banner
 export const MUSICIANS = ['drummer', 'bugler', 'hornist', 'trumpeter'] as const;
@@ -55,15 +55,18 @@ export interface Soldier extends Point {
   glance: number; // how far he has turned from his front, to look at someone passing
   stumble: number; // seconds left of tripping over his feet and catching up again
   fatigue: number; // from 0 to 1
+  digs: Labor | null; // what a sapper is working on
   bombard: Point | null; // the spot on a city wall that a gun is breaking down
   firedAt: number; // when he last did, because at night the flash gives him away
   heard: { at: number; changes: Partial<Soldier> } | null; // an order that he is about to act on
 }
 
+/** Something sappers build or tear down, shared by everyone who works on it. `left` is how many seconds one man would still need. */
+export interface Labor { at: Point; left: number; mark: Mark }
 export interface Regiment { id: number; side: Side; seat: number; type: UnitType; size: number; morale: number; routing: boolean; calmFor: number; lostFlag: boolean; steady: boolean }
 
 /** Orders that carry no details. */
-export const PLAIN_ORDERS = ['stop', 'face', 'wall', 'ready', 'aim', 'fire', 'reload', 'charge', 'reinforce', 'truce', 'refuse'] as const; // `truce` offers one, or accepts the enemy's
+export const PLAIN_ORDERS = ['stop', 'face', 'wall', 'dig', 'break', 'ready', 'aim', 'fire', 'reload', 'charge', 'reinforce', 'truce', 'refuse'] as const; // `truce` offers one, or accepts the enemy's
 export type Command =
   | { kind: 'move'; x: number; z: number }
   | { kind: 'attack'; regiment: number }
@@ -134,6 +137,7 @@ export const STATS = {
   lancers: { men: 12, hp: 2, speed: 6.8, range: 0, minRange: 0, reload: 0, spacing: 2.1, reach: 3.4, strike: 1.5 },
   artillery: { men: 8, hp: 1, speed: 1.9, range: 65, minRange: 0, reload: 6, spacing: 1, reach: 1.5, strike: 1.4 },
   mortars: { men: 8, hp: 1, speed: 1.2, range: 60, minRange: 18, reload: 10, spacing: 1, reach: 1.5, strike: 1.4 },
+  sappers: { men: 14, hp: 1, speed: 2.5, range: 0, minRange: 0, reload: 0, spacing: 1, reach: 1.7, strike: 1.4 },
   band: { men: 8, hp: 1, speed: 2.4, range: 0, minRange: 0, reload: 0, spacing: 1.3, reach: 1.5, strike: 1.4 },
   general: { men: 8, hp: 3, speed: 6.8, range: 0, minRange: 0, reload: 0, spacing: 2.2, reach: 2.4, strike: 1 },
 } satisfies Record<UnitType, object>;
@@ -165,6 +169,7 @@ const GUN_SPACING = 6;
 const FIRING_ARC = Math.PI / 3; // to each side of straight ahead
 /** Chance to hit at arm's length, and the share of it lost at the longest range. */
 const MARKSMANSHIP: Record<Musketeer, { hit: number; lost: number }> = { infantry: { hit: 0.5, lost: 0.45 }, riflemen: { hit: 0.74, lost: 0.35 }, mercenaries: { hit: 0.55, lost: 0.45 } };
+const PICKAXE = { onFoot: 0.2, mounted: 0.12 }; // sappers are workmen first
 const BAYONET = { infantry: { onFoot: 0.25, mounted: 0.2 }, riflemen: { onFoot: 0.18, mounted: 0.14 }, mercenaries: { onFoot: 0.45, mounted: 0.36 } };
 const FORMATION_SPEED: Record<Formation, number> = { line: 1, column: 1.2, square: 0.45, skirmish: 1.1 };
 const SPREAD_OUT = 0.6; // share of shots that still hit a man in a skirmish line
@@ -236,7 +241,7 @@ export const areValidReserves = (value: unknown, slots = RESERVE_SLOTS): value i
 // --- Setting up
 
 const DEPLOYMENT: { types: SlotType[]; abreast: number; width: number; depth: number }[] = [
-  { types: ['infantry', 'riflemen', 'mercenaries'], abreast: 5, width: 5.6, depth: 8.5 },
+  { types: ['infantry', 'riflemen', 'mercenaries', 'sappers'], abreast: 5, width: 5.6, depth: 8.5 },
   { types: ['sabers', 'lancers'], abreast: 3, width: 10.5, depth: 9.5 },
   { types: ['artillery', 'mortars', 'band'], abreast: 3, width: 13, depth: 5 },
 ];
@@ -317,8 +322,8 @@ function marchIn(battle: Battle, side: Side, slots: Posted[]) {
 }
 
 /** Kinds of troops with flags of their own. Gunners and bandsmen follow the infantry's. */
-export type BannerKind = Exclude<UnitType, 'artillery' | 'mortars' | 'band'>;
-export const bannerKind = (type: UnitType): BannerKind => (type === 'artillery' || type === 'mortars' || type === 'band' ? 'infantry' : type);
+export type BannerKind = Exclude<UnitType, 'artillery' | 'mortars' | 'sappers' | 'band'>;
+export const bannerKind = (type: UnitType): BannerKind => (type === 'artillery' || type === 'mortars' || type === 'sappers' || type === 'band' ? 'infantry' : type);
 
 export function addRegiment(
   battle: Battle, side: Side, type: UnitType, x: number, z: number, heading = side === 'west' ? Math.PI / 2 : -Math.PI / 2,
@@ -341,7 +346,7 @@ export function addRegiment(
     height: role === 'gun' || role === 'crew' ? 1 : // gunners all fit their gun
       0.91 + battle.random() * 0.18,
     pace: role === 'gun' ? 1 : 0.88 + battle.random() * 0.24,
-    hp: role === 'leader' ? LEADER_HP : STATS[type].hp, formation: 'line', rank: 0, bombard: null, goal: null, onward: null, chase: null, attacking: false, charging: false, route: null, arriving: false, through: null, momentum: 0, mans: null, serves: null, task: null,
+    hp: role === 'leader' ? LEADER_HP : STATS[type].hp, formation: 'line', rank: 0, bombard: null, digs: null, goal: null, onward: null, chase: null, attacking: false, charging: false, route: null, arriving: false, through: null, momentum: 0, mans: null, serves: null, task: null,
     drill: 'march', wanted: 'march', stageLeft: 0, fireIn: null, atWill: false,
     loaded: true, reloadLeft: 0, strikeLeft: 0, striking: 0, post: null, glance: 0, stumble: 0, fatigue: 0, firedAt: -Infinity, heard: null,
   }));
@@ -415,6 +420,10 @@ export function command(battle: Battle, side: Side, ids: number[], order: Comman
     faceEnemy(battle, side, men);
   } else if (order.kind === 'wall') {
     lineWalls(battle, side, men);
+  } else if (order.kind === 'dig') {
+    digIn(battle, side, men);
+  } else if (order.kind === 'break') {
+    breakWall(battle, men);
   } else if (order.kind === 'atWill') {
     for (const s of men) if (hasGun(s)) s.atWill = order.on;
   } else if (order.kind !== 'truce' && order.kind !== 'refuse') {
@@ -449,7 +458,7 @@ function marchOn(battle: Battle) {
 }
 
 /** What an order can change about a man. */
-const ORDERED = ['bombard', 'goal', 'onward', 'chase', 'attacking', 'charging', 'through', 'momentum', 'mans', 'serves', 'heading', 'formation', 'rank', 'drill', 'wanted', 'fireIn', 'atWill', 'reloadLeft'] as const;
+const ORDERED = ['bombard', 'digs', 'goal', 'onward', 'chase', 'attacking', 'charging', 'through', 'momentum', 'mans', 'serves', 'heading', 'formation', 'rank', 'drill', 'wanted', 'fireIn', 'atWill', 'reloadLeft'] as const;
 /** Seconds until men act on an order: it spreads outward from the flag, everyone has his own reflexes, and a few are half asleep. */
 const REACTION = { least: 0.05, perMeter: 0.025, farthest: 0.5, reflexes: 0.4, dozing: 0.07, dozes: 0.6 };
 
@@ -542,7 +551,7 @@ const offsetFrom = (target: Point, s: Point, center: Point) => ({ x: target.x + 
 
 function release(men: Soldier[]) {
   for (const s of men) {
-    s.goal = null; s.onward = null; s.bombard = null; s.chase = null; s.attacking = false; s.charging = false; s.through = null; s.momentum = 0; s.mans = null; s.wanted = 'march'; s.drill = 'march'; s.fireIn = null;
+    s.goal = null; s.onward = null; s.bombard = null; s.digs = null; s.chase = null; s.attacking = false; s.charging = false; s.through = null; s.momentum = 0; s.mans = null; s.wanted = 'march'; s.drill = 'march'; s.fireIn = null;
   }
 }
 
@@ -604,6 +613,52 @@ function lineWalls(battle: Battle, side: Side, men: Soldier[]) {
     group.forEach((s, i) => { s.atWill = willing[i]; });
   }
 }
+
+/** Sappers throw up a bank of earth in a few parts next to each other, so far ahead of them, or hack a hole in a wall. Times are for one man; a full legion shares the work. */
+const SAPPERS = { bank: 14, parts: 3, ahead: 3, bankTime: 62, reach: 26, wallTime: 130, cityTime: 420, close: 7 };
+function digIn(battle: Battle, side: Side, men: Soldier[]) {
+  for (const group of byRegiment(men.filter((s) => s.type === 'sappers'))) {
+    const at = middle(group), enemy = nearestSeen(battle, side, at), heading = enemy ? headingTo(at, enemy) : averageHeading(group), right = { x: Math.cos(heading), z: -Math.sin(heading) };
+    const place = (ahead: number, aside: number): Point => ({ x: at.x + Math.sin(heading) * ahead + right.x * aside, z: at.z + Math.cos(heading) * ahead + right.z * aside });
+    const long = SAPPERS.bank / SAPPERS.parts, parts = Array.from({ length: SAPPERS.parts }, (_, i): Labor | null => {
+      const from = place(SAPPERS.ahead, -SAPPERS.bank / 2 + i * long), to = place(SAPPERS.ahead, -SAPPERS.bank / 2 + (i + 1) * long), mid = middle([from, to]);
+      return battle.ground.canRaise(from, to) ? { at: mid, left: SAPPERS.bankTime, mark: { ...mid, radius: 0, depth: 0, breach: null, raised: { from, to, earth: true } } } : null;
+    });
+    if (!parts.some(Boolean)) continue; // no room for a bank here
+    release(group);
+    const workers = group.filter((s) => s.role !== 'flag').sort((a, b) => (a.x - b.x) * right.x + (a.z - b.z) * right.z);
+    workers.forEach((s, i) => {
+      const aside = -SAPPERS.bank / 2 + ((i + 0.5) * SAPPERS.bank) / workers.length;
+      Object.assign(s, { goal: { ...clampToMap(place(SAPPERS.ahead - 1.25, aside)), heading }, formation: 'line', rank: 0, digs: parts[Math.floor(((i + 0.5) * SAPPERS.parts) / workers.length)] } satisfies Partial<Soldier>);
+    });
+    for (const flag of group.filter((s) => s.role === 'flag')) sendTo(flag, place(SAPPERS.ahead - 1.25, 0), heading, { ahead: -FLAG_BEHIND.line, side: 0, turn: 0, rank: 1 }, 'line');
+  }
+}
+function breakWall(battle: Battle, men: Soldier[]) {
+  for (const group of byRegiment(men.filter((s) => s.type === 'sappers'))) {
+    const at = middle(group), wall = battle.ground.nearestWall(at, SAPPERS.reach);
+    if (!wall) continue;
+    const { x, z, rampart } = wall, heading = headingTo(at, wall), off = rampart ? 2.4 : 1.2;
+    const job: Labor = { at: { x, z }, left: rampart ? SAPPERS.cityTime : SAPPERS.wallTime, mark: { x, z, radius: rampart ? 3.6 : 0, depth: rampart ? 0.3 : 0, breach: { x, z } } };
+    release(group);
+    group.filter((s) => s.role !== 'flag').forEach((s, i) => {
+      sendTo(s, wall, heading, { ahead: -off - Math.floor(i / 5) * 1.2, side: ((i % 5) - 2) * 1.05, turn: 0, rank: Math.floor(i / 5) }, 'line');
+      s.digs = job;
+    });
+    for (const flag of group.filter((s) => s.role === 'flag')) sendTo(flag, wall, heading, { ahead: -off - 6, side: 0, turn: 0, rank: 1 }, 'line');
+  }
+}
+/** A sapper who has reached his place swings his pickaxe. Whoever strikes the last blow finishes the work for everyone. */
+function labor(battle: Battle, s: Soldier, job: Labor, dt: number, events: Events) {
+  if (job.left <= 0 || distance(s, job.at) > SAPPERS.close) { s.digs = null; return; }
+  s.post = null;
+  job.left -= dt;
+  if (job.left > 0) return;
+  s.digs = null;
+  battle.ground.scar(job.mark);
+  events.marks.push(job.mark);
+}
+
 /** Whether he rests his musket on a wall. */
 const isLeaning = (battle: Battle, s: Soldier) => isMusketeer(s.type) && s.role === 'soldier' && !s.goal && s.chase === null && battle.ground.isLeaning(s, s.heading);
 
@@ -632,7 +687,7 @@ function march(battle: Battle, men: Soldier[], to: Point) {
 
 function attack(everyone: Soldier[], regiment: number, target: Point) {
   const men = everyone.filter((s) => !carriesFlag(s) || everyone.some((m) => m.regiment === s.regiment && m !== s)); // no flag goes in alone
-  startCharge(men.filter((s) => isMounted(s.type) || s.type === 'mercenaries'), regiment); // with the sword, the lance or the bayonet
+  startCharge(men.filter((s) => isMounted(s.type) || s.type === 'mercenaries' || s.type === 'sappers'), regiment); // with the sword, the lance or the bayonet
   for (const type of ['infantry', 'riflemen', 'artillery', 'mortars'] as const) {
     const group = men.filter((s) => s.type === type);
     if (!group.length) continue;
@@ -894,6 +949,8 @@ export function step(battle: Battle, dt: number): Events {
         s.heading = s.goal.heading;
         s.goal = null;
       }
+    } else if (s.digs) {
+      labor(battle, s, s.digs, dt, events);
     } else {
       standAside(battle, s, dt);
       if (hasGun(s)) workGun(battle, s, dt, woundBy(s), events);
@@ -1164,7 +1221,7 @@ function meleeChance(battle: Battle, s: Soldier, enemy: Soldier): number {
     const exposed = isMusketeer(enemy.type) && enemy.formation === 'skirmish' ? RIDDEN_DOWN : 1;
     return skill * exposed * (isMounted(enemy.type) ? (s.type === 'sabers' ? 0.33 : 0.25) : isBattery(enemy.type) ? 0.8 : 0.45);
   }
-  const skill = BAYONET[isMusketeer(s.type) ? s.type : 'infantry'];
+  const skill = s.type === 'sappers' ? PICKAXE : BAYONET[isMusketeer(s.type) ? s.type : 'infantry'];
   if (isMounted(enemy.type)) return holdsSquare(s) ? 0.55 : skill.mounted;
   return skill.onFoot;
 }
