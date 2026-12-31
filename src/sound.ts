@@ -9,7 +9,8 @@ const GUNSHOTS = {
   musket: { takes: 8, level: 0.6, seconds: 1.5, delay: 0.09 }, rifle: { takes: 4, level: 0.6, seconds: 1.5, delay: 0.09 }, cannon: { takes: 4, level: 1.4, seconds: 3.6, delay: 0 },
 };
 const RAIN_LEVEL = 0.3; // soft enough to stay behind the battle
-const CLASHES = 16, SCRAPES = 4, DRILLS = 6, SHOUTS = 3, CRIES = 12, BIRDS = 6;
+const CLASHES = 16, SCRAPES = 4, DRILLS = 6, SHOUTS = 3, CRIES = 12, YELLS = 10, BIRDS = 6;
+const FEW_MEN = 10, MOST_WALKERS = 12; // up to so many men yell with a voice of their own, and the steps of so many are heard
 /** Each nation's band has its own march, with brass and drums recorded separately. */
 type Stems = Record<'brass' | 'drums', { source: AudioBufferSourceNode; gain: GainNode; pan: StereoPannerNode }>;
 export interface PlayingBand { nation: Nation; x: number; z: number; brass: boolean; drums: boolean }
@@ -24,7 +25,7 @@ export class Sound {
   private readonly bands = new Map<Nation, Stems>();
   private levels = { effects: 0.8, music: 0.6 };
   private voices = 0;
-  private nextStep = 0;
+  private stepped = new Map<number, number>();
   private nextBird = 0;
   muted = false;
   /** Silences the battlefield, for the battles behind the menus. */
@@ -62,7 +63,7 @@ export class Sound {
       ...Array.from({ length: CLASHES }, (_, i) => `clash-${i + 1}`), ...Array.from({ length: SCRAPES }, (_, i) => `scrape-${i + 1}`),
       ...(['ready', 'aim'] as const).flatMap((step) => Array.from({ length: DRILLS }, (_, i) => `${step}-${i + 1}`)),
       ...Object.entries(GUNSHOTS).flatMap(([kind, { takes }]) => Array.from({ length: takes }, (_, i) => `${kind}-${i + 1}`)),
-      ...Array.from({ length: CRIES }, (_, i) => `cry-${i + 1}`), ...Array.from({ length: BIRDS }, (_, i) => `bird-${i + 1}`), 'rain', 'thunder', 'victory', 'cheer', 'horn', 'beat', 'order-roll',
+      ...Array.from({ length: CRIES }, (_, i) => `cry-${i + 1}`), ...Array.from({ length: YELLS }, (_, i) => `yell-${i + 1}`), ...Array.from({ length: BIRDS }, (_, i) => `bird-${i + 1}`), 'rain', 'thunder', 'victory', 'cheer', 'horn', 'beat', 'order-roll',
       ...['charge', ...[...new Set(Object.values(NATIONS).map(({ language }) => language))].flatMap((language) => [`march-${language}`, `fire-${language}`])]
         .flatMap((order) => Array.from({ length: SHOUTS }, (_, i) => `order-${order}-${i + 1}`)),
       ...Object.keys(NATIONS).flatMap((nation) => [`band-${nation}-brass`, `band-${nation}-drums`]),
@@ -294,19 +295,26 @@ export class Sound {
   /** One beat of the countdown. */
   beat() { this.announce('beat', 0.8); }
   /** The shouted order, or the drum, that passes your order to the men. */
-  order(kind: 'march' | 'fire' | 'charge' | 'roll', nation: Nation) {
+  order(kind: 'march' | 'fire' | 'roll', nation: Nation) {
     const take = 1 + Math.floor(Math.random() * SHOUTS);
     if (kind === 'roll') this.announce('order-roll', 0.045);
-    else if (kind === 'charge') this.announce(`order-charge-${take}`, 0.07);
     else if (kind === 'fire') this.announce(`order-fire-${NATIONS[nation].language}-${take}`, 0.065);
     else this.announce(`order-march-${NATIONS[nation].language}-${take}`, 0.045); // you give this one often, so it stays below the others
   }
+  /** Men yell as they charge: one voice for each of a few men, and the roar of a crowd for each legion. */
+  charge(men: number, legions: number) {
+    const some = (count: number, level: number, last: number) => { for (let i = 0; i < count; i++) this.announce(`yell-${1 + Math.floor(Math.random() * YELLS)}`, level * (0.7 + Math.random() * 0.3), i ? Math.random() * last : 0, 0.88 + Math.random() * 0.2); };
+    if (men <= FEW_MEN) return some(men, 0.075 / Math.sqrt(men) ** 0.7, 0.45);
+    for (let i = 0; i < Math.min(3, Math.max(1, legions)); i++) this.announce(`order-charge-${1 + ((i + Math.floor(Math.random() * SHOUTS)) % SHOUTS)}`, 0.07, i * (0.15 + Math.random() * 0.25));
+    some(2, 0.035, 0.6);
+  }
   /** Plays a recording that belongs to no place on the field. */
-  private announce(name: string, level: number, delay = 0) {
+  private announce(name: string, level: number, delay = 0, speed = 1) {
     const recording = this.recordings.get(name);
     if (!this.context || !recording) return; // still loading
     const source = this.context.createBufferSource(), gain = this.context.createGain();
     source.buffer = recording;
+    source.playbackRate.value = speed;
     gain.gain.value = level;
     source.connect(gain).connect(this.effects);
     source.start(this.context.currentTime + delay);
@@ -359,15 +367,15 @@ export class Sound {
     this.nextBird = now + 20 + Math.random() * 10;
   }
 
-  /** Marching feet and hooves. Call every frame with a few men who are moving nearby. */
-  footsteps(now: number, walkers: { x: number; z: number; mounted: boolean }[]) {
-    if (now >= this.nextStep && walkers.length) {
-      this.nextStep = now + (walkers.some((w) => w.mounted) ? 0.13 : 0.24);
-      for (const w of walkers.slice(0, 3)) {
-        const v = this.at(w.x, w.z, w.mounted ? 0.3 : 0.13, 0.12, Math.random() * 0.05);
-        if (!v) return;
-        this.burst(v.out, v.when, w.mounted ? 0.09 : 0.07, 'lowpass', w.mounted ? 520 : 850, 130, 1);
-      }
+  /** One sound for each foot or hoof that comes down near the camera, so a single man sounds like one. `steps` counts how many he has taken. */
+  footsteps(walkers: { id: number; x: number; z: number; mounted: boolean; steps: number }[]) {
+    const near = walkers.map((w) => ({ ...w, away: Math.hypot(w.x - this.ear.x, w.z - this.ear.z) })).sort((a, b) => a.away - b.away).slice(0, MOST_WALKERS), before = this.stepped;
+    this.stepped = new Map(near.map(({ id, steps }) => [id, steps]));
+    for (const { id, x, z, mounted, steps } of near) {
+      if ((before.get(id) ?? steps) === steps) continue;
+      const v = this.at(x, z, mounted ? 0.3 : 0.13, 0.12, Math.random() * 0.03);
+      if (!v) return;
+      this.burst(v.out, v.when, mounted ? 0.09 : 0.07, 'lowpass', (mounted ? 520 : 850) * (0.85 + Math.random() * 0.3), 130, 1);
     }
   }
 }

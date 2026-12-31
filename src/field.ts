@@ -515,7 +515,7 @@ export class Field {
     this.fog.setTorches(this.army.torches.burning);
     this.sound.ear = { ...this.focus, zoom: this.zoom, turned: this.turned };
     const walkers = this.living().filter((f) => f.speed > 1.2 && Math.hypot(f.x - this.focus.x, f.z - this.focus.z) < 40);
-    this.sound.footsteps(time, walkers.map((f) => ({ x: f.x, z: f.z, mounted: isMounted(f.recruit.type) })));
+    this.sound.footsteps(walkers.map((f) => ({ id: f.recruit.id, x: f.x, z: f.z, mounted: isMounted(f.recruit.type), steps: f.horse ? Math.floor(f.horse.motion.cycle * 4) : Math.floor(f.stride / Math.PI) })));
     if (!this.night && !this.ground.spec.snowy && !this.ground.spec.desert && this.storm.now < 0.3) this.sound.birdsong(time);
     this.playBands();
     if (QUALITY[this.quality].shine) this.shine.draw(this.renderer, this.scene, this.camera, { sun: this.sun, sky: this.background, river: !!this.ground.spec.river, beams: BEAMS * Math.min(1, this.sun.intensity / 3) * (this.scenic ? 0.5 : 1) });

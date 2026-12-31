@@ -660,6 +660,11 @@ function findGeneral() {
   showSelection();
 }
 
+/** As many voices as men charge. */
+function soundCharge() {
+  const men = chosen().filter((f) => !isBattery(f.recruit.type) && f.recruit.type !== 'band' && f.recruit.role !== 'flag');
+  field.sound.charge(men.length, new Set(men.map((f) => f.recruit.regiment)).size);
+}
 const HOUSE_NEAR = 26, WALL_CLICK = 1.3;
 const WALL_NEAR = 22; // how close one has to be to be worth an order
 function perform(action: Action) {
@@ -692,7 +697,8 @@ function perform(action: Action) {
   }
   // The men's own guns answer the rest of the drill.
   const canCharge = () => field.seesEnemies(side) && chosen().some((f) => !isBattery(f.recruit.type) && f.recruit.type !== 'band');
-  if (action === 'fire' || (action === 'charge' && canCharge())) field.sound.order(action, ownNation());
+  if (action === 'fire') field.sound.order(action, ownNation());
+  else if (action === 'charge') { if (canCharge()) soundCharge(); }
   else if (isFormation(action) || action === 'stop' || action === 'face' || action === 'wall' || action === 'enter' || action === 'dig' || action === 'break' || action === 'bridge') field.sound.order('roll', ownNation());
 }
 
@@ -762,7 +768,7 @@ canvas.addEventListener('pointerdown', (event) => {
     const target = field.figureAt(event.clientX, event.clientY);
     if (target && target.recruit.side !== side) {
       orderSelected({ kind: 'attack', regiment: target.recruit.regiment });
-      field.sound.order(chosen().some((f) => isMounted(f.recruit.type) || f.recruit.type === 'mercenaries') ? 'charge' : 'march', ownNation());
+      if (chosen().some((f) => isMounted(f.recruit.type) || f.recruit.type === 'mercenaries' || f.recruit.type === 'sappers')) soundCharge(); else field.sound.order('march', ownNation());
     } else if (target && field.obeys(target.recruit) && field.needsCrew(target) && chosen().some(canCrew)) {
       orderSelected({ kind: 'crew', gun: target.recruit.id });
       field.sound.order('march', ownNation());
