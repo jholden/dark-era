@@ -4,7 +4,7 @@ import { DEATH_POSES, FIGURE_POSES, FLAG_HEIGHT, FLAG_TILT, FLAG_TOP, LOOKS, SAD
 import { flagsOf, WHITE_FLAG, flagOf, makeFlagMesh, wind } from './flags';
 import type { FogOfWar } from './fog';
 import { HORSE_WEIGHTS, collapse, ride, type Motion } from './horse';
-import { dentAt, groundHeight, horseRoom, isOpen, selectionRing } from './landscape';
+import { dentAt, floorHeight, groundHeight, horseRoom, isOpen, selectionRing } from './landscape';
 import { MAP } from './map';
 import { POSES, type Nation, type Pose, type Recruit, type Sighting } from './protocol';
 import { withDetail } from './shapes';
@@ -86,6 +86,8 @@ export interface Figure {
   atWill: boolean;
   kneeling: boolean; // in the front rank of a square
   leaning: boolean; // on a wall, with his musket over the top
+  floor: 0 | 1 | null; // of the house he is in
+  unseen: boolean; // away from its windows
   covering: boolean; // in the rank behind it, musket leveled
   visible: boolean;
   weights: Float32Array;
@@ -391,7 +393,7 @@ export class Army {
     }
     this.figures.set(recruit.id, {
       recruit, nation, squad, slot: -1, mix, flag, x: NaN, y: 0, z: 0, heading: 0, toX: 0, toZ: 0, toHeading: 0, pose: 'march',
-      routing: false, atWill: false, kneeling: false, leaning: false, covering: false, visible: false, weights: new Float32Array(BLENDED),
+      routing: false, atWill: false, kneeling: false, leaning: false, floor: null, unseen: false, covering: false, visible: false, weights: new Float32Array(BLENDED),
       horse: squad.horse && { weights: new Float32Array(HORSE_WEIGHTS), motion: { cycle: (recruit.id * 0.37) % 1, rise: 0, pitch: 0 }, dent: 0, lean: 0 }, flagTurn: NaN, stride: recruit.id * 1.7, speed: 0,
       deadFor: null, parry: 0, struck: false, fall: null, horseAt: null, settled: false, recoil: 0, grip: 0, rolled: 0, loading: 0, lifted: 0, kick: 0, ducking: 0, idle: 0, glance: 0, bow: 0, runaway: null,
     });
@@ -435,7 +437,7 @@ export class Army {
     for (const [id, atX, atZ, heading, pose, routing, atWill, duty] of men) {
       const f = this.figures.get(id)!, room = f.horse ? horseRoom({ x: atX, z: atZ }, heading) : 0, x = atX + Math.sin(heading) * room, z = atZ + Math.cos(heading) * room;
       if (Number.isNaN(f.x) || Math.hypot(f.x - x, f.z - z) > 8) { f.x = x; f.z = z; f.heading = heading; }
-      Object.assign(f, { toX: x, toZ: z, toHeading: heading, pose: POSES[pose], routing: routing === 1, atWill: atWill === 1, kneeling: duty === 1, covering: duty === 2, leaning: duty === 3, visible: true });
+      Object.assign(f, { toX: x, toZ: z, toHeading: heading, pose: POSES[pose], routing: routing === 1, atWill: atWill === 1, kneeling: duty === 1, covering: duty === 2, leaning: duty === 3, floor: duty === 5 ? 1 : duty >= 4 ? 0 : null, unseen: duty === 6, visible: true });
     }
   }
 
@@ -529,7 +531,7 @@ export class Army {
     for (const f of this.figures.values()) {
       if (!f.settled) this.move(f, dt);
       const shown = f.visible && !Number.isNaN(f.x) && (!view || inView(view, f));
-      if (this.night && f.visible && carriesTorch(f.recruit) && (f.deadFor ?? 0) < TORCH_DIES) this.torches.burning.push(f);
+      if (this.night && f.visible && !f.unseen && carriesTorch(f.recruit) && (f.deadFor ?? 0) < TORCH_DIES) this.torches.burning.push(f);
       if (shown) { this.assign(f); this.place(f); } else f.flag?.mesh.setMatrixAt(f.flag.slot, NOWHERE);
       if (!shown || !f.visible || f.deadFor !== null) continue;
       const mounted = isMounted(f.recruit.type);
@@ -576,17 +578,17 @@ export class Army {
       if (f.fall && f.deadFor < SETTLE_SECONDS) for (let step = 0; step < 3; step++) tumble(f, f.fall, dt / 3);
     } else {
       if (this.victor && f.recruit.side !== this.victor && f.recruit.role !== 'gun') runHome(f, dt);
-      const blend = 1 - Math.exp(-dt * 9);
+      const blend = f.floor === null ? 1 - Math.exp(-dt * 9) : 1; // nobody sees how a man gets from one window to the next
       const dx = (f.toX - f.x) * blend, dz = (f.toZ - f.z) * blend;
       f.x += dx;
       f.z += dz;
       f.rolled += dx * Math.sin(f.heading) + dz * Math.cos(f.heading);
-      f.speed += ((dt > 0 ? Math.hypot(dx, dz) / dt : 0) - f.speed) * Math.min(1, dt * 8);
+      f.speed = f.floor === null ? f.speed + ((dt > 0 ? Math.hypot(dx, dz) / dt : 0) - f.speed) * Math.min(1, dt * 8) : 0;
       f.stride += (f.speed * dt * 4.3 * walkOf(f.recruit).cadence) / f.recruit.height;
       const off = f.toHeading - f.heading;
       f.heading += Math.atan2(Math.sin(off), Math.cos(off)) * blend;
     }
-    f.y = groundHeight(f.x, f.z);
+    f.y = f.floor === null || f.deadFor !== null ? groundHeight(f.x, f.z) : floorHeight(f, f.floor);
     if (f.horse && f.deadFor === null) {
       // A horse stands on four legs, so it bridges small holes, rides smoothly through larger ones, and at a gallop leaps over them.
       const { horse } = f, fx = Math.sin(f.heading) * 0.9, fz = Math.cos(f.heading) * 0.9, here = dentAt(f.x, f.z);
@@ -699,6 +701,7 @@ export class Army {
       position.set(f.x, f.y + fall.lift + 0.16 * fallen, f.z);
       matrix.compose(position, turn, scale.setScalar(size));
     }
+    if (f.unseen || (f.floor !== null && f.deadFor !== null)) matrix.scale(scale.setScalar(0)); // or something of him would stick out through a wall
     mesh.setMatrixAt(f.slot, matrix);
     f.squad.glances.setX(f.slot, f.glance);
     setPose(mesh, f.slot, f.weights);

@@ -4,6 +4,12 @@ import { ACROSS, FORWARD, MAPS, generate, type Building, type Block, type Farm, 
 
 export interface Point { x: number; z: number }
 export interface Tree extends Point { size: number; kind: number }
+/** A window of a house, as the house sees it: which wall it is in (front, back, right, left), how far along it, and on which floor. */
+export interface Opening { wall: 0 | 1 | 2 | 3; along: number; floor: 0 | 1 }
+/** Where a man stands at a window, and which way he looks out. */
+export interface Post extends Point { heading: number; floor: 0 | 1 }
+export const FLOOR_HEIGHT = 2.25;
+const AT_WINDOW = 0.42; // how far behind the outside of the wall he stands
 const PALM = 3; // the other kinds are oaks, birches and firs
 const FARM_REACH = 14; // from the middle of a farm to its farthest corner
 const YARD = { halfWidth: 11, halfDepth: 8, gate: 1.7 };
@@ -80,7 +86,7 @@ function distanceToLine(p: Point, from: Point, to: Point): number {
 const blockAlong = (from: Point, to: Point, halfDepth: number): Block => ({ ...midpoint(from, to), halfWidth: distance(from, to) / 2, halfDepth, turn: Math.atan2(from.z - to.z, to.x - from.x) });
 
 /** What a cannonball did to the ground: a crater, unless its depth is 0, and perhaps a hole in a wall. */
-export interface Mark extends Point { radius: number; depth: number; breach: Point | null; cracked?: Point; raised?: Wall; bridge?: { from: Point; to: Point }; planks?: Point & { sinks: boolean } } // `cracked`: a hit that a city wall withstood; `raised`: a bank of earth that sappers threw up, with the ditch they dug it from; `bridge`: a stretch of river they bridged; `planks`: a hit on such a bridge
+export interface Mark extends Point { radius: number; depth: number; breach: Point | null; cracked?: Point; raised?: Wall; bridge?: { from: Point; to: Point }; planks?: Point & { sinks: boolean }; battered?: boolean } // `cracked`: a hit that a city wall withstood; `raised`: a bank of earth that sappers threw up, with the ditch they dug it from; `bridge`: a stretch of river they bridged; `planks`: a hit on such a bridge; `battered`: a hit on a house with men in it
 
 const CELL = 4;
 const cellKey = (x: number, z: number) => Math.floor(x / CELL) * 1000 + Math.floor(z / CELL);
@@ -371,6 +377,28 @@ export class Ground {
     return Math.hypot(Math.max(0, Math.abs(across) - b.halfWidth), Math.max(0, Math.abs(along) - b.halfDepth));
   }
 
+  /** The nearest house within `reach` of `p`. */
+  houseNear(p: Point, reach: number): number | null {
+    let best: number | null = null, nearest = reach;
+    this.buildings.forEach((b, i) => { const away = this.toBlock(b, p); if (b.kind === 'house' && away <= nearest) { nearest = away; best = i; } });
+    return best;
+  }
+  openingsOf({ halfWidth: w, look }: Building): Opening[] {
+    const floors = look % 3 === 1 && !this.spec.desert ? ([0, 1] as const) : ([0] as const);
+    return floors.flatMap((floor) => [...([0, 1] as const).flatMap((wall) => [-w * 0.66, w * 0.66, ...(floor ? [0] : [])].map((along) => ({ wall, along, floor }))), { wall: 2 as const, along: 0, floor }, { wall: 3 as const, along: 0, floor }]);
+  }
+  /** Where men can shoot from in a house, one for each of its windows. */
+  postsIn(b: Building): Post[] {
+    return this.openingsOf(b).map(({ wall, along, floor }) => {
+      const d = b.halfDepth - AT_WINDOW, w = b.halfWidth - AT_WINDOW, [across, ahead] = [[along, d], [along, -d], [w, along], [-w, along]][wall];
+      return { ...this.outOf(b, across, ahead), heading: b.turn + [0, Math.PI, Math.PI / 2, -Math.PI / 2][wall], floor };
+    });
+  }
+  /** Just outside the front door. */
+  doorOf(b: Building): Point { return this.outOf(b, 0, b.halfDepth + 0.9); }
+  /** Somewhere in the middle of a house, out of sight. */
+  roomIn(b: Building, share: number): Point { return this.outOf(b, (share * 2 - 1) * Math.max(0.2, b.halfWidth - 1.6), 0); }
+  toHouse(house: number, p: Point): number { return this.toBlock(this.buildings[house], p); }
   /** `p` as seen from a block: across it and along it. */
   private within(b: Block, p: Point): [number, number] {
     const dx = p.x - b.x, dz = p.z - b.z, cos = Math.cos(b.turn), sin = Math.sin(b.turn);
@@ -390,9 +418,9 @@ export class Ground {
     }
     return enter < leave;
   }
-  /** Whether a building stops a shot, or a city wall, unless one of the two stands on its bank. */
+  /** Whether a building stops a shot, unless one of the two is inside it, or a city wall, unless one of the two stands on its bank. */
   isBlocked(from: Point, to: Point) {
-    return this.buildings.some((b) => this.crosses(b, from, to, 0) && !(b.kind === 'tower' && (this.isOnWall(from) || this.isOnWall(to)))) || (this.isWalledOff(from, to) && !this.isOnWall(from) && !this.isOnWall(to));
+    return this.buildings.some((b) => this.crosses(b, from, to, 0) && !(b.kind === 'tower' && (this.isOnWall(from) || this.isOnWall(to))) && this.toBlock(b, from) > 0 && this.toBlock(b, to) > 0) || (this.isWalledOff(from, to) && !this.isOnWall(from) && !this.isOnWall(to));
   }
   /** The nearest spot to `p` outside every building and wall, and out of deep water. */
   outside(p: Point, room: number): Point {

@@ -59,6 +59,7 @@ interface Group { id: number; type: UnitType; men: Soldier[]; at: Point; formati
 /** Gives fresh orders to the whole army. */
 /** Where each computer last saw the enemy, so that it goes there when it loses sight of him. */
 const lastSeen = new WeakMap<Battle, Partial<Record<Side, Point>>>();
+const HOUSES = { near: 14, least: 22, hold: 60, spare: 10 }; // when a legion sends men into a house, and how close the enemy has to be for them to stay
 /** Remembers the enemy's general if he is in sight, or else his largest legion. A place is forgotten once someone has looked there. */
 function remember(battle: Battle, side: Side, enemies: Group[], army: Group[]) {
   const known = lastSeen.get(battle) ?? {};
@@ -78,7 +79,8 @@ export function commandArmy(battle: Battle, side: Side, difficulty: Difficulty =
   else if (spirit < TRUCE_BELOW.asks && !offer && battle.time >= next) giveOrder(battle, side, [], { kind: 'truce' });
   if (battle.reserves[side].some((legion) => seats.includes(legion.seat)) && spirit < CALLS_RESERVES_BELOW) giveOrder(battle, side, [], { kind: 'reinforce' }, seats);
   const enemies = groups(battle, (s) => s.side !== side && battle.seen[side].has(s.id));
-  const all = groups(battle, (s) => s.side === side && seats.includes(s.seat));
+  // Men in a house stay there as long as the enemy is close.
+  const all = groups(battle, (s) => s.side === side && seats.includes(s.seat) && (s.house === null || !enemies.some((e) => distance(e.at, s) < HOUSES.hold)));
   const army = all.filter((g) => g.type !== 'general' && g.type !== 'band');
   remember(battle, side, enemies, army.length ? army : all);
   const infantry = army.filter((g) => isMusketeer(g.type));
@@ -100,6 +102,12 @@ export function commandArmy(battle: Battle, side: Side, difficulty: Difficulty =
     if (group.men.some((s) => s.chase !== null)) continue;
     const cavalryNear = enemies.some((e) => isMounted(e.type) && distance(e.at, group.at) < skill.squareAt);
     const away = target ? distance(target.at, group.at) : Infinity;
+    // On the way to a fight, some men take a house that stands between them and the enemy.
+    const house = target && skill.thinkEvery < 3 && isMusketeer(group.type) && group.men.length >= HOUSES.spare && away > HOUSES.least && away < HOUSES.hold ? battle.ground.houseNear(group.at, HOUSES.near) : null;
+    if (house !== null && !battle.houses.has(house) && !battle.soldiers.some((s) => s.house === house)) {
+      const { x, z } = battle.ground.buildings[house];
+      if (distance(target!.at, { x, z }) > HOUSES.least) { give({ kind: 'enter', x, z }); continue; }
+    }
     const guns = group.men.filter(hasGun);
     if (isMusketeer(group.type) && cavalryNear !== (group.formation === 'square')) {
       give({ kind: 'form', formation: cavalryNear ? 'square' : 'line' });

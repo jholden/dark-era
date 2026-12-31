@@ -625,6 +625,7 @@ const ACTIONS: { action: Action; key: string; label: string; hint: string }[] = 
   { action: 'skirmish', key: 'K', label: 'Skirmish', hint: 'Spread out: much harder to shoot, but cavalry cuts them down' },
   { action: 'face', key: 'N', label: 'Face enemy', hint: 'Turn toward the nearest enemy you can see, in the same formation' },
   { action: 'wall', key: 'J', label: 'Man the wall', hint: 'Line up along the nearest low walls and rest muskets on top. Better aim, and good cover' },
+  { action: 'enter', key: 'U', label: 'Enter house', hint: 'Up to 12 men go into the nearest house and shoot from its windows. The flag bearer stays outside. You can also right-click a house' },
   { action: 'dig', key: 'O', label: 'Dig in', hint: 'Sappers throw up an earth wall in front of them, facing the enemy, with a ditch before it. It takes a full legion about 20 seconds' },
   { action: 'bridge', key: 'I', label: 'Bridge', hint: 'Sappers lay a narrow bridge over the nearest deep water. It takes a full legion about 30 seconds, and two cannonballs bring it down' },
   { action: 'break', key: 'P', label: 'Break wall', hint: 'Sappers hack a hole in the nearest wall. A city wall takes much longer' },
@@ -659,6 +660,7 @@ function findGeneral() {
   showSelection();
 }
 
+const HOUSE_NEAR = 26;
 const WALL_NEAR = 22; // how close one has to be to be worth an order
 function perform(action: Action) {
   if (action === 'general') return findGeneral();
@@ -666,6 +668,14 @@ function perform(action: Action) {
   if (isFormation(action)) orderSelected({ kind: 'form', formation: action });
   else if (action === 'atWill') orderSelected({ kind: 'atWill', on: !allAtWill(chosen().filter(armed)) });
   else if (action === 'stop' || action === 'face' || action === 'ready' || action === 'aim' || action === 'fire' || action === 'reload' || action === 'charge') orderSelected({ kind: action });
+  else if (action === 'enter') {
+    const men = chosen().filter(canCrew);
+    if (!men.length) return;
+    const middle = { x: men.reduce((sum, f) => sum + f.x, 0) / men.length, z: men.reduce((sum, f) => sum + f.z, 0) / men.length }, house = field.ground.houseNear(middle, HOUSE_NEAR);
+    if (house === null) { announce('There is no house near enough'); return; }
+    const { x, z } = field.ground.buildings[house];
+    orderSelected({ kind: 'enter', x, z });
+  }
   else if (action === 'dig' || action === 'break' || action === 'bridge') {
     const sappers = chosen().filter((f) => f.recruit.type === 'sappers');
     if (!sappers.length) return;
@@ -683,7 +693,7 @@ function perform(action: Action) {
   // The men's own guns answer the rest of the drill.
   const canCharge = () => field.seesEnemies(side) && chosen().some((f) => !isBattery(f.recruit.type) && f.recruit.type !== 'band');
   if (action === 'fire' || (action === 'charge' && canCharge())) field.sound.order(action, ownNation());
-  else if (isFormation(action) || action === 'stop' || action === 'face' || action === 'wall' || action === 'dig' || action === 'break' || action === 'bridge') field.sound.order('roll', ownNation());
+  else if (isFormation(action) || action === 'stop' || action === 'face' || action === 'wall' || action === 'enter' || action === 'dig' || action === 'break' || action === 'bridge') field.sound.order('roll', ownNation());
 }
 
 /** Lists who is selected and lights up the next step of the drill. */
@@ -772,7 +782,8 @@ canvas.addEventListener('pointerdown', (event) => {
         field.sound.order('march', ownNation());
         return;
       }
-      orderSelected({ kind: 'move', ...destination });
+      const house = chosen().some(canCrew) && field.houseAt(event.clientX, event.clientY);
+      orderSelected(house ? { kind: 'enter', ...house } : { kind: 'move', ...destination });
       field.sound.order('march', ownNation());
     }
   }

@@ -35,8 +35,8 @@ export class WarMap {
     const pen = this.chart?.getContext('2d');
     if (!pen) return;
     pen.fillStyle = '#4a342055';
-    for (const { x, z, raised, bridge, planks } of marks) {
-      if (planks && !planks.sinks) continue;
+    for (const { x, z, raised, bridge, planks, battered } of marks) {
+      if (battered || (planks && !planks.sinks)) continue;
       if (raised) { pen.strokeStyle = '#7a4a22'; pen.lineWidth = 3; pen.beginPath(); pen.moveTo(...this.place(raised.from.x, raised.from.z)); pen.lineTo(...this.place(raised.to.x, raised.to.z)); pen.stroke(); continue; }
       if (bridge || planks) { const at = this.place((planks ?? { x, z }).x, (planks ?? { x, z }).z); pen.save(); pen.fillStyle = bridge ? '#a9834f' : '#62868f'; pen.beginPath(); pen.arc(...at, 6, 0, 7); pen.fill(); pen.restore(); continue; }
       pen.beginPath(); pen.arc(...this.place(x, z), 3.4, 0, 7); pen.fill();

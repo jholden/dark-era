@@ -305,7 +305,7 @@ function viewFor(battle: Battle, player: Player, events: Events): BattleView {
 function isValidCommand(value: unknown): value is Command {
   if (typeof value !== 'object' || value === null) return false;
   const c = value as Command;
-  if (c.kind === 'move' || c.kind === 'bombard') return Number.isFinite(c.x) && Number.isFinite(c.z);
+  if (c.kind === 'move' || c.kind === 'bombard' || c.kind === 'enter') return Number.isFinite(c.x) && Number.isFinite(c.z);
   if (c.kind === 'attack') return Number.isInteger(c.regiment);
   if (c.kind === 'crew') return Number.isInteger(c.gun);
   if (c.kind === 'form') return FORMATIONS.includes(c.formation);

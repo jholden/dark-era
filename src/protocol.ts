@@ -15,7 +15,7 @@ export interface Recruit { id: number; side: Side; type: UnitType; role: Role; r
 
 export const POSES = ['march', 'ready', 'aim', 'reload', 'empty', 'strike', 'charge', 'haul', 'lift', 'wheel', 'trail', 'stumble', 'dig'] as const;
 export type Pose = (typeof POSES)[number];
-/** id, x, z, heading, index into POSES, 1 if running away, 1 if firing at will, his duty in a square or at a wall (see dutyOf) */
+/** id, x, z, heading, index into POSES, 1 if running away, 1 if firing at will, his duty in a square, at a wall or in a house (see dutyOf) */
 export type Sighting = [number, number, number, number, number, number, number, number];
 
 /** How many generals fight on each side. In a 2 v 1 the pair may be on either. */
@@ -83,6 +83,7 @@ export type ServerMessage =
 export function poseOf(s: Soldier): Pose {
   if (s.striking > 0) return 'strike';
   if (isDown(s)) return 'stumble';
+  if (s.window !== null && s.loaded) return 'aim'; // upright, his bayonet would go through the ceiling
   if (s.charging) return 'charge';
   if (s.digs && !s.goal) return 'dig';
   if (s.role === 'crew' && s.serves !== null && s.task) return s.task === 'ram' ? 'reload' : s.task;

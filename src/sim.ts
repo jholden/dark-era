@@ -4,7 +4,7 @@ import { CLEAR, STORM, clarity, stormAt, stormKind, type NightEyes, type Weather
 import { formationSlots, type Formation, type Slot } from './formation';
 import type { MapId } from './battlefields';
 import { SMOKE, addSmoke, driftSmoke, type Cloud } from './powder';
-import { RIVER, MAP, clampToMap, distance, groundOf, lookouts, randomFrom, type Ground, type Point, type Mark } from './map';
+import { RIVER, MAP, clampToMap, distance, groundOf, lookouts, randomFrom, type Ground, type Point, type Mark, type Post } from './map';
 
 export type Side = 'west' | 'east';
 export const SLOT_TYPES = ['infantry', 'riflemen', 'mercenaries', 'sabers', 'lancers', 'artillery', 'mortars', 'sappers', 'band'] as const;
@@ -56,6 +56,9 @@ export interface Soldier extends Point {
   stumble: number; // seconds left of tripping over his feet and catching up again
   fatigue: number; // from 0 to 1
   digs: Labor | null; // what a sapper is working on
+  house: number | null; // the house he goes into or holds, by its place among the buildings of the map
+  within: number | null; // the house he is in
+  window: number | null; // the one he stands at
   bombard: Point | null; // the spot on a city wall that a gun is breaking down
   firedAt: number; // when he last did, because at night the flash gives him away
   heard: { at: number; changes: Partial<Soldier> } | null; // an order that he is about to act on
@@ -65,6 +68,8 @@ export interface Soldier extends Point {
 export interface Labor { at: Point; left: number; mark: Mark; bill?: Bill }
 /** Everything that one order builds. It is paid for once, when its first part is done. */
 interface Bill { paid: boolean; parts: Labor[] }
+/** What a house has been through: how far the enemy is with breaking in, in seconds of one man's work, and how many cannonballs have hit it. */
+interface Held { breakIn: number; hits: number }
 export interface Regiment { id: number; side: Side; seat: number; type: UnitType; size: number; morale: number; routing: boolean; calmFor: number; lostFlag: boolean; steady: boolean; works: number } // `works` is how much more a legion of sappers has the tools and timber to build
 
 /** Orders that carry no details. */
@@ -73,6 +78,7 @@ export type Command =
   | { kind: 'move'; x: number; z: number }
   | { kind: 'attack'; regiment: number }
   | { kind: 'bombard'; x: number; z: number } // breaks down a city wall there
+  | { kind: 'enter'; x: number; z: number } // foot soldiers go into the house there
   | { kind: 'crew'; gun: number } // foot soldiers take over a cannon that has lost its men
   | { kind: 'form'; formation: Formation }
   | { kind: 'atWill'; on: boolean }
@@ -99,6 +105,7 @@ export interface Battle {
   crowd: Grid; // where everyone was when this step began
   fallenFlags: (Point & { from: number; regiment: number; at: number })[]; // lying on the ground, and when someone notices
   regiments: Map<number, Regiment>;
+  houses: Map<number, Held>; // those that men have been in
   /** Ids of the enemies each side can see right now. */
   seen: Record<Side, Set<number>>;
   ground: Ground;
@@ -254,7 +261,7 @@ export function emptyBattle(seed = 1, map: MapId = 'forest', mapSeed?: number): 
   const bearing = (seed * 2.4) % (Math.PI * 2);
   return {
     night: false, wind: { bearing, next: bearing, shiftsAt: 25 }, smoke: [], truce: { offer: null, until: 0, next: 0 }, surrender: null, shells: [],
-    weather: CLEAR, firstBanner: firstBanner(seed), casualties: { west: 0, east: 0 }, soldiers: [], lastId: 0, crowd: new Grid([]), fallenFlags: [], regiments: new Map(), seen: { west: new Set(), east: new Set() }, ground: groundOf(map, mapSeed).fresh(),
+    weather: CLEAR, firstBanner: firstBanner(seed), casualties: { west: 0, east: 0 }, soldiers: [], lastId: 0, crowd: new Grid([]), fallenFlags: [], regiments: new Map(), houses: new Map(), seen: { west: new Set(), east: new Set() }, ground: groundOf(map, mapSeed).fresh(),
     reserves: { west: [], east: [] }, countdown: 0, time: 0, leaders: { west: [], east: [] }, oneNation: { west: false, east: false }, absent: { west: [], east: [] }, winner: null, reason: '', random: randomFrom(seed),
   };
 }
@@ -359,7 +366,7 @@ export function addRegiment(
     height: role === 'gun' || role === 'crew' ? 1 : // gunners all fit their gun
       0.91 + battle.random() * 0.18,
     pace: role === 'gun' ? 1 : 0.88 + battle.random() * 0.24,
-    hp: role === 'leader' ? LEADER_HP : STATS[type].hp, formation: 'line', rank: 0, bombard: null, digs: null, goal: null, onward: null, chase: null, attacking: false, charging: false, route: null, arriving: false, through: null, momentum: 0, mans: null, serves: null, task: null,
+    hp: role === 'leader' ? LEADER_HP : STATS[type].hp, formation: 'line', rank: 0, house: null, within: null, window: null, bombard: null, digs: null, goal: null, onward: null, chase: null, attacking: false, charging: false, route: null, arriving: false, through: null, momentum: 0, mans: null, serves: null, task: null,
     drill: 'march', wanted: 'march', stageLeft: 0, fireIn: null, atWill: false,
     loaded: true, reloadLeft: 0, strikeLeft: 0, striking: 0, post: null, glance: 0, stumble: 0, fatigue: 0, firedAt: -Infinity, heard: null,
   }));
@@ -385,6 +392,8 @@ export function addRegiment(
 
 // --- Commands
 
+/** Orders that bring men out of a house. Until then they hold it and fire at will. */
+const CALLS_OUT = new Set<Command['kind']>(['move', 'attack', 'charge', 'enter', 'crew']);
 /** Carries out a command at once for the listed soldiers, skipping any this side may not command. */
 export function command(battle: Battle, side: Side, ids: number[], order: Command, seats = ALL_SEATS) {
   if (battle.winner) return;
@@ -396,7 +405,7 @@ export function command(battle: Battle, side: Side, ids: number[], order: Comman
     return;
   }
   const wanted = new Set(ids);
-  const men = battle.soldiers.filter((s) => wanted.has(s.id) && s.side === side && seats.includes(s.seat) && !s.arriving && !isRouting(battle, s));
+  const men = battle.soldiers.filter((s) => wanted.has(s.id) && s.side === side && seats.includes(s.seat) && !s.arriving && !isRouting(battle, s) && (s.house === null || CALLS_OUT.has(order.kind)));
   if (men.length === 0) return;
 
   const attackers = withoutGeneral(men);
@@ -435,6 +444,8 @@ export function command(battle: Battle, side: Side, ids: number[], order: Comman
     lineWalls(battle, side, men);
   } else if (order.kind === 'dig') {
     digIn(battle, side, men);
+  } else if (order.kind === 'enter') {
+    enterHouse(battle, side, men, order);
   } else if (order.kind === 'break') {
     breakWall(battle, men);
   } else if (order.kind === 'bridge') {
@@ -473,7 +484,7 @@ function marchOn(battle: Battle) {
 }
 
 /** What an order can change about a man. */
-const ORDERED = ['bombard', 'digs', 'goal', 'onward', 'chase', 'attacking', 'charging', 'through', 'momentum', 'mans', 'serves', 'heading', 'formation', 'rank', 'drill', 'wanted', 'fireIn', 'atWill', 'reloadLeft'] as const;
+const ORDERED = ['house', 'bombard', 'digs', 'goal', 'onward', 'chase', 'attacking', 'charging', 'through', 'momentum', 'mans', 'serves', 'heading', 'formation', 'rank', 'drill', 'wanted', 'fireIn', 'atWill', 'reloadLeft'] as const;
 /** Seconds until men act on an order: it spreads outward from the flag, everyone has his own reflexes, and a few are half asleep. */
 const REACTION = { least: 0.05, perMeter: 0.025, farthest: 0.5, reflexes: 0.4, dozing: 0.07, dozes: 0.6 };
 
@@ -566,7 +577,7 @@ const offsetFrom = (target: Point, s: Point, center: Point) => ({ x: target.x + 
 
 function release(men: Soldier[]) {
   for (const s of men) {
-    s.goal = null; s.onward = null; s.bombard = null; s.digs = null; s.chase = null; s.attacking = false; s.charging = false; s.through = null; s.momentum = 0; s.mans = null; s.wanted = 'march'; s.drill = 'march'; s.fireIn = null;
+    s.goal = null; s.onward = null; s.house = null; s.bombard = null; s.digs = null; s.chase = null; s.attacking = false; s.charging = false; s.through = null; s.momentum = 0; s.mans = null; s.wanted = 'march'; s.drill = 'march'; s.fireIn = null;
   }
 }
 
@@ -700,6 +711,93 @@ function labor(battle: Battle, s: Soldier, job: Labor, dt: number, events: Event
   if (job.bill && !job.bill.paid) { job.bill.paid = true; battle.regiments.get(s.regiment)!.works--; }
   battle.ground.scar(job.mark);
   events.marks.push(job.mark);
+}
+
+/** A house gives good cover, but only a few men fit in, and cannons and crowds at the door drive them out. `force` is how many seconds one man would need to break in. */
+const HOUSE = { holds: 12, reach: 26, cover: 0.32, sideways: 1.35, force: 85, sapper: 4, crowd: 1.8, lingers: 0.7, turns: 0.45, ruined: 6, splinters: 0.5, driven: 12 };
+/** The nearest men with muskets go in by the front door, as many as there is room for. Flag bearers and generals stay outside. */
+function enterHouse(battle: Battle, side: Side, men: Soldier[], at: Point) {
+  const { ground } = battle, house = ground.houseNear(at, HOUSE.reach);
+  if (house === null || (battle.houses.get(house)?.hits ?? 0) >= HOUSE.ruined || battle.soldiers.some((s) => s.within === house && s.side !== side)) return;
+  const door = ground.doorOf(ground.buildings[house]), room = HOUSE.holds - battle.soldiers.filter((s) => s.house === house && !men.includes(s)).length;
+  const going = men.filter((s) => s.role === 'soldier' && isMusketeer(s.type)).sort((a, b) => distance(a, door) - distance(b, door)).slice(0, Math.max(0, room));
+  const staying = going.filter((s) => s.within === house);
+  release(going.filter((s) => !staying.includes(s)));
+  for (const s of going) { s.house = house; if (!staying.includes(s)) Object.assign(s, { goal: { ...door, heading: headingTo(s, door) }, formation: 'line', rank: 0 } satisfies Partial<Soldier>); }
+}
+/** Lets a man in at the door, or out when he has been called away. Returns whether he is inside. */
+function isIndoors(battle: Battle, s: Soldier): boolean {
+  const { ground } = battle, fled = isRouting(battle, s);
+  if (s.within !== null) {
+    if (s.house === s.within && !fled) return true;
+    Object.assign(s, { ...ground.outside(s, 0.6), within: null, window: null, post: null } satisfies Partial<Soldier>);
+    if (fled) s.house = null;
+  } else if (s.house !== null) {
+    const { house } = s, door = ground.doorOf(ground.buildings[house]), away = distance(s, door);
+    if (fled || (!s.goal && away > 4) || battle.soldiers.some((m) => m.within === house && m.side !== s.side) || (battle.houses.get(house)?.hits ?? 0) >= HOUSE.ruined) s.house = s.goal = null;
+    else if (away < 1.8 || !s.goal) {
+      s.within = house;
+      s.goal = null;
+      if (!battle.houses.has(house)) battle.houses.set(house, { breakIn: 0, hits: 0 });
+      return true;
+    }
+  }
+  return false;
+}
+/** He shoots from a window, steps back to load, and lets the next man have it. */
+function holdHouse(battle: Battle, s: Soldier, dt: number, wound: (s: Soldier) => void, events: Events) {
+  const { ground } = battle, building = ground.buildings[s.within!], posts = ground.postsIn(building);
+  const sees = (post: Post) => findTarget(battle, { ...s, ...post });
+  if (!s.loaded || s.reloadLeft > 0) { if (battle.time - (s.firedAt ?? 0) > HOUSE.lingers) s.window = null; }
+  else if (s.window === null || battle.random() < dt * 0.8) {
+    const free = posts.map((_, i) => i).filter((i) => i === s.window || !battle.soldiers.some((m) => m.within === s.within && m.window === i));
+    if (s.window === null || !sees(posts[s.window])) {
+      const best = free.map((i) => ({ i, foe: sees(posts[i]) })).filter(({ foe }) => foe).sort((a, b) => distance(posts[a.i], a.foe!) - distance(posts[b.i], b.foe!))[0];
+      s.window = best?.i ?? s.window ?? (free.length ? free[Math.floor(battle.random() * free.length)] : null);
+    }
+  }
+  const post = s.window === null ? null : posts[s.window];
+  Object.assign(s, post ? { x: post.x, z: post.z, heading: post.heading } : ground.roomIn(building, (s.id * 0.37) % 1));
+  if (s.loaded && !post) { s.drill = s.wanted = 'ready'; return; }
+  const target = post && sees(post), willing = s.atWill;
+  s.atWill = true; // nobody can shout orders through a wall
+  if (s.wanted === 'march') s.wanted = 'ready';
+  workGun(battle, s, dt, wound, events);
+  s.atWill = willing;
+  // He can't turn so far that his musket would go through the wall.
+  if (target) { const off = headingTo(s, target) - post.heading; s.heading = post.heading + Math.max(-HOUSE.turns, Math.min(HOUSE.turns, Math.atan2(Math.sin(off), Math.cos(off)))); }
+}
+/** Whether the house he is in hides a man from someone: he is away from the windows, or his is on another side. */
+function isHidden(battle: Battle, from: Point, at: Soldier): boolean {
+  if (at.within === null) return false;
+  const post = at.window === null ? null : battle.ground.postsIn(battle.ground.buildings[at.within])[at.window], off = post && headingTo(at, from) - post.heading;
+  return off === null || Math.abs(Math.atan2(Math.sin(off), Math.cos(off))) > HOUSE.sideways;
+}
+/** Enemies who crowd around a house break in the doors, sappers fastest of all. */
+function stormHouses(battle: Battle, dt: number) {
+  for (const [house, held] of battle.houses) {
+    const garrison = battle.soldiers.filter((s) => s.within === house);
+    if (!garrison.length) { held.breakIn = 0; continue; }
+    const crowd = battle.soldiers.filter((s) => s.side !== garrison[0].side && s.role === 'soldier' && !isMounted(s.type) && s.within === null && !isRouting(battle, s) && battle.ground.toHouse(house, s) < HOUSE.crowd).reduce((sum, s) => sum + (s.type === 'sappers' ? HOUSE.sapper : 1), 0);
+    held.breakIn = Math.max(0, held.breakIn + (atTruce(battle) ? 0 : crowd > garrison.length * 0.7 ? crowd : -20) * dt);
+    if (held.breakIn > HOUSE.force) driveOut(battle, garrison);
+  }
+}
+function driveOut(battle: Battle, garrison: Soldier[]) {
+  release(garrison);
+  for (const s of garrison) s.stumble = battle.random() * 0.8;
+  for (const id of new Set(garrison.map((s) => s.regiment))) battle.regiments.get(id)!.morale -= HOUSE.driven;
+}
+/** A cannonball or shell that hits a house with men in it. After a few of them the house is a ruin, and nobody can stay. */
+function batter(battle: Battle, at: Point, force: number, wound: (s: Soldier) => void, events: Events) {
+  for (const [house, held] of battle.houses) {
+    const garrison = battle.soldiers.filter((s) => s.within === house);
+    if (!garrison.length || battle.ground.toHouse(house, at) > 0.8) continue;
+    held.hits += force;
+    if (battle.random() < HOUSE.splinters) { const hit = garrison[Math.floor(battle.random() * garrison.length)]; wound(hit); wound(hit); }
+    events.marks.push({ x: at.x, z: at.z, radius: 0, depth: 0, breach: null, battered: true });
+    if (held.hits >= HOUSE.ruined) driveOut(battle, garrison);
+  }
 }
 
 /** Whether he rests his musket on a wall. */
@@ -947,7 +1045,7 @@ export function step(battle: Battle, dt: number): Events {
   const { truce } = battle, peace = atTruce(battle);
   if (truce.offer && battle.time > truce.offer.until) { truce.offer = null; truce.next = battle.time + TRUCE.again; } // no answer means no
   const byId = new Map(battle.soldiers.map((s) => [s.id, s]));
-  const grid = battle.crowd = new Grid(battle.soldiers);
+  const grid = battle.crowd = new Grid(battle.soldiers.filter((s) => s.within === null));
   const wounds = new Map<Soldier, { hits: number; by: number }>(); // whoever hit him last gets the credit
   const woundBy = (by: Soldier) => (s: Soldier) => wounds.set(s, { hits: (wounds.get(s)?.hits ?? 0) + 1, by: by.id });
 
@@ -965,6 +1063,7 @@ export function step(battle: Battle, dt: number): Events {
     if (s.goal || s.charging) { s.post = null; s.glance = 0; }
     s.fatigue = Math.max(0, Math.min(1, s.fatigue + (s.charging ? dt / TIRED.after : -dt / TIRED.rested)));
     actOnOrder(battle, s);
+    if (isIndoors(battle, s)) { holdHouse(battle, s, dt, woundBy(s), events); continue; }
     if (isRouting(battle, s)) {
       if (s.role !== 'gun') walk(battle, s, { x: homeEdge(s.side), z: s.z }, dt, FLEEING_SPEED);
       continue;
@@ -999,7 +1098,8 @@ export function step(battle: Battle, dt: number): Events {
       if (hasGun(s)) workGun(battle, s, dt, woundBy(s), events);
     }
   }
-  separate(battle, new Grid(battle.soldiers));
+  stormHouses(battle, dt);
+  separate(battle, new Grid(battle.soldiers.filter((s) => s.within === null)));
   burstShells(battle, byId, woundBy, events);
 
   // Applied together, so neither side gains from being earlier in the list.
@@ -1033,7 +1133,7 @@ function sendForFlags(battle: Battle): Map<Soldier, Battle['fallenFlags'][number
   battle.fallenFlags = battle.fallenFlags.filter((flag) => !battle.regiments.get(flag.regiment)!.routing);
   for (const flag of battle.fallenFlags) {
     if (battle.time < flag.at) continue;
-    const man = closest(flag, battle.soldiers.filter((s) => s.regiment === flag.regiment && s.role === 'soldier' && distance(s, flag) < FLAG_RAISED.reach));
+    const man = closest(flag, battle.soldiers.filter((s) => s.regiment === flag.regiment && s.role === 'soldier' && s.house === null && distance(s, flag) < FLAG_RAISED.reach));
     if (man) seekers.set(man, flag);
   }
   return seekers;
@@ -1129,7 +1229,7 @@ function workGun(battle: Battle, s: Soldier, dt: number, wound: (s: Soldier) => 
   else {
     const d = target ? distance(s, target) : STATS[s.type].range;
     const { hit, lost } = MARKSMANSHIP[s.type as Musketeer];
-    if (target && battle.random() < hit * (1 - lost * (d / STATS[s.type].range)) * (1 - TIRED.aim * s.fatigue) * (isLeaning(battle, s) ? RESTED_AIM : 1) * aimAt(battle, s, target)) wound(target);
+    if (target && battle.random() < hit * (1 - lost * (d / STATS[s.type].range)) * (1 - TIRED.aim * s.fatigue) * (s.within !== null || isLeaning(battle, s) ? RESTED_AIM : 1) * aimAt(battle, s, target)) wound(target);
     events.shots.push({ from: s.id, kind: 'musket', x: s.x, z: s.z, heading: s.heading, reach: d });
   }
   s.fireIn = null;
@@ -1140,7 +1240,7 @@ function workGun(battle: Battle, s: Soldier, dt: number, wound: (s: Soldier) => 
 
 /** How the ground changes a shot: better from above, worse at a man among the trees. */
 function aimAt(battle: Battle, from: Soldier, at: Soldier): number {
-  return fromAbove(battle, from, at, HIGH_SHOT) * (1 - SHAKEN.aim * fearOf(battle, from)) * (battle.ground.inWoods(at) ? WOODS_COVER : 1) * (at.formation === 'skirmish' ? SPREAD_OUT : 1) * (battle.ground.isOnWall(at) && battle.ground.isWalledOff(from, at) ? RAMPART_COVER : battle.ground.isBehindWall(at, from) ? WALL_COVER : battle.ground.craterDepth(at) > CRATER.deep || (battle.ground.isInHollow(at) && !battle.ground.isInHollow(from)) ? CRATER.cover : 1);
+  return fromAbove(battle, from, at, HIGH_SHOT) * (1 - SHAKEN.aim * fearOf(battle, from)) * (at.within === null ? 1 : HOUSE.cover) * (battle.ground.inWoods(at) ? WOODS_COVER : 1) * (at.formation === 'skirmish' ? SPREAD_OUT : 1) * (battle.ground.isOnWall(at) && battle.ground.isWalledOff(from, at) ? RAMPART_COVER : battle.ground.isBehindWall(at, from) ? WALL_COVER : battle.ground.craterDepth(at) > CRATER.deep || (battle.ground.isInHollow(at) && !battle.ground.isInHollow(from)) ? CRATER.cover : 1);
 }
 function fromAbove(battle: Battle, s: Soldier, enemy: Soldier, gain: typeof HIGH_SHOT): number {
   return Math.max(gain.least, Math.min(gain.most, 1 + (battle.ground.rise(s) - battle.ground.rise(enemy)) * gain.perRise));
@@ -1163,10 +1263,11 @@ function burstShells(battle: Battle, byId: Map<number, Soldier>, woundBy: (by: S
     events.blasts.push({ x: shell.x, z: shell.z });
     if (mortar) for (const s of battle.soldiers) {
       const away = distance(s, shell);
-      if (s.role === 'gun' || away > SHELL.reach || battle.random() > SHELL.hit * (1 - 0.6 * (away / SHELL.reach) ** 2) * (battle.ground.craterDepth(s) > CRATER.deep ? CRATER.cover : 1)) continue;
+      if (s.role === 'gun' || away > SHELL.reach || battle.random() > SHELL.hit * (s.within === null ? 1 : HOUSE.cover) * (1 - 0.6 * (away / SHELL.reach) ** 2) * (battle.ground.craterDepth(s) > CRATER.deep ? CRATER.cover : 1)) continue;
       woundBy(mortar)(s);
       woundBy(mortar)(s);
     }
+    batter(battle, shell, 0.5, mortar ? woundBy(mortar) : () => {}, events);
     const mark = battle.ground.spec.siege && battle.ground.toRampart(shell) < 3 ? null : battle.ground.strike(mortar ?? { x: shell.x - 1, z: shell.z }, shell, 0.8); // too light for a city wall
     if (mark) hitGround(battle, mark, mortar ? woundBy(mortar) : () => {}, events);
   }
@@ -1191,6 +1292,7 @@ function fireCannon(battle: Battle, gun: Soldier, target: Soldier | null, wound:
     }
   }
   events.shots.push({ from: gun.id, kind: 'cannon', x: gun.x, z: gun.z, heading, reach });
+  batter(battle, { x: gun.x + forward.x * reach, z: gun.z + forward.z * reach }, 1, wound, events);
   const mark = battle.ground.strike(gun, { x: gun.x + forward.x * reach, z: gun.z + forward.z * reach }, battle.random());
   if (mark) hitGround(battle, mark, wound, events);
 }
@@ -1206,7 +1308,7 @@ function fireCanister(battle: Battle, gun: Soldier, wound: (s: Soldier) => void,
     const d = distance(gun, s);
     if (s.side === gun.side || s.role === 'gun' || d > CANISTER.reach) continue;
     const off = headingTo(gun, s) - gun.heading;
-    if (Math.abs(Math.atan2(Math.sin(off), Math.cos(off))) > CANISTER.spread || battle.ground.isBlocked(gun, s)) continue;
+    if (Math.abs(Math.atan2(Math.sin(off), Math.cos(off))) > CANISTER.spread || battle.ground.isBlocked(gun, s) || isHidden(battle, gun, s)) continue;
     if (battle.random() < CANISTER.hit * (1 - CANISTER.lostWithRange * (d / CANISTER.reach)) * aimAt(battle, gun, s)) wound(s);
   }
   events.shots.push({ from: gun.id, kind: 'canister', x: gun.x, z: gun.z, heading: gun.heading, reach: CANISTER.reach });
@@ -1223,7 +1325,7 @@ function findTarget(battle: Battle, s: Soldier): Soldier | null {
     const d = distance(s, enemy) + ((enemy.id * 7 + s.id * 13) % 10) * 0.25;
     if (d >= bestDistance || d < minRange) continue;
     const off = headingTo(s, enemy) - s.heading;
-    if (Math.abs(Math.atan2(Math.sin(off), Math.cos(off))) > FIRING_ARC || (s.type !== 'mortars' && battle.ground.isBlocked(s, enemy))) continue;
+    if (Math.abs(Math.atan2(Math.sin(off), Math.cos(off))) > FIRING_ARC || (s.type !== 'mortars' && battle.ground.isBlocked(s, enemy)) || isHidden(battle, s, enemy)) continue;
     best = enemy;
     bestDistance = d;
   }
@@ -1258,8 +1360,8 @@ function melee(battle: Battle, s: Soldier, grid: Grid, wound: (s: Soldier) => vo
 const holdsSquare = (m: Soldier) => isMusketeer(m.type) && m.formation === 'square' && !m.goal && !m.charging;
 /** His part in a square: 1 if he kneels in front with his bayonet out, 2 if he stands behind with his musket leveled over them, 0 if neither. */
 export const squareDuty = (s: Soldier) => (holdsSquare(s) && s.role === 'soldier' ? (s.rank === 0 ? 1 : 2) : 0);
-/** The same, or 3 for a man who leans on a wall. */
-export const dutyOf = (battle: Battle, s: Soldier) => squareDuty(s) || (isLeaning(battle, s) ? 3 : 0);
+/** The same, or 3 for a man who leans on a wall, 4 or 5 for one at a window downstairs or upstairs, and 6 for one deep inside a house. */
+export const dutyOf = (battle: Battle, s: Soldier) => (s.within !== null ? (s.window === null ? 6 : 4 + battle.ground.postsIn(battle.ground.buildings[s.within])[s.window].floor) : squareDuty(s) || (isLeaning(battle, s) ? 3 : 0));
 function meleeChance(battle: Battle, s: Soldier, enemy: Soldier): number {
   if (s.role === 'crew' || s.role === 'flag' || s.type === 'band') return 0.1;
   if (s.role === 'leader' || s.role === 'guard') return holdsSquare(enemy) ? 0.1 : isMounted(enemy.type) ? 0.27 : 0.45; // a little better than other horsemen
@@ -1553,8 +1655,9 @@ const ridesOver = (rider: Soldier, man: Soldier) => rider.through !== null && ri
 /** Keeps bodies from overlapping. */
 function separate(battle: Battle, grid: Grid) {
   // The crowd can't push anyone through a wall of a house.
-  for (const s of battle.soldiers) { const { x, z } = battle.ground.outside(s, elbowRoom(s)); s.x = x; s.z = z; }
-  for (const a of battle.soldiers) {
+  const outside = battle.soldiers.filter((s) => s.within === null);
+  for (const s of outside) { const { x, z } = battle.ground.outside(s, elbowRoom(s)); s.x = x; s.z = z; }
+  for (const a of outside) {
     for (const b of grid.near(a, 2)) {
       if (b.id <= a.id || (a.role === 'gun' && b.serves === a.id) || (b.role === 'gun' && a.serves === b.id)) continue;
       const room = bulk(a) + bulk(b);

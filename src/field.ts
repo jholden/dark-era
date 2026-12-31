@@ -169,6 +169,10 @@ export class Field {
       for (let i = -1; i <= 1; i++) this.smoke.dust(new THREE.Vector3(planks.x + i, groundHeight(planks.x, planks.z) + 0.3, planks.z + i), 4);
       this.sound.rubble(planks.x, planks.z);
     }
+    if (mark.battered) {
+      for (let i = 0; i < 4; i++) this.smoke.dust(new THREE.Vector3(mark.x + (Math.random() - 0.5) * 3, groundHeight(mark.x, mark.z) + 1 + i, mark.z + (Math.random() - 0.5) * 3), 8);
+      this.sound.rubble(mark.x, mark.z);
+    }
     if (mark.breach) {
       for (let i = 0; i < 3; i++) this.smoke.dust(new THREE.Vector3(mark.breach.x, groundHeight(mark.breach.x, mark.breach.z) + 0.3 * i, mark.breach.z), 8);
       this.sound.rubble(mark.breach.x, mark.breach.z);
@@ -378,7 +382,7 @@ export class Field {
       const shooter = this.army.figures.get(shot.from);
       const ahead = cannon ? 1.3 : 1.65;
       const muzzle = new THREE.Vector3(shot.x + Math.sin(shot.heading) * ahead, 0, shot.z + Math.cos(shot.heading) * ahead);
-      muzzle.y = groundHeight(shot.x, shot.z) + (cannon ? 1.08 : 1.47 * (shooter?.recruit.height ?? 1));
+      muzzle.y = (shooter?.floor != null ? shooter.y : groundHeight(shot.x, shot.z)) + (cannon ? 1.08 : 1.47 * (shooter?.recruit.height ?? 1));
       this.smoke.shot(muzzle, shot.heading, cannon);
       if (this.night && !STILL) this.fog.flash(muzzle, cannon ? 4 : 1.5);
       this.army.fired(shot.from);
@@ -617,6 +621,18 @@ export class Field {
     this.raycaster.setFromCamera(new THREE.Vector2((screenX / innerWidth) * 2 - 1, 1 - (screenY / innerHeight) * 2), this.camera);
     const hit = this.raycaster.intersectObject(this.landscape.surface)[0];
     return hit ? { x: hit.point.x, z: hit.point.z } : null;
+  }
+
+  /** The house under the pointer, by its middle. */
+  houseAt(screenX: number, screenY: number): Point | null {
+    const down = this.groundAt(screenX, screenY), from = this.camera.position;
+    if (!down) return null;
+    const low = groundHeight(down.x, down.z), far = Math.hypot(down.x - from.x, down.z - from.z, low - from.y);
+    for (let back = Math.min(far, 16); back >= 0; back -= 0.4) { // from the highest a roof can be, down along the line of sight
+      const t = 1 - back / far, p = { x: from.x + (down.x - from.x) * t, z: from.z + (down.z - from.z) * t }, house = this.ground.houseNear(p, 0);
+      if (house !== null && from.y + (low - from.y) * t - low < 6) { const { x, z } = this.ground.buildings[house]; return { x, z }; }
+    }
+    return null;
   }
 
   private onScreen(f: Figure, up: number): { x: number; y: number } {

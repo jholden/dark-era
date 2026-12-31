@@ -14,6 +14,7 @@ export const ICONS: Record<string, string> = {
   skirmish: icon(men([[3, 8], [12, 8], [21, 8], [7.5, 16], [16.5, 16]])),
   face: icon('<path d="M5 21V13a6 6 0 0 1 6-6h9M16 3l4 4-4 4M2 21h6"/>'),
   wall: icon('<path d="M2 13h20v7H2zM2 16.5h20M8 13v3.5M15 13v3.5M5 16.5V20M12 16.5V20M19 16.5V20M9 9h12"/><circle cx="7" cy="7" r="2.2"/>'),
+  enter: icon('<path d="M3 11l9-7 9 7M5 9.5V21h14V9.5M10 21v-7h4v7"/>'),
   dig: icon('<path d="M2 20c3-7 8-9 11-9s6 3 9 9zM12 2v9M9 2h6M9.5 8L12 11l2.5-3"/>'),
   break: icon('<path d="M2 8h7l-2 4 3 3-2 5H2zM22 8h-6l2 4-3 3 2 5h5M12 3v4M9 4l1.5 3M15 4l-1.5 3"/>'),
   bridge: icon('<path d="M2 11h20M5 11v7M12 11v7M19 11v7M2 8v3M22 8v3M2 21c2-1.5 4-1.5 6 0s4 1.5 6 0 4-1.5 8 0"/>'),
