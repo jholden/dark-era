@@ -699,6 +699,13 @@ function bridgeRiver(battle: Battle, men: Soldier[]) {
     for (const flag of group.filter((s) => s.role === 'flag')) sendTo(flag, bank, heading, { ahead: -6, side: 0, turn: 0, rank: 1 }, 'line');
   }
 }
+/** Everything sappers are building right now, with how much of it is done. */
+export function worksOf(battle: Battle): { bridge: boolean; from: Point; to: Point; ditch: Point; done: number }[] {
+  return [...new Set(battle.soldiers.flatMap((s) => (s.digs && s.digs.left > 0 && (s.digs.mark.raised || s.digs.mark.bridge) ? [s.digs] : [])))].flatMap(({ mark, left }) => {
+    const { raised, bridge } = mark, done = 1 - left / (bridge ? SAPPERS.bridgeTime : SAPPERS.bankTime), { from, to } = (bridge ?? raised)!;
+    return done > 0.02 ? [{ bridge: !!bridge, from, to, ditch: { x: mark.x, z: mark.z }, done: Math.round(done * 50) / 50 }] : [];
+  });
+}
 /** A sapper who has reached his place swings his tool. Whoever strikes the last blow finishes the work for everyone. */
 function labor(battle: Battle, s: Soldier, job: Labor, dt: number, events: Events) {
   if (distance(s, job.at) > SAPPERS.close) { s.digs = null; return; }

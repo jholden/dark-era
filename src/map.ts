@@ -34,7 +34,9 @@ const FARMYARDS = [
 
 /** The river's size, and how long the gaps for its crossings are. */
 export const RIVER = { half: 3.6, bridge: 5.6, ford: 11, timber: 3.6, water: -0.42 }; // `timber` is how wide a bridge that sappers build is
-const RIVER_END = 92, DEEP = 2.1, SHALLOW = 0.78, BRIDGE_DECK = 0.35;
+const RIVER_END = 92, DEEP = 2.1, SHALLOW = 0.78, TIMBER_DECK = 0.35;
+/** How high a stone bridge rises above the plain, this far from the middle of the river. */
+export const archAt = (away: number) => 0.92 * (1 - (away / (RIVER.half + 1.7)) ** 2);
 /** A stretch of the river's middle line. */
 export interface Reach { from: Point; to: Point; kind: 'deep' | 'bridge' | 'ford'; timber?: boolean }
 const smooth = (t: number) => { const k = Math.max(0, Math.min(1, t)); return k * k * (3 - 2 * k); };
@@ -372,7 +374,17 @@ export class Ground {
       for (const points of central ? tracks : tracks.slice(0, 1)) this.pave(points);
     });
   }
-  private pave(points: Point[]) { for (let i = 1; i < points.length; i++) this.roads.push({ from: points[i - 1], to: points[i] }); }
+  /** Lays a road through these places. One that comes to a stone bridge runs straight over it. */
+  private pave(through: Point[]) {
+    const points = through.flatMap((p, i) => {
+      const bridge = this.reaches.find((r) => r.kind === 'bridge' && distance(midpoint(r.from, r.to), p) < 8);
+      if (!bridge) return [p];
+      const middle = midpoint(bridge.from, bridge.to), long = distance(bridge.from, bridge.to), over = { x: -(bridge.to.z - bridge.from.z) / long, z: (bridge.to.x - bridge.from.x) / long };
+      const toward = (q: Point | undefined) => { if (!q) return []; const side = (q.x - middle.x) * over.x + (q.z - middle.z) * over.z > 0 ? 1 : -1; return [{ x: middle.x + over.x * side * 9, z: middle.z + over.z * side * 9 }]; };
+      return [...toward(through[i - 1]), middle, ...toward(through[i + 1])];
+    });
+    for (let i = 1; i < points.length; i++) this.roads.push({ from: points[i - 1], to: points[i] });
+  }
   /** How far `p` is from the middle of the nearest road. */
   toRoad(p: Point): number { return this.roads.reduce((best, { from, to }) => Math.min(best, distanceToLine(p, from, to)), Infinity); }
 
@@ -633,7 +645,11 @@ export class Ground {
   /** Height a man stands at: the ground, or the deck of a bridge. */
   height(x: number, z: number): number {
     const p = { x, z };
-    if (this.reaches.length && this.crossingAt(p, 'bridge', RIVER.half + 1.6)) return BRIDGE_DECK * (1 - smooth((this.toRiver(p) - RIVER.half) / 1.6));
+    const bridge = this.reaches.find((r) => r.kind === 'bridge' && distanceToLine(p, r.from, r.to) < RIVER.half + 1.7);
+    if (bridge) {
+      const away = distanceToLine(p, bridge.from, bridge.to);
+      return bridge.timber ? TIMBER_DECK * (1 - smooth((away - RIVER.half) / 1.6)) : away > RIVER.half ? Math.max(archAt(away), this.bed(x, z)) : archAt(away);
+    }
     return this.bed(x, z);
   }
   /** Height of the ground itself, with whatever craters are in it. */

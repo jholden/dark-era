@@ -88,7 +88,7 @@ export class Shine {
     uniform sampler2D air; uniform sampler2D glow; uniform vec3 sunColor; uniform vec3 sunWay; uniform vec3 sky; uniform float beams; uniform float time; uniform vec2 drift;
     /** What a mirror on the water would show: whatever stands on the banks, or the sky. */
     vec3 mirrored(vec3 p, vec3 way) {
-      vec3 found = mix(sky, vec3(0.55, 0.65, 0.76), clamp(way.y * 1.3, 0.0, 1.0));
+      vec3 found = mix(sky * 0.85, vec3(0.42, 0.52, 0.64), clamp(way.y * 1.3, 0.0, 1.0));
       float step = 0.35;
       for (int i = 0; i < 26; i++) {
         p += way * step; step *= 1.13;
@@ -111,14 +111,14 @@ export class Shine {
         vec3 up = normalize(vec3(noise(q * 1.7 + time * 0.5) + noise(q * 4.3 - time * 0.8) * 0.5 - 0.75, 9.0, noise(q * 1.7 + 40.0 - time * 0.4) + noise(q * 4.3 + 17.0 + time * 0.7) * 0.5 - 0.75));
         float shy = 0.24 + 0.76 * pow(1.0 - max(0.0, dot(-look, up)), 4.0);
         vec3 way = reflect(look, up); way.y = abs(way.y) + 0.02;
-        color = mix(color, mix(color * vec3(0.72, 0.86, 0.84), mirrored(p, normalize(way)), shy) + sunColor * pow(max(0.0, dot(normalize(way), sunWay)), 220.0) * 1.4, water);
+        color = mix(color, mix(color * vec3(0.7, 0.78, 0.74), mirrored(p, normalize(way)), shy) + sunColor * pow(max(0.0, dot(normalize(way), sunWay)), 220.0) * 1.4, water);
         a.g = 1.0;
       }
       // Shade is cooler than sunlight.
       color *= mix(vec3(0.4, 0.44, 0.55), vec3(1.0), a.g);
       // Looking toward the sun, the haze glows.
       float toward = 0.5 + 0.5 * dot(look, sunWay);
-      color += sunColor * a.r * beams * (0.34 + 0.85 * toward * toward) * (1.0 - color * 0.55);
+      color += sunColor * a.r * beams * (0.22 + 0.95 * pow(toward, 3.0)) * (1.0 - color * 0.55);
       color += texture2D(glow, vAt).rgb * 0.42;
       // Deeper shadows, warmer light and fuller colors.
       float bright = dot(color, vec3(0.3, 0.59, 0.11));

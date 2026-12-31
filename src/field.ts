@@ -6,7 +6,7 @@ import { blow, turnWind } from './flags';
 import { FogOfWar } from './fog';
 import { Shine } from './shine';
 import { trample } from './countryside';
-import { buildLandscape, drawTrees, groundHeight, letFall, driftFalling, scar, setGround, sowLawn, type Landscape } from './landscape';
+import { buildLandscape, drawTrees, groundHeight, letFall, driftFalling, scar, setGround, showWorks, sowLawn, type Landscape } from './landscape';
 import { lightOf, type Light } from './light';
 import { buildMist } from './mist';
 import type { MapId } from './battlefields';
@@ -47,7 +47,7 @@ const QUALITY = [
   { sharpness: 0.5, shadows: false, grass: false, shine: false, simple: true, potato: true }, // for computers that can't even manage low
 ];
 export type Graphics = 'auto' | 'high' | 'medium' | 'low' | 'potato';
-const BEAMS = 1.5; // how thick the sunbeams are on a clear day
+const BEAMS = 1; // how thick the sunbeams are on a clear day
 const HEARTH_EVERY = 0.5; // seconds between puffs from a chimney
 const TOO_SLOW = 1 / 32; // seconds per frame
 
@@ -387,6 +387,7 @@ export class Field {
     this.lookout = view.winner ? 'everywhere' : side;
 
     if (!view.winner) this.watch(view);
+    showWorks(this.landscape, view.works);
     const marks = new Set(view.marks);
     for (const shot of view.shots) {
       const cannon = shot.kind !== 'musket';

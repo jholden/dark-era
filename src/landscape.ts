@@ -1,5 +1,6 @@
 // Draws the battlefields: rolling or frozen ground, swaying grass, trees, rocks and falling snow.
 import * as THREE from 'three';
+import { fieldstone, fieldwork, stoneBridge, timberBridge } from './bridges';
 import { buildLawn, leafed, type Lawn } from './lawn';
 import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { wind } from './flags';
@@ -40,7 +41,7 @@ export const sway = (stiffness: string, amount: number) => `
   vec2 lean = vec2(dot(instanceMatrix[0].xz, windDirection), dot(instanceMatrix[2].xz, windDirection));
   transformed.xz += lean * bendBy;`;
 
-export interface Landscape { group: THREE.Group; surface: THREE.Mesh; grass: THREE.Object3D; falling: Falling; ground: Ground; scarred: boolean; lamps: boolean; chimneys: THREE.Vector3[]; built: THREE.Material; fences: THREE.Mesh[]; lawn?: Lawn } // `built` is for what sappers build
+export interface Landscape { group: THREE.Group; surface: THREE.Mesh; grass: THREE.Object3D; falling: Falling; ground: Ground; scarred: boolean; lamps: boolean; chimneys: THREE.Vector3[]; built: THREE.Material; fences: THREE.Mesh[]; lawn?: Lawn; sites: Map<string, THREE.Mesh> } // `built` is for what sappers build
 export function buildLandscape(fog: FogOfWar, ground: Ground, lamps: boolean): Landscape {
   setGround(ground);
   const group = new THREE.Group();
@@ -53,7 +54,7 @@ export function buildLandscape(fog: FogOfWar, ground: Ground, lamps: boolean): L
   const fences = desert ? [] : buildFences(fog, ground, land);
   const falling = snowy ? buildFlakes(new THREE.Color(1, 1, 1), 0.75, CALM_FLAKES) : desert ? buildFlakes(new THREE.Color(0.8, 0.6, 0.36), 0.5, 0) : buildRain();
   group.add(surface, grass, ...buildTrees(fog, ground), rocks, ...buildFarms(fog, ground, lamps), ...buildRiver(fog, ground), ...fences, falling);
-  return { group, surface, grass, fences, falling, ground, scarred: false, lamps, chimneys: ground.buildings.filter((b) => b.kind === 'house' && b.look % 3 !== 2 && !desert).map(chimneyTop), built: fog.apply(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 }), { color: 'diffuseColor.rgb *= 0.65 + 0.6 * noise(vField.xz * 6.0 + vField.y * 5.0);' }) };
+  return { group, surface, grass, fences, falling, ground, scarred: false, sites: new Map(), lamps, chimneys: ground.buildings.filter((b) => b.kind === 'house' && b.look % 3 !== 2 && !desert).map(chimneyTop), built: fog.apply(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 }), { color: 'diffuseColor.rgb *= 0.65 + 0.6 * noise(vField.xz * 6.0 + vField.y * 5.0);' }) };
 }
 
 /** Lets grass and wheat grow around the camera, for the highest graphics. Not much of it does in snow or sand. */
@@ -88,8 +89,8 @@ export function scar(landscape: Landscape, mark: Mark) {
       rocks.instanceMatrix.needsUpdate = true;
     }
   }
-  if (mark.raised) group.add(earthwork(mark.raised, landscape.built));
-  if (mark.bridge) group.add(timberBridge(mark.bridge, landscape.built));
+  if (mark.raised) group.add(earthwork(mark.raised, mark, landscape.built));
+  if (mark.bridge) group.add(bridgeOfTimber(mark.bridge, landscape.built));
   if (mark.planks?.sinks) { const { planks } = mark; group.remove(...group.children.filter(({ userData: { bridge } }) => bridge && distance(bridge, planks) < 0.1)); }
   const { breach, cracked } = mark;
   if (breach || cracked) for (const farms of group.children) if (farms instanceof THREE.Mesh && farms.userData.stones) {
@@ -721,35 +722,48 @@ function darkenFoot(part: THREE.BufferGeometry): THREE.BufferGeometry {
   return part;
 }
 /** The heaps that make up a bank of earth. */
-function heaps(from: { x: number; z: number }, to: { x: number; z: number }, random: () => number, tall = 1.2) {
+function heaps(from: { x: number; z: number }, to: { x: number; z: number }, random: () => number) {
   const pieces = Math.max(1, Math.round(distance(from, to) / 0.7));
   return Array.from({ length: pieces + 1 }, (_, i) => {
-    const t = i / pieces, x = from.x + (to.x - from.x) * t, z = from.z + (to.z - from.z) * t, high = tall + random() * 0.16;
+    const t = i / pieces, x = from.x + (to.x - from.x) * t, z = from.z + (to.z - from.z) * t, high = 1.2 + random() * 0.16;
     const heap = leafMass([0, 0, 0], [1.5, high, 0.85 + random() * 0.12], random() * 9, new THREE.Color(0x5f4a30).multiplyScalar(0.85 + random() * 0.25).getHex(), 2);
     return { heap: heap.rotateY(Math.atan2(from.z - to.z, to.x - from.x) + (random() - 0.5) * 0.25).translate(x, groundHeight(x, z), z), x, z };
   });
 }
-/** A bank that sappers have thrown up in the middle of a battle. */
-function earthwork({ from, to }: Wall, material: THREE.Material): THREE.Mesh {
-  const made = heaps(from, to, Math.random, 0.95), stones: Stone[] = [];
+/** What sappers have put up in the middle of a battle, whole or as far as they have come. `done` runs from 0 to 1. */
+function earthwork(wall: Wall, ditch: Point, material: THREE.Material): THREE.Mesh {
+  const pieces = fieldwork(wall, ditch, groundHeight, randomFrom(Math.round((wall.from.x * 13 + wall.from.z * 7) * 10))), stones: Stone[] = [];
   let first = 0;
-  for (const { heap, x, z } of made) { stones.push({ x, z, first, count: heap.attributes.position.count }); first += heap.attributes.position.count; }
-  const mesh = new THREE.Mesh(merge(made.map(({ heap }) => heap)), material);
+  for (const { part, x, z } of pieces) { stones.push({ x, z, first, count: part.attributes.position.count }); first += part.attributes.position.count; }
+  const mesh = new THREE.Mesh(merge(pieces.map(({ part }) => part)), material);
   mesh.castShadow = mesh.receiveShadow = true;
   mesh.userData.stones = stones;
   return mesh;
 }
-/** A narrow bridge that sappers have laid over the river: planks on beams, on trestles that stand in the water. */
-function timberBridge({ from, to }: { from: Point; to: Point }, material: THREE.Material): THREE.Mesh {
-  const middle = { x: (from.x + to.x) / 2, z: (from.z + to.z) / 2 }, half = RIVER.timber / 2 - 0.3, span = RIVER.half * 2 + 3.4, planks = 34, shade = (color: number) => new THREE.Color(color).multiplyScalar(0.75 + Math.random() * 0.45).getHex();
-  const mesh = new THREE.Mesh(merge([
-    ...Array.from({ length: planks }, (_, i) => box([(Math.random() - 0.5) * 0.18, 0.29 + Math.random() * 0.02, ((i + 0.5) / planks - 0.5) * span], [half * 2 + 0.3, 0.08, (span / planks) * 0.93], shade(0x9a7c54)).rotateY((Math.random() - 0.5) * 0.03)),
-    ...[-0.75, 0, 0.75].map((x) => box([x * half, 0.16, 0], [0.2, 0.2, span * 0.97], 0x6a5238)),
-    ...[-0.34, -0.11, 0.11, 0.34].flatMap((k) => [box([0, 0, k * span], [half * 2 + 0.5, 0.2, 0.22], 0x5f4a32), ...[-1, 1].map((s) => limb([[s * (half - 0.1), 0.1, k * span], [s * (half + 0.25), -2.3, k * span]], [0.12, 0.13], shade(0x6a5238), { sides: 6, rings: 2 }))]),
-  ].map((part) => part.rotateY(Math.atan2(from.z - to.z, to.x - from.x)).translate(middle.x, 0, middle.z))), material);
+function bridgeOfTimber({ from, to }: { from: Point; to: Point }, material: THREE.Material): THREE.Mesh {
+  const mesh = new THREE.Mesh(merge(timberBridge(from, to, randomFrom(Math.round((from.x * 13 + from.z * 7) * 10)))), material);
   mesh.castShadow = mesh.receiveShadow = true;
-  mesh.userData.bridge = middle;
+  mesh.userData.bridge = { x: (from.x + to.x) / 2, z: (from.z + to.z) / 2 };
   return mesh;
+}
+/** Shows what sappers are still working on: a bank grows out of the ground, and a bridge gets one piece after another. */
+export function showWorks(landscape: Landscape, works: { bridge: boolean; from: Point; to: Point; ditch: Point; done: number }[]) {
+  const { group, built, sites } = landscape, seen = new Set<string>();
+  for (const { bridge, from, to, ditch, done } of works) {
+    const key = [bridge, from.x.toFixed(1), from.z.toFixed(1)].join(' ');
+    seen.add(key);
+    let mesh = sites.get(key);
+    if (!mesh) {
+      mesh = bridge ? bridgeOfTimber({ from, to }, built) : earthwork({ from, to, earth: true }, ditch, built);
+      delete mesh.userData.stones; delete mesh.userData.bridge; // it can't be shot to pieces before it stands
+      sites.set(key, mesh);
+      group.add(mesh);
+      landscape.scarred = true;
+    }
+    if (bridge) mesh.geometry.setDrawRange(0, Math.floor((mesh.geometry.index!.count * done) / 3) * 3);
+    else mesh.position.y = -1.15 * (1 - done);
+  }
+  for (const [key, mesh] of sites) if (!seen.has(key)) { group.remove(mesh); mesh.geometry.dispose(); sites.delete(key); }
 }
 /** Houses, barns and the dry stone walls around their yards. */
 const PANE = 0x1d2329, CHURCH_PANE = 0x20262c;
@@ -792,8 +806,10 @@ function buildFarms(fog: FogOfWar, ground: Ground, lamps: boolean): THREE.Mesh[]
     for (const [y, size, thick] of [[0.18, 0.75, 0.58], [0.62, 0.62, 0.48], [0.97, 0.7, 0.42]]) for (let along = 0; along < length; along += size) {
       const t = Math.min(1, (along + size / 2) / length), x = from.x + (to.x - from.x) * t, z = from.z + (to.z - from.z) * t;
       const shade = new THREE.Color(ground.spec.desert ? 0xb8925e : STONE).multiplyScalar(0.72 + random() * 0.5).getHex();
-      const stone = paint(new THREE.BoxGeometry(size * 0.97, y < 0.3 ? 0.8 : 0.42, thick * (0.88 + random() * 0.24)).rotateZ((random() - 0.5) * 0.08), shade);
-      parts.push(stone.rotateY(turn + (random() - 0.5) * 0.1).translate(x, groundHeight(x, z) + y, z));
+      const low = y < 0.3, split = 0.35 + random() * 0.3; // two stones to a length, seldom of the same size
+      const pair = [split, 1 - split].map((share, k) => fieldstone([size * share * 1.08, (low ? 0.86 : 0.45) * (0.92 + random() * 0.14), thick * (0.92 + random() * 0.24)], new THREE.Color(shade).multiplyScalar(0.88 + random() * 0.24).getHex(), random).rotateZ((random() - 0.5) * 0.14).translate(((k ? split : split - 1) * size) / 2, 0, 0));
+      const stone = merge(pair);
+      parts.push(stone.rotateY(turn + (random() - 0.5) * 0.08).translate(x, groundHeight(x, z) + y, z));
       stones.push({ x, z, first, count: stone.attributes.position.count });
       first += stone.attributes.position.count;
     }
@@ -840,19 +856,8 @@ function buildRiver(fog: FogOfWar, ground: Ground): THREE.Mesh[] {
   water.receiveShadow = true;
 
   const stones: THREE.BufferGeometry[] = [];
-  const span = RIVER.half * 2 + 3.4, random = randomFrom(17);
-  for (const { from, to } of reaches.filter((r) => r.kind === 'bridge')) {
-    const x = (from.x + to.x) / 2, z = (from.z + to.z) / 2, turn = Math.atan2(from.z - to.z, to.x - from.x), width = RIVER.bridge;
-    const parts = [
-      box([0, 0.1, 0], [width + 0.2, 0.44, span], 0x857c6b), box([0, -0.35, 0], [width - 0.2, 0.6, span * 0.92], 0x5f584c),
-      ...[-1, 0, 1].map((k) => box([0, -1.3, k * span * 0.27], [width + 0.5, 2.4, 0.9], 0x766e5f)),
-      ...[-1, 1].flatMap((side) => Array.from({ length: 12 }, (_, i) => {
-        const shade = new THREE.Color(STONE).multiplyScalar(0.75 + random() * 0.45).getHex();
-        return box([side * (width / 2 + 0.12), 0.66, (i / 11 - 0.5) * (span - 0.9)], [0.42, 0.85 + random() * 0.08, span / 12], shade);
-      })),
-    ];
-    for (const part of parts) stones.push(part.rotateY(turn).translate(x, 0, z));
-  }
+  const random = randomFrom(17);
+  for (const { from, to } of reaches.filter((r) => r.kind === 'bridge' && !r.timber)) stones.push(...stoneBridge(from, to, random));
   if (!stones.length) return [water];
   const bridges = new THREE.Mesh(merge(stones), fog.apply(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92 }), { color: 'diffuseColor.rgb *= 0.65 + 0.6 * noise(vField.xz * 3.0 + vField.y * 4.0);' }));
   bridges.castShadow = bridges.receiveShadow = true;
