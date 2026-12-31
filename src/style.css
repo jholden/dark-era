@@ -71,6 +71,10 @@ svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width:
 #friend summary { cursor: pointer; }
 #friend label { display: block; margin-top: 10px; }
 #join button { margin-top: 8px; }
+#party { display: flex; gap: 8px; margin: 8px 0; }
+#party[hidden] { display: none; }
+#code { width: 120px; padding: 7px 10px; font: 700 20px var(--display); letter-spacing: 4px; text-transform: uppercase; }
+#party-code { display: block; margin: 4px 0; font: 700 46px/1.1 var(--display); letter-spacing: 10px; color: var(--bright); user-select: text; }
 #link, #join-link { width: 100%; margin-top: 4px; padding: 7px; font: 14px monospace; user-select: text; }
 
 #result { width: 440px; }

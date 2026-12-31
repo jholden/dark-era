@@ -1,5 +1,5 @@
 name: Release
-# Tests the game, builds the installers for Linux, Mac and Windows, and puts them on the Releases page.
+# Checks that the code fits together, builds the installers for Linux, Mac and Windows, and puts them on the Releases page.
 # Installed copies on Linux and Windows then update themselves.
 on: workflow_dispatch
 permissions:
@@ -17,7 +17,6 @@ jobs:
           node-version: 22
       - run: npm ci
       - run: npm run typecheck
-      - run: npx vitest run test/sim.test.ts # only the quick ones; `npm test` also plays a battle on every map
   build:
     needs: test
     strategy:

@@ -57,14 +57,20 @@
         <div id="hours" class="choices"></div>
         <h3>Computer opponent</h3>
         <div id="computer" class="choices" role="group" aria-label="Play against the computer"></div>
-        <details id="friend">
-          <summary>Play with a friend on your network</summary>
-          <label>Send them this invite <input id="link" readonly></label>
-          <form id="join">
-            <label>Or paste their invite here <input id="join-link" type="url" required placeholder="http://192.168.1.5:3000/?room=..."></label>
-            <button>Join</button>
-          </form>
-        </details>
+        <div id="friend">
+          <h3>Play with a friend</h3>
+          <button id="create-party" type="button">Create a party</button>
+          <p id="party-made" hidden>Your party code is <strong id="party-code"></strong> Tell it to your friend, and keep the game open.</p>
+          <form id="party"><input id="code" maxlength="8" autocomplete="off" spellcheck="false" placeholder="Code" aria-label="Your friend's party code"><button>Join party</button></form>
+          <details>
+            <summary>No internet? Use the same Wi-Fi</summary>
+            <label>Send them this invite <input id="link" readonly></label>
+            <form id="join">
+              <label>Or paste their invite here <input id="join-link" type="url" required placeholder="http://192.168.1.5:3000/?room=..."></label>
+              <button>Join</button>
+            </form>
+          </details>
+        </div>
         <p id="status" role="status">Connecting…</p>
       </div>
       <div>

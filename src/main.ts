@@ -19,6 +19,7 @@ import {
 } from './sim';
 import { chartPicture } from './chart';
 import { LegionCards, WarMap } from './panels';
+import { joinParty, openParty, readCode, type Line } from './party';
 import { FIRST_MAP, TitleShow } from './title';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -39,8 +40,10 @@ const inviteLink = new URL(url);
 inviteLink.searchParams.delete('unreachable');
 $<HTMLInputElement>('link').value = inviteLink.href;
 const scheme = location.protocol === 'https:' ? 'wss' : 'ws';
-const socket = new WebSocket(`${scheme}://${location.host}/ws?room=${encodeURIComponent(url.searchParams.get('room')!)}`);
-const send = (message: ClientMessage) => socket.send(JSON.stringify(message));
+const room = `${scheme}://${location.host}/ws?room=${encodeURIComponent(url.searchParams.get('room')!)}`;
+const socket = new WebSocket(room);
+let line: Line = socket; // to the game's server: this computer's own, or in a friend's party his
+const send = (message: ClientMessage) => line.send(JSON.stringify(message));
 
 const field = new Field($<HTMLCanvasElement>('field'), FIRST_MAP);
 const title = new TitleShow(field, $('field'), $<HTMLImageElement>('backdrop'));
@@ -74,8 +77,9 @@ let battleMap: MapId = 'forest';
 let fatalError = false;
 let justStarted = false;
 
-socket.onmessage = (event) => {
-  const message: ServerMessage = JSON.parse(event.data);
+socket.onmessage = (event) => { if (line === socket) receive(event.data); };
+function receive(text: string) {
+  const message: ServerMessage = JSON.parse(text);
   if (message.type === 'lobby') {
     showLobby(message);
     if (battle && leaving) returnToLobby();
@@ -129,14 +133,15 @@ socket.onmessage = (event) => {
     $('status').textContent = message.message;
     fatalError ||= message.fatal;
   }
-};
-socket.onclose = () => {
+}
+socket.onclose = () => { if (line === socket) hangUp(); };
+function hangUp() {
   if (!fatalError) $('status').textContent = 'Connection lost. Press Ctrl+N (Cmd+N on a Mac) for a new game.';
   $<HTMLButtonElement>('ready').disabled = true;
   for (const [, button] of difficultyButtons) button.disabled = true;
   if (battle && !battle.winner) showResult('Connection lost', 'Press Ctrl+N (Cmd+N on a Mac) for a new game.');
   $('rematch').hidden = true;
-};
+}
 
 // --- Screens
 type Screen = 'menu' | 'settings' | 'lobby' | 'battle';
@@ -271,6 +276,38 @@ function showSlots() {
   $('ready').textContent = ready ? 'Not ready' : 'To battle';
 }
 
+$('create-party').onclick = async () => {
+  const button = $<HTMLButtonElement>('create-party');
+  button.disabled = true;
+  button.textContent = 'Creating…';
+  try {
+    $('party-code').textContent = await openParty(room);
+    $('party').hidden = button.hidden = true;
+    $('party-made').hidden = false;
+  } catch {
+    $('status').textContent = "Couldn't create a party. Check your internet connection.";
+    button.disabled = false;
+    button.textContent = 'Create a party';
+  }
+};
+$('party').onsubmit = async (event) => {
+  event.preventDefault();
+  const code = readCode($<HTMLInputElement>('code').value), button = $('party').querySelector('button')!;
+  if (!code) { $('status').textContent = 'A party code has four letters, like KWRT.'; return; }
+  button.disabled = true;
+  $('status').textContent = 'Looking for the party…';
+  const early: string[] = []; // what the host says before the line is ready
+  let joined = false;
+  try {
+    line = await joinParty(code, (text) => { if (joined) receive(text); else early.push(text); }, hangUp);
+    joined = true;
+    socket.close();
+    early.forEach(receive);
+  } catch (error) {
+    $('status').textContent = (error as Error).message;
+  }
+  button.disabled = false;
+};
 $('join').onsubmit = (event) => {
   event.preventDefault();
   const invite = new URL($<HTMLInputElement>('join-link').value);
