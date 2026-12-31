@@ -243,7 +243,7 @@ const LANCE: PerPose<Hold> = (() => {
   };
 })();
 
-const MOUTH: V3 = [0, 1.587, 0.115];
+const MOUTH: V3 = [0, 1.5935, 0.115];
 /** Bandsmen are always playing: 'march' and 'ready' are the two ends of the drumstrokes and swaying horns. */
 const DRUMSTICKS: PerPose<Hold> = (() => {
   const down: Hold = { butt: [0.1, 0.98, 0.3], along: [0, 1, 0.3], right: [-0.1, 1.05, 0.33], left: [0.28, 1.2, 0.3] };
@@ -643,7 +643,7 @@ const PEOPLE: Features[] = [
   { wide: 0.96, long: 1.02, jaw: 1.3, chin: 1.45, cheekbone: 1.35, hollow: 0.5, nose: 1.02, broad: 0.92, hook: 0.35, brow: 1.2, gap: 0.0325, open: 0.94, mouth: 1.05, lips: 0.95, age: 0.15, iris: 0x5a6b4a },
   { wide: 1.09, long: 1.01, jaw: 1.9, chin: 0.9, cheekbone: 0.7, hollow: 0, nose: 0.98, broad: 1.45, hook: 0.1, brow: 1.45, gap: 0.0345, open: 0.84, mouth: 1.12, lips: 0.9, age: 0.75, iris: 0x4a3222 }, // heavy and broad
 ];
-const EYE_LINE = 1.665, EYE_SIZE = 1.22, NOSE_TOP = 1.685, noseTip = (f: Features) => 1.629 - (f.nose - 1) * 0.018;
+const EYE_LINE = 1.665, EYE_SIZE = 1.22, NOSE_TOP = 1.685, noseTip = (f: Features) => 1.635 - Math.max(0, f.nose - 1) * 0.045; // from here to the chin is about as far as up to the brows
 /** How far the nose stands out from the face at this point. */
 function noseAt(x: number, y: number, f: Features): number {
   const tip = noseTip(f), down = (NOSE_TOP - y) / (NOSE_TOP - tip), t = THREE.MathUtils.clamp(down, 0, 1);
@@ -660,7 +660,7 @@ function skullPoint(x: number, y: number, z: number, f: Features) {
   const cheek = front * bell(side, 0.62, 0.19) * bell(y, -0.12, 0.16);
   const hollow = front * bell(side, 0.6, 0.22) * bell(y, -0.46, 0.17) * f.hollow;
   const px = x * headWidth(low, f) + Math.sign(x) * (0.007 * cheek * f.cheekbone - 0.007 * hollow), py = 1.655 + y * 0.12;
-  const pz = z * 0.102 + front * (0.008 * f.brow * bell(y, 0.29, 0.12) - 0.017 * socket + 0.008 * f.chin * bell(side, 0, 0.27) * bell(y, -0.84, 0.14) + 0.0105 * bell(side, 0, 0.36) * bell(y, -0.54, 0.17) - 0.004 * bell(side, 0, 0.3) * bell(y, -0.7, 0.06))
+  const pz = z * 0.102 + front * (0.008 * f.brow * bell(y, 0.29, 0.12) - 0.017 * socket + 0.008 * f.chin * bell(side, 0, 0.27) * bell(y, -0.84, 0.14) + 0.0105 * bell(side, 0, 0.36) * bell(y, -0.49, 0.17) - 0.004 * bell(side, 0, 0.3) * bell(y, -0.65, 0.06))
     - low ** 2 * 0.018 * (z < 0 ? -1 : 0.4) + 0.004 + cheek * 0.0045 * f.cheekbone - hollow * 0.004 + (z > 0 ? noseAt(px, py, f) : 0);
   return { at: [px, py, pz] as V3, front, socket, cheek, hollow };
 }
@@ -722,7 +722,7 @@ function face(f: Features): THREE.BufferGeometry[] {
   shaped.forEach(({ at: [x, y], front, socket, cheek, hollow }, i) => {
     // Shaded sockets, ruddy cheeks and nose, a shadow of beard along the jaw, and the lines and bags that come with age.
     const up = directions[i][1], side = Math.abs(x), jaw = front * THREE.MathUtils.clamp((-up - 0.3) * 3, 0, 1) * (0.45 + 0.75 * f.age);
-    const fold = front * bell(side, 0.017 + (1.617 - y) * 0.45, 0.0045) * bell(y, 1.604, 0.014), bag = front * bell(side, f.gap, 0.013) * bell(y, 1.6515, 0.0045);
+    const fold = front * bell(side, 0.017 + (MOUTH[1] + 0.03 - y) * 0.45, 0.0045) * bell(y, MOUTH[1] + 0.017, 0.014), bag = front * bell(side, f.gap, 0.013) * bell(y, 1.6515, 0.0045);
     const shade = 1 - 0.3 * socket - 0.22 * bell(up, -0.98, 0.2) - 0.14 * hollow - f.age * (0.2 * fold + 0.16 * bag), red = Math.min(1, cheek + 0.7 * front * bell(side, 0, 0.014) * bell(y, noseTip(f), 0.012));
     color.setXYZ(i, color.getX(i) * shade * (1 + 0.05 * red - 0.16 * jaw), color.getY(i) * shade * (1 - 0.16 * red - 0.17 * jaw), color.getZ(i) * shade * (1 - 0.18 * red - 0.1 * jaw));
   });
@@ -733,14 +733,14 @@ function face(f: Features): THREE.BufferGeometry[] {
   ];
   const eye = f.gap, depth = onFace(f, eye, EYE_LINE, 0)[2];
   if (!fine) return [...shared, limb([[0, 1.678, 0.098], [0, 1.652, 0.112], [0, noseTip(f), 0.12]], [0.0085, 0.0095, 0.0145], SKIN, { sides: 7, rings: 5 }), ...both((s) => [ball([s * eye, EYE_LINE, depth], [0.011, 0.006, 0.005], 0x2b2119, 5)])];
-  const w = 0.021 * f.mouth, l = f.lips, lid = 0.0052 * f.open;
+  const w = 0.021 * f.mouth, l = f.lips, lip = MOUTH[1], lid = 0.0052 * f.open;
   // Points on the eyeball's surface, for the lids to lie on. `socket` is how deep its center sits.
   const socket = depth + 0.0066 - 0.0128 * EYE_SIZE;
   const onEye = (s: number, x: number, y: number): V3 => [s * (eye + x * EYE_SIZE), EYE_LINE + y * EYE_SIZE, socket + Math.sqrt(Math.max(0, 0.0128 ** 2 - x * x * 0.8 - y * y)) * EYE_SIZE * 0.98];
   return [
     ...shared,
-    limb([onFace(f, -w, 1.5885, -0.001), onFace(f, -w * 0.4, 1.592, 0), onFace(f, 0, 1.5907, 0), onFace(f, w * 0.4, 1.592, 0), onFace(f, w, 1.5885, -0.001)], [0.0016, 0.0036 * l, 0.0038 * l, 0.0036 * l, 0.0016], LIPS, { sides: 6, rings: 8 }),
-    limb([onFace(f, -w * 0.88, 1.5865, -0.001), onFace(f, 0, 1.5828, 0), onFace(f, w * 0.88, 1.5865, -0.001)], [0.0016, 0.005 * l, 0.0016], LIPS, { sides: 6, rings: 7 }),
+    limb([onFace(f, -w, lip + 0.0015, -0.001), onFace(f, -w * 0.4, lip + 0.005, 0), onFace(f, 0, lip + 0.0037, 0), onFace(f, w * 0.4, lip + 0.005, 0), onFace(f, w, lip + 0.0015, -0.001)], [0.0016, 0.0036 * l, 0.0038 * l, 0.0036 * l, 0.0016], LIPS, { sides: 6, rings: 8 }),
+    limb([onFace(f, -w * 0.88, lip - 0.0005, -0.001), onFace(f, 0, lip - 0.0042, 0), onFace(f, w * 0.88, lip - 0.0005, -0.001)], [0.0016, 0.005 * l, 0.0016], LIPS, { sides: 6, rings: 7 }),
     ...both((s) => [
       ball([s * 0.0062 * f.broad, noseTip(f) - 0.0082, onFace(f, 0.0062, noseTip(f) - 0.0082, 0)[2]], [0.0031, 0.0022, 0.0036], 0x53301f, 4), // nostril
       ball([s * eye, EYE_LINE, socket], [0.0136 * EYE_SIZE, 0.0112 * EYE_SIZE, 0.0118 * EYE_SIZE], EYE, 8),
@@ -834,7 +834,7 @@ function beard(f: Features): THREE.BufferGeometry {
   const across = fewer(27, 9), rows = fewer(9, 5), points: V3[] = [];
   for (let r = 0; r < rows; r++) for (let k = 0; k < across; k++) {
     const t = r / (rows - 1), turn = ((k / (across - 1)) * 2 - 1) * 1.5, middle = bell(turn, 0, 0.5);
-    const top = 1.635 - 0.058 * Math.min(1, bell(turn, 0, 0.62) * 1.12), y = top + (1.54 - top) * Math.min(1, t * 1.15), up = THREE.MathUtils.clamp((y - 1.655) / 0.12, -0.97, 1), c = Math.sqrt(1 - up * up);
+    const top = 1.635 - 0.0515 * Math.min(1, bell(turn, 0, 0.62) * 1.12), y = top + (1.54 - top) * Math.min(1, t * 1.15), up = THREE.MathUtils.clamp((y - 1.655) / 0.12, -0.97, 1), c = Math.sqrt(1 - up * up);
     const [x, , z] = skullPoint(Math.sin(turn) * c, up, Math.cos(turn) * c, f).at;
     const thick = -0.002 + Math.sin(Math.PI * Math.min(0.75, t * 0.8)) * (0.0115 + 0.006 * middle) + (t > 0.2 ? 0.0016 * Math.sin(k * 2.3) : 0), droop = t ** 3 * (0.006 + 0.02 * middle + 0.004 * Math.sin(k * 2.3));
     points.push([x + Math.sin(turn) * thick, y - droop, (z + Math.cos(turn) * thick) * (t === 1 ? 0.8 : 1)]);
@@ -848,7 +848,7 @@ function hair(style: number, f: Features): THREE.BufferGeometry[] {
   const crop = ball([0, 1.665, -0.03], [0.099, 0.11, 0.095], HAIR, 9);
   // Whiskers lie on the cheek just in front of the ear.
   const sideburns = (length: number) => both((s) => [limb([onCheek(f, s * 1.4, 1.705, 0), onCheek(f, s * 1.36, 1.66, 0), onCheek(f, s * 1.3, 1.625, 0), onCheek(f, s * 1.18, 1.622 - length, 0)], [0.012, 0.0125, 0.012, 0.004], HAIR, { sides: 7, rings: 7 })]);
-  const moustache = (width: number, lift: number) => both((s) => [limb([onFace(f, 0, 1.606, 0.003), onFace(f, s * width * 0.55, 1.6, 0.003), onFace(f, s * Math.min(width, 0.05), 1.6 + lift, width > 0.05 ? 0.014 : 0.002)], [0.01, 0.009, 0.003], HAIR, { sides: 5, rings: 4 })]);
+  const moustache = (width: number, lift: number) => both((s) => [limb([onFace(f, 0, MOUTH[1] + 0.019, 0.003), onFace(f, s * width * 0.55, MOUTH[1] + 0.013, 0.003), onFace(f, s * Math.min(width, 0.05), MOUTH[1] + 0.013 + lift, width > 0.05 ? 0.014 : 0.002)], [0.01, 0.009, 0.003], HAIR, { sides: 5, rings: 4 })]);
   switch (style) {
     case 0: return [crop, ...sideburns(0.04), ...moustache(0.036, -0.004)];
     case 1: return [crop, ...sideburns(0.04), ...moustache(0.034, -0.01), beard(f)];
@@ -865,7 +865,7 @@ function hair(style: number, f: Features): THREE.BufferGeometry[] {
         const lock = (y: number, out: number, wave: number): V3 => [x * (0.09 + out) + z * wave, y, z * (0.094 + out) - 0.018 - x * wave];
         return limb([lock(1.71, 0, 0), lock(1.67, 0.012, 0.008), lock(1.71 - long * 0.75, 0.008, -0.008), lock(1.71 - long, 0.02, 0.004)], [0.02, 0.023, 0.018, 0.005], HAIR, { sides: 6, rings: 7 });
       }),
-      limb([onFace(f, 0, 1.572, 0), onFace(f, 0, 1.557, 0), [0, 1.532, 0.058]], [0.007, 0.0165, 0.006], HAIR, { sides: 7, rings: 5 }),
+      limb([onFace(f, 0, 1.576, 0), onFace(f, 0, 1.559, 0), [0, 1.532, 0.058]], [0.007, 0.0165, 0.006], HAIR, { sides: 7, rings: 5 }),
     ];
     default: return [crop, ...sideburns(0.02), ...moustache(0.062, 0.03)]; // a grand curled moustache
   }
