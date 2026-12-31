@@ -574,7 +574,7 @@ function trunk(u: Outfit, nation: Nation, pack: boolean, streaming: boolean, fea
     ] : []),
   ];
   const head = [
-    ...face(features),
+    ...face(features, !COVERS_EARS.includes(u.hair)),
     ...hair(u.hair, features).map(tuckHair),
     ...hatOf(u, nation, features),
   ];
@@ -708,8 +708,24 @@ function sheet(points: V3[], around: number, closed: boolean, color: number): TH
   g.computeVertexNormals();
   return paint(g, color);
 }
+/** An ear: a shallow bowl inside a rolled rim, with a fold, a hollow and a lobe. It leans back a little, and its back edge stands out from the head. */
+function ear(s: 1 | -1): THREE.BufferGeometry[] {
+  // So far forward, up and out from the middle of the ear.
+  const at = (ahead: number, up: number, out: number): V3 => [s * (0.089 + out + (0.014 - ahead) * 0.5), 1.655 + up, -0.004 + ahead - up * 0.2];
+  const ridge = (points: [number, number][], out: number, radii: number[]) => limb(points.map(([ahead, up]) => at(ahead, up, out)), radii, SKIN, { sides: 6, rings: 18 });
+  const bowl = ball([0, 0, 0], [0.0045, 0.028, 0.0155], SKIN, 9), spots = bowl.attributes.position;
+  for (let i = 0; i < spots.count; i++) spots.setXYZ(i, ...at(spots.getZ(i) - 0.001, spots.getY(i) + 0.003, s * spots.getX(i) - 0.002));
+  bowl.computeVertexNormals();
+  return [
+    bowl,
+    ridge([[0.002, 0.001], [0.011, 0.007], [0.0135, 0.018], [0.008, 0.029], [-0.003, 0.0325], [-0.013, 0.026], [-0.0175, 0.012], [-0.016, -0.004], [-0.0095, -0.018], [-0.003, -0.026]], 0.0015, [0.0018, 0.0032, 0.0036, 0.0038, 0.0038, 0.0038, 0.0036, 0.0032, 0.003, 0.0026]), // the rim
+    ridge([[0.002, 0.021], [-0.006, 0.015], [-0.0095, 0.004], [-0.008, -0.008], [-0.002, -0.0145], [0.004, -0.014]], 0.001, [0.0018, 0.003, 0.0032, 0.003, 0.0032, 0.0024]), // the fold inside it
+    ball(at(0.002, -0.004, 0.0002), [0.0026, 0.0088, 0.0062], 0xa26a50, 7), // the hollow
+    ball(at(0.0105, -0.005, 0.0012), [0.0032, 0.0062, 0.0036], SKIN, 6), ball(at(0.001, -0.0255, -0.0005), [0.0042, 0.0075, 0.0068], SKIN, 7), // the flap before it, and the lobe
+  ];
+}
 /** A head with brow, eye sockets, nose, cheekbones, jaw and chin, and the features that sit on it. */
-function face(f: Features): THREE.BufferGeometry[] {
+function face(f: Features, showsEars: boolean): THREE.BufferGeometry[] {
   const fine = isDetailed(), around = fewer(42, 14), down = fewer(34, 10);
   // Most of the polygons go to the front, around the nose and mouth. The back is under his hair.
   const directions = Array.from({ length: (down + 1) * around }, (_, i): V3 => {
@@ -729,7 +745,7 @@ function face(f: Features): THREE.BufferGeometry[] {
   const both = (make: (s: 1 | -1) => THREE.BufferGeometry[]) => [...make(-1), ...make(1)];
   const shared = [
     skull, limb([[0, 1.55, 0], [0, 1.47, -0.012]], [0.05, 0.054], SKIN, { rings: 3 }),
-    ...both((s) => [ball([s * 0.086, 1.648, -0.004], [0.011, 0.029, 0.018], SKIN, 6)]),
+    ...both((s) => (!showsEars ? [] : fine ? ear(s) : [ball([s * 0.09, 1.655, -0.008], [0.011, 0.031, 0.018], SKIN, 6)])),
   ];
   const eye = f.gap, depth = onFace(f, eye, EYE_LINE, 0)[2];
   if (!fine) return [...shared, limb([[0, 1.678, 0.098], [0, 1.652, 0.112], [0, noseTip(f), 0.12]], [0.0085, 0.0095, 0.0145], SKIN, { sides: 7, rings: 5 }), ...both((s) => [ball([s * eye, EYE_LINE, depth], [0.011, 0.006, 0.005], 0x2b2119, 5)])];
@@ -842,6 +858,7 @@ function beard(f: Features): THREE.BufferGeometry {
   return sheet(points, across, false, HAIR);
 }
 
+const COVERS_EARS = [3, 4]; // the long ways to wear it
 /** Six ways to wear hair and whiskers. */
 function hair(style: number, f: Features): THREE.BufferGeometry[] {
   const both = (make: (s: 1 | -1) => THREE.BufferGeometry[]) => [...make(-1), ...make(1)];
