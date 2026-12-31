@@ -1,4 +1,4 @@
-// What cold does on snowy maps: men and horses leave tracks, and their breath steams.
+// What snow and sand show: men and horses leave tracks in both, and in the cold their breath steams.
 import * as THREE from 'three';
 import type { Figure } from './army';
 import type { FogOfWar } from './fog';
@@ -39,6 +39,9 @@ export class Winter {
     this.walked = new WeakMap();
   }
 
+  /** Tracks in sand are only a darker shade of it. */
+  tint(desert: boolean) { (this.prints.material as THREE.MeshStandardMaterial).color.set(desert ? 0x8a6a40 : 0x8b97aa); }
+
   animate(men: Figure[], dt: number, ground: Ground, smoke: Smoke, focus: { x: number; z: number }, zoom: number) {
     for (const f of men) {
       if (!f.visible || Number.isNaN(f.x) || f.recruit.role === 'gun') continue;
@@ -50,6 +53,7 @@ export class Winter {
         last.x = f.x;
         last.z = f.z;
       }
+      if (!ground.spec.snowy) continue;
       last.breath -= dt;
       if (last.breath > 0) continue;
       last.breath = (f.speed > 1 ? STEAMS.marching : STEAMS.still) * (0.8 + Math.random() * 0.4);

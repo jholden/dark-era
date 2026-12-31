@@ -99,11 +99,11 @@ export class Sound {
   }
 
   /** Rain on the ground, or a howling wind, from 0 to 1. */
-  setWeather(storm: number, snowy: boolean) {
+  setWeather(storm: number, dry: boolean) {
     if (!this.context) return;
     const now = this.context.currentTime;
     const recording = this.recordings.get('rain');
-    if (!this.rain && recording && storm > 0 && !snowy) {
+    if (!this.rain && recording && storm > 0 && !dry) {
       const source = this.context.createBufferSource();
       this.rain = this.context.createGain();
       this.rain.gain.value = 0;
@@ -111,8 +111,8 @@ export class Sound {
       source.connect(this.rain).connect(this.effects);
       source.start();
     }
-    this.rain?.gain.setTargetAtTime(snowy ? 0 : storm * RAIN_LEVEL, now, 0.8);
-    this.gale.gain.setTargetAtTime(snowy ? storm * 0.11 : 0, now, 0.5);
+    this.rain?.gain.setTargetAtTime(dry ? 0 : storm * RAIN_LEVEL, now, 0.8);
+    this.gale.gain.setTargetAtTime(dry ? storm * 0.11 : 0, now, 0.5);
   }
   private rain: GainNode | null = null;
   private gale!: GainNode;

@@ -4,6 +4,7 @@ import { ACROSS, FORWARD, MAPS, generate, type Building, type Block, type Farm, 
 
 export interface Point { x: number; z: number }
 export interface Tree extends Point { size: number; kind: number }
+const PALM = 3; // the other kinds are oaks, birches and firs
 const FARM_REACH = 14; // from the middle of a farm to its farthest corner
 const YARD = { halfWidth: 11, halfDepth: 8, gate: 1.7 };
 const WALL_HALF_THICKNESS = 0.3;
@@ -111,7 +112,7 @@ export class Ground {
       const p = { x: (random() * 2 - 1) * (MAP.halfWidth + 6), z: (random() * 2 - 1) * (MAP.halfDepth + 6) };
       const size = 0.8 + random() * 0.55;
       const pick = random();
-      const kind = this.spec.snowy ? (pick < 0.75 ? 2 : 1) : Math.floor(pick * 3); // firs suit the winter maps
+      const kind = this.spec.desert ? PALM : this.spec.snowy ? (pick < 0.75 ? 2 : 1) : Math.floor(pick * 3); // firs suit the winter maps
       if (this.woodsDepth(p) < 1.03 || this.nearFarm(p) || this.toRiver(p) < RIVER.half + 3 || this.toRoad(p) < ROADSIDE || this.trees.some((t) => distance(t, p) < this.spec.treeSpacing)) continue;
       this.trees.push({ ...p, size, kind });
     }

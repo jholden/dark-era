@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import type { Building } from './battlefields';
 import type { Land } from './cover';
 import type { FogOfWar } from './fog';
-import { SNOW_CAPS, box, groundHeight, leafMass, sway } from './landscape';
+import { RAGGED, SNOW_CAPS, box, groundHeight, leafMass, sway } from './landscape';
 import { MAP, RIVER, distance, randomFrom, type Ground, type Point } from './map';
 import { limb, merge, paint, turned } from './shapes';
 
@@ -41,7 +41,7 @@ export function buildUndergrowth(fog: FogOfWar, ground: Ground, land: Land): THR
   };
   const leafy = (dark: number) => (snowy ? new THREE.Color().setHSL(0.08 + random() * 0.03, 0.22, dark * 0.75) : new THREE.Color().setHSL(0.17 + random() * 0.11, 0.3, dark + random() * 0.25));
   const wild = (low: number, high: number) => { const size = low + random() * (high - low); return { turn: random() * 6.28, size, tall: size * (0.75 + random() * 0.5) }; };
-  const leaves = fog.apply(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.88 }), { relief, vertex: sway('max(0.0, position.y - 0.3)', 0.05), color: 'diffuseColor.rgb *= 0.4 + 1.1 * (noise(vField.xz * 6.0 + vField.y * 4.0) * 0.55 + noise(vField.zy * 13.0 + vField.x * 6.0) * 0.45);' });
+  const leaves = fog.apply(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.88 }), { relief: RAGGED + (relief ?? ''), vertex: sway('max(0.0, position.y - 0.3)', 0.05), color: 'diffuseColor.rgb *= 0.4 + 1.1 * (noise(vField.xz * 6.0 + vField.y * 4.0) * 0.55 + noise(vField.zy * 13.0 + vField.x * 6.0) * 0.45);' });
   const wood = fog.apply(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 }), { relief, color: 'diffuseColor.rgb *= 0.6 + 0.7 * noise(vField.xz * 7.0 + vField.y * 9.0);' });
   const bush = merge([leafMass([0, 0.45, 0], [0.85, 0.7, 0.8], 3, 0x587238, 2), leafMass([0.65, 0.3, 0.3], [0.6, 0.5, 0.6], 8, 0x4c6530, 2), leafMass([-0.45, 0.32, -0.5], [0.65, 0.5, 0.55], 5, 0x647c3e, 2)]);
   const sapling = merge([limb([[0, -0.2, 0], [0.04, 1, 0], [0, 2.1, 0.03]], [0.06, 0.045, 0.02], 0x6a5842, { sides: 5, rings: 4 }), leafMass([0, 1.75, 0], [0.55, 0.75, 0.55], 2, 0x6b8a3c, 2), leafMass([0.18, 2.4, 0.05], [0.36, 0.5, 0.36], 6, 0x7a9846, 2)]);
@@ -130,11 +130,15 @@ export function buildYards(ground: Ground, land: Land): THREE.BufferGeometry[] {
       beside(b, -end * w * 0.55, d + 1.2, 1.3, end > 0 ? 0.12 : Math.PI + 0.12, () => cart(look % 2 === 0));
     } else if (kind === 'church') for (const side of [-1, 1]) beside(b, w * 0.3, side * (d + 2.1), 2.2, side > 0 ? Math.PI : 0, () => graves(random));
   }
-  // Split rail fences along two or three sides of a field, with gaps where panels have rotted away.
-  for (const field of land.fields) for (const [x, z, along] of land.edgeOf(field)) {
-    const p = { x: field.x + x * Math.cos(field.turn) + z * Math.sin(field.turn), z: field.z - x * Math.sin(field.turn) + z * Math.cos(field.turn) };
-    if (random() < 0.24 || !isFree(p, 1.3)) continue;
-    put([box([-1.2, 0.45, 0], [0.12, 1.3, 0.12], OLD_WOOD), ...[0.45, 0.88].map((y) => box([0, y, 0.07], [2.5, 0.1, 0.06], OLD_WOOD).rotateZ((random() - 0.5) * 0.08))], p, field.turn + (along ? 0 : Math.PI / 2));
+  // Split rail fences all around the fields, with a gate. The rails run from post to post, so they follow the ground.
+  for (const field of land.fields) {
+    const posts = land.fenceOf(field).map((p) => ({ ...p, free: isFree(p, 1), up: groundHeight(p.x, p.z), tall: 1.05 + random() * 0.12 }));
+    posts.forEach((post, i) => {
+      if (!post.free) return;
+      parts.push(limb([[post.x, post.up - 0.3, post.z], [post.x + (random() - 0.5) * 0.06, post.up + post.tall, post.z + (random() - 0.5) * 0.06]], [0.075, 0.06], OLD_WOOD, { sides: 6, rings: 2 }));
+      const next = posts[i + 1];
+      if (next?.free) for (const y of [0.42, 0.86]) parts.push(limb([[post.x, post.up + y + (random() - 0.5) * 0.07, post.z], [next.x, next.up + y + (random() - 0.5) * 0.07, next.z]], [0.045, 0.055, 0.04], random() < 0.5 ? OLD_WOOD : WOOD, { sides: 5, rings: 2, flatten: 0.7 }));
+    });
   }
   return parts;
 }

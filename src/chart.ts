@@ -3,7 +3,7 @@ import { MAP, RIVER, distance, groundOf, randomFrom, type Ground } from './map';
 import type { MapId } from './battlefields';
 
 type Ink = [number, number, number];
-const PAPER: Ink = [226, 208, 166], GRASS: Ink = [152, 166, 98], WOODS: Ink = [84, 106, 58], WATER: Ink = [98, 134, 148], ICE: Ink = [176, 198, 206], MARSH: Ink = [118, 138, 104], HILL: Ink = [188, 152, 98], HOLLOW: Ink = [92, 78, 52], SNOW: Ink = [226, 224, 214], ROAD: Ink = [186, 150, 98], INK = '#4a3420';
+const PAPER: Ink = [226, 208, 166], GRASS: Ink = [152, 166, 98], WOODS: Ink = [84, 106, 58], WATER: Ink = [98, 134, 148], ICE: Ink = [176, 198, 206], MARSH: Ink = [118, 138, 104], HILL: Ink = [188, 152, 98], HOLLOW: Ink = [92, 78, 52], SNOW: Ink = [226, 224, 214], SAND: Ink = [222, 190, 128], ROAD: Ink = [186, 150, 98], INK = '#4a3420';
 
 export function drawChart(ground: Ground, width: number): HTMLCanvasElement {
   const height = Math.round((width * MAP.halfDepth) / MAP.halfWidth), scale = width / (MAP.halfWidth * 2);
@@ -11,7 +11,7 @@ export function drawChart(ground: Ground, width: number): HTMLCanvasElement {
   const picture = pen.createImageData(width, height), random = randomFrom(9);
   const onMap = (x: number, y: number) => ({ x: x / scale - MAP.halfWidth, z: y / scale - MAP.halfDepth });
   for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
-    const p = onMap(x + 0.5, y + 0.5), color: Ink = [...(ground.spec.snowy ? SNOW : GRASS)];
+    const p = onMap(x + 0.5, y + 0.5), color: Ink = [...(ground.spec.snowy ? SNOW : ground.spec.desert ? SAND : GRASS)];
     const wash = (ink: Ink, amount: number) => { for (const i of [0, 1, 2]) color[i] += (ink[i] - color[i]) * amount; };
     const rise = ground.rise(p);
     wash(HILL, Math.min(0.55, rise * 0.1));
@@ -42,7 +42,7 @@ export function drawChart(ground: Ground, width: number): HTMLCanvasElement {
     pen.save();
     pen.translate(b.x, b.z);
     pen.rotate(-b.turn);
-    pen.fillStyle = b.kind === 'tower' ? '#6b6357' : b.kind === 'church' ? '#5b2a22' : '#96432f';
+    pen.fillStyle = b.kind === 'tower' ? '#6b6357' : b.kind === 'church' ? '#5b2a22' : b.kind === 'pyramid' ? '#c79a55' : '#96432f';
     pen.fillRect(-b.halfWidth, -b.halfDepth, b.halfWidth * 2, b.halfDepth * 2);
     pen.strokeRect(-b.halfWidth, -b.halfDepth, b.halfWidth * 2, b.halfDepth * 2);
     pen.restore();

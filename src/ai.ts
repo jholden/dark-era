@@ -87,7 +87,7 @@ export function commandArmy(battle: Battle, side: Side, difficulty: Difficulty =
   for (const group of army) {
     const give = (what: Command) => order(group, what);
     if (battle.ground.spec.siege && besiege(battle, side, group, army, enemies, give)) continue;
-    if (battle.ground.spec.mountain && storm(battle, side, group, army, enemies, give)) continue;
+    if (battle.ground.spec.mountain && !battle.ground.spec.uneven?.plan && storm(battle, side, group, army, enemies, give)) continue;
     if (battle.ground.spec.uneven?.plan && keepTo(battle, battle.ground.spec.uneven.plan, side, group, army, enemies, give)) continue;
     const target = pickTarget(battle, skill, group, enemies, infantry);
     const moving = group.men.filter((s) => s.goal).length > group.men.length / 3;
@@ -221,7 +221,7 @@ function keepTo(battle: Battle, plan: Plan, side: Side, group: Group, army: Grou
   if (side === plan.holder) return go(pick(isFoot ? plan.foot : plan.horse));
   if (!plan.ways.length) return false;
   // On to the last place along the way that is no farther off than it is from the one before.
-  const way = pick(plan.ways);
+  const way = pick(isFoot || !battle.ground.spec.mountain ? plan.ways : plan.ways.slice(0, 1)); // horses can't climb a goat path
   let next = 0;
   way.forEach((p, i) => { if (i && distance(group.at, p) < distance(way[i - 1], p) + 5) next = i; });
   if (!group.men.some((s) => s.goal && distance(s.goal, way[next]) < 14) && distance(group.at, way[next]) > 6) give({ kind: 'move', x: way[next].x, z: way[next].z });

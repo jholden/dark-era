@@ -164,6 +164,15 @@ function bendAll(p: THREE.Vector3, pose: HorsePose): THREE.Vector3 {
   return bendLeg(p, leg, move);
 }
 
+/** The nearest place to `p` that is `off` meters outside his skin. */
+function onSkin(p: V3, off: number): V3 {
+  const at = vec(p);
+  for (let i = 0; i < 8; i++) at.addScaledVector(slope(at), off - skin(at.x, at.y, at.z));
+  return at.toArray() as V3;
+}
+/** The noseband, close around his face. */
+const noseband = (): V3[] => Array.from({ length: 14 }, (_, i) => { const a = (i / 14) * Math.PI * 2; return onSkin([Math.cos(a) * 0.12, 1.705 + Math.sin(a) * 0.09, 1.27 + Math.sin(a) * 0.11], 0.003); });
+
 // --- Mane, tail and tack
 type Part = 'coat' | 'hair' | 'leather' | 'cloth' | 'trim' | 'brass' | 'steel' | 'eye';
 const PARTS: Part[] = ['coat', 'hair', 'leather', 'cloth', 'trim', 'brass', 'steel', 'eye'];
@@ -193,16 +202,19 @@ function trappings(pose: HorsePose): [Part, THREE.BufferGeometry][] {
     ['hair', limb(neck([[0, 2.03, 1.02], [0.01, 1.99, 1.12], [0.015, 1.88, 1.185]]), [0.025, 0.032, 0.005], 0, { sides: 6, rings: 6, flatten: 0.5 })],
     ...both((s): [Part, THREE.BufferGeometry][] => [
       ['coat', limb(neck([[s * 0.045, 1.98, 1.005], [s * 0.062, 2.07, 1.015], [s * 0.056, 2.15, 1.035]]), [0.022, 0.03, 0.004], 0, { sides: 7, rings: 7, flatten: 0.55 })],
-      ['eye', ball(neck([[s * 0.071, 1.853, 1.18]])[0], [0.014, 0.021, 0.023], 0, 8)],
-      ['eye', ball(neck([[s * 0.034, 1.605, 1.443]])[0], [0.011, 0.016, 0.011], 0, 6)], // nostril
-      strap([[s * 0.06, 1.99, 1.02], [s * 0.093, 1.85, 1.1], [s * 0.074, 1.7, 1.25], [s * 0.055, 1.6, 1.36]], 0.009),
+      ['eye', ball(neck([onSkin([s * 0.1, 1.855, 1.195], -0.008)])[0], [0.018, 0.02, 0.024], 0, 10)],
+      // A heavy upper lid and a thin lower one.
+      ['coat', limb(neck(([[1.846, 1.166], [1.872, 1.176], [1.88, 1.196], [1.868, 1.217], [1.846, 1.226]] as const).map(([y, z]) => onSkin([s * 0.1, y, z], 0.003))), [0.005, 0.009, 0.01, 0.009, 0.005], 0, { sides: 6, rings: 9 })],
+      ['coat', limb(neck(([[1.846, 1.166], [1.833, 1.182], [1.831, 1.204], [1.846, 1.226]] as const).map(([y, z]) => onSkin([s * 0.1, y, z], 0.001))), [0.004, 0.006, 0.006, 0.004], 0, { sides: 6, rings: 8 })],
+      ['leather', ball(neck([onSkin([s * 0.06, 1.6, 1.46], -0.006)])[0], [0.011, 0.016, 0.012], 0, 6)], // nostril
+      strap([[s * 0.06, 1.99, 1.02], ...([[1.92, 1.06], [1.85, 1.1], [1.77, 1.175], [1.7, 1.25], [1.6, 1.36]] as const).map(([y, z]) => onSkin([s * 0.12, y, z], 0.003))], 0.008),
       ['steel', ball(neck([[s * 0.057, 1.59, 1.37]])[0], [0.009, 0.024, 0.024], 0, 6)],
       strap([[s * 0.057, 1.59, 1.37], [s * 0.2, 1.62, 0.95], [s * 0.13, 1.81, 0.5], [0.08, 1.81, 0.345]], 0.008), // reins, both ends in the rider's left hand
       ['leather', limb([[s * 0.24, 1.47, 0.02], [s * 0.315, 1.2, 0.08], [s * 0.36, 1.04, 0.12]], [0.012, 0.012, 0.012], 0, { sides: 5, rings: 4 })],
       ['steel', hoop([s * 0.375, 1.0, 0.13], 0.052, 0.009, BLADE, [0, 0, Math.PI / 2])],
     ]),
-    ['leather', limb(ring([[0.092, 1.9, 1.08], [0.07, 1.93, 1.17], [-0.07, 1.93, 1.17], [-0.092, 1.9, 1.08], [0, 2.02, 1.0]]), [0.009, 0.009], 0, { sides: 5, rings: 18 })],
-    ['leather', limb(ring([[0.073, 1.71, 1.24], [0, 1.77, 1.34], [-0.073, 1.71, 1.24], [0, 1.64, 1.17]]), [0.009, 0.009], 0, { sides: 5, rings: 16 })],
+    ['leather', limb(neck([-0.09, -0.06, -0.03, 0, 0.03, 0.06, 0.09].map((x) => onSkin([x, 1.97 - Math.abs(x) * 0.6, 1.17 - Math.abs(x) * 0.7], 0.003))), [0.008, 0.008], 0, { sides: 5, rings: 18 })],
+    ['leather', limb(ring(noseband()), [0.008, 0.008], 0, { sides: 5, rings: 30 })],
     ['brass', ball(neck([[0, 1.925, 1.195]])[0], [0.017, 0.022, 0.01], BRASS, 6)],
     // Breast strap, girth, saddlecloth with its border, saddle and rolled cloak.
     ['leather', limb([[0.24, 1.36, 0.16], [0.225, 1.2, 0.58], [0, 1.13, 0.79], [-0.225, 1.2, 0.58], [-0.24, 1.36, 0.16]], [0.017, 0.017], 0, { sides: 6, rings: 18, flatten: 0.5 })],
@@ -238,7 +250,7 @@ function horseModel(detail: number): Model {
     if (i === 0) for (const [name, g] of pieces) for (let v = 0; v < g.attributes.position.count; v++) {
       part.push(PARTS.indexOf(name));
       shade.push(name === 'hair' ? 0.8 + 0.4 * ((v * 7) % 5) / 5 : 1);
-      finish.push(name === 'brass' || name === 'steel' ? 2 : name === 'cloth' || name === 'trim' ? 0 : 4);
+      finish.push(name === 'brass' || name === 'steel' || name === 'eye' ? 2 : name === 'cloth' || name === 'trim' ? 0 : 4);
     }
     return merge([coat, ...pieces.map(([, g]) => { g.deleteAttribute('color'); g.deleteAttribute('finish'); return g; })]);
   });
@@ -262,7 +274,7 @@ export function paintHorse(detail: number, colors: HorseColors): THREE.BufferGeo
   const gray = coat.r > 0.18 && Math.abs(coat.r - coat.b) < 0.12;
   const flat: Record<Exclude<Part, 'coat'>, THREE.Color> = {
     hair: gray ? new THREE.Color(0x8f8a82) : black, leather: new THREE.Color(0x2c1a11), cloth: new THREE.Color(colors.cloth), trim: new THREE.Color(colors.trim),
-    brass: new THREE.Color(BRASS), steel: new THREE.Color(BLADE), eye: new THREE.Color(0x0a0706),
+    brass: new THREE.Color(BRASS), steel: new THREE.Color(BLADE), eye: new THREE.Color(0x24140b),
   };
   const position = geometry.attributes.position;
   const out = new Float32Array(position.count * 3), c = new THREE.Color();

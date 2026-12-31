@@ -12,7 +12,7 @@ import type { MapId } from './battlefields';
 import { MAP, groundOf, type Ground, type Mark, type Point } from './map';
 import type { BattleView, Nation, Recruit } from './protocol';
 import { GUN_CREW, SHELL, carriesTorch, isMounted, isMusketeer, type Side, type UnitType } from './sim';
-import { clarity } from './weather';
+import { clarity, stormKind } from './weather';
 import { Smoke } from './smoke';
 import { Winter } from './winter';
 import { saveMemory, upload } from './lean';
@@ -21,7 +21,7 @@ import { Sound } from './sound';
 const FIELD_OF_VIEW = 40;
 const NEAREST = 8, FARTHEST = 85;
 const CLOSE_UP = 19; // nearer than this, figures are drawn in more detail
-const RAINCLOUD = new THREE.Color(0x59646b), BLIZZARD = new THREE.Color(0xbac5d1);
+const RAINCLOUD = new THREE.Color(0x59646b), BLIZZARD = new THREE.Color(0xbac5d1), SANDSTORM = new THREE.Color(0xb98f58);
 const THUNDER_AFTER = 1.1; // seconds behind the lightning
 /** For people who asked their computer for less motion: no flashes. */
 const STILL = matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -294,15 +294,15 @@ export class Field {
   }
   /** Clouds roll in, everything gets wet, and lightning strikes somewhere out of sight. */
   private weather(dt: number) {
-    const { storm, lightning, light } = this, { snowy } = this.ground.spec;
+    const { storm, lightning, light } = this, { snowy, desert } = this.ground.spec, dry = snowy || !!desert;
     storm.now += (storm.goal - storm.now) * (1 - Math.exp(-dt * 1.5));
     if (storm.now < 0.001) storm.now = 0;
-    this.fog.wet.value = snowy ? 0 : storm.now;
+    this.fog.wet.value = dry ? 0 : storm.now;
     letFall(this.landscape.falling, storm.now);
-    this.sound.setWeather(this.scenic ? 0 : storm.now, snowy);
+    this.sound.setWeather(this.scenic ? 0 : storm.now, dry);
     if (this.scenic) return;
     lightning.since += dt;
-    if (!snowy && storm.now > 0.6 && this.clock > lightning.next) {
+    if (!dry && storm.now > 0.6 && this.clock > lightning.next) {
       if (lightning.next > 0) { lightning.since = 0; this.sound.thunder(THUNDER_AFTER); setTimeout(() => this.shake(0.8), THUNDER_AFTER * 1000); }
       lightning.next = this.clock + 14 + Math.random() * 26;
     }
@@ -310,7 +310,7 @@ export class Field {
     this.sun.intensity = light.sunlight * (1 - 0.72 * storm.now);
     this.sky.intensity = light.daylight * (1 - 0.12 * storm.now) + flash * 1.6;
     this.fog.setClouds({ cover: light.clouds.cover + 0.25 * storm.now, shade: light.clouds.shade });
-    this.background.copy(this.mist).lerp(snowy ? BLIZZARD : RAINCLOUD, storm.now * (this.night ? 0.1 : 0.8));
+    this.background.copy(this.mist).lerp(snowy ? BLIZZARD : desert ? SANDSTORM : RAINCLOUD, storm.now * (this.night ? 0.1 : 0.8));
     this.scene.background = this.background;
     this.fog.setMist(this.background);
   }
@@ -320,6 +320,7 @@ export class Field {
     this.sun.intensity = sky ? sky.sunlight : this.light.sunlight;
     this.sky.intensity = sky ? sky.daylight : this.light.daylight;
     this.fog.setClouds(this.light.clouds);
+    this.winter.tint(!!this.ground.spec.desert);
     this.scene.background = sky ? this.paintSky(this.scenic!.sky) : this.mist;
     this.fog.setMist(sky ? new THREE.Color(sky.horizon) : this.mist);
   }
@@ -361,8 +362,8 @@ export class Field {
     this.storm.goal = view.storm;
     if (view.surrendered) this.army.yield(view.surrendered);
     turnWind(view.wind);
-    this.fog.clarity = clarity(this.ground.spec.snowy, view.storm, this.night ? 'dark' : undefined);
-    this.fog.torchClarity = clarity(this.ground.spec.snowy, view.storm, this.night ? 'torch' : undefined);
+    this.fog.clarity = clarity(stormKind(this.ground.spec), view.storm, this.night ? 'dark' : undefined);
+    this.fog.torchClarity = clarity(stormKind(this.ground.spec), view.storm, this.night ? 'torch' : undefined);
     this.lookout = view.winner ? 'everywhere' : side;
 
     if (!view.winner) this.watch(view);
@@ -495,13 +496,13 @@ export class Field {
       this.nextHearth = this.clock + HEARTH_EVERY;
       for (const at of this.landscape.chimneys) if (Math.hypot(at.x - this.focus.x, at.z - this.focus.z) < 25 + this.zoom * 1.3) this.smoke.chimney(at);
     }
-    if (this.ground.spec.snowy) this.winter.animate(this.living(), pace, this.ground, this.smoke, this.focus, this.zoom);
+    if (this.ground.spec.snowy || this.ground.spec.desert) this.winter.animate(this.living(), pace, this.ground, this.smoke, this.focus, this.zoom);
     this.smoke.animate(pace, this.renderer.domElement.height, FIELD_OF_VIEW);
     this.fog.setTorches(this.army.torches.burning);
     this.sound.ear = { ...this.focus, zoom: this.zoom, turned: this.turned };
     const walkers = this.living().filter((f) => f.speed > 1.2 && Math.hypot(f.x - this.focus.x, f.z - this.focus.z) < 40);
     this.sound.footsteps(time, walkers.map((f) => ({ x: f.x, z: f.z, mounted: isMounted(f.recruit.type) })));
-    if (!this.night && !this.ground.spec.snowy && this.storm.now < 0.3) this.sound.birdsong(time);
+    if (!this.night && !this.ground.spec.snowy && !this.ground.spec.desert && this.storm.now < 0.3) this.sound.birdsong(time);
     this.playBands();
     this.renderer.render(this.scene, this.camera);
     if (QUALITY[this.quality].glow) this.glow.draw(this.renderer);

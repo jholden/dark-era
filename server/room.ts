@@ -4,12 +4,13 @@ import { FORMATIONS } from '../src/formation';
 import { MAPS, MAP_IDS, type MapId } from '../src/battlefields';
 import { MODES, NATIONS, POSES, poseOf, type BattleView, type ClientMessage, type Mode, type Muster, type Nation, type Seat, type ServerMessage } from '../src/protocol';
 import {
-  LEADER_HP, PAIR_SLOTS, PLAIN_ORDERS, RESERVE_SLOTS, SLOTS, TEST_PAIR_SLOTS, TEST_SLOTS, TICK, commandedBy, leaveArmy, areValidReserves, armyMorale, hasEnoughFlags, giveOrder, createBattle, finish, surrender, isRouting, isValidLoadout, otherSide, dutyOf, step, stormNow,
+  LEADER_HP, PAIR_SLOTS, PLAIN_ORDERS, RESERVE_SLOTS, SLOTS, TEST_PAIR_SLOTS, TEST_SLOTS, TICK, commandedBy, leaveArmy, areValidReserves, armyMorale, firstBanner, hasEnoughFlags, giveOrder, createBattle, finish, surrender, isRouting, isValidLoadout, otherSide, dutyOf, step, stormNow,
   type Battle, type Command, type Events, type Loadout, type Side,
 } from '../src/sim';
 import { FORECASTS, forecastWeather, type Forecast } from '../src/weather';
 
 const PATIENCE = 90; // seconds to wait for a slow computer to load
+const newSeed = () => Math.floor(Math.random() * 2 ** 31);
 const QUIET: Events = { shots: [], deaths: [], clashes: [], flags: [], marks: [], kills: [], parries: [], crews: [], blasts: [] };
 
 interface Player {
@@ -193,19 +194,21 @@ export class Room {
     if (message.type === 'ready') this.startIfReady();
   }
 
+  private seed = newSeed(); // of the next battle, known early so the lobby can show which flags it deals
   /** The host picks the map and the weather, until someone has chosen an army for them. */
   private mayChooseField(player: Player) { return player === this.players[0] && !this.players.some((p) => p.choice); }
 
   private startIfReady() {
     if (this.players.length < this.places().length || this.players.some((p) => p.socket && !p.choice)) return;
     for (const p of this.players) p.choice ??= { loadout: pickArmy(this.difficulty, this.slotsOf(p)), reserves: pickReserves(this.difficulty, this.reservesOf(p)) };
-    const seed = Math.floor(Math.random() * 2 ** 31), mapSeed = Math.floor(Math.random() * 2 ** 31);
+    const { seed } = this, mapSeed = Math.floor(Math.random() * 2 ** 31);
     const of = (part: 'loadout' | 'reserves') => {
       const on = (side: Side) => this.players.filter((p) => p.side === side).sort((a, b) => a.seat - b.seat).map((p) => p.choice![part]);
       return { west: on('west'), east: on('east') };
     };
     const oneNation = (side: Side) => { const [first, second] = this.players.filter((p) => p.side === side); return first.nation === second?.nation; };
     this.battle = createBattle(of('loadout'), seed, this.map, of('reserves'), mapSeed, { west: oneNation('west'), east: oneNation('east') });
+    this.seed = newSeed();
     this.battle.night = this.night;
     this.battle.weather = forecastWeather(this.forecast, Math.random);
     for (const p of this.players) p.introduced.clear();
@@ -247,7 +250,7 @@ export class Room {
         return { ...place, who: !there ? 'empty' : there === p ? 'you' : there.socket ? 'human' : 'computer', nation: there?.nation ?? null, ready: !!there && (!there.socket || there.choice !== null) };
       });
       send(p, {
-        type: 'lobby', side: p.side, ready: p.choice !== null, nation: p.nation, taken: this.players.filter((other) => other.side !== p.side && other.socket).map((other) => other.nation),
+        type: 'lobby', side: p.side, flags: firstBanner(this.seed), ready: p.choice !== null, nation: p.nation, taken: this.players.filter((other) => other.side !== p.side && other.socket).map((other) => other.nation),
         mode: this.mode, seats, slots: this.slotsOf(p), reserveSlots: this.reservesOf(p), difficulty: this.players.some((other) => !other.socket) ? this.difficulty : null,
         map: this.map, forecast: this.forecast, night: this.night, testing: this.testing, host: p === this.players[0], locked,
       });

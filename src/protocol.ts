@@ -73,7 +73,7 @@ export type ClientMessage =
 
 export type ServerMessage =
   | {
-    type: 'lobby'; side: Side; ready: boolean; nation: Nation; taken: Nation[]; mode: Mode; seats: Seat[]; slots: number; reserveSlots: number;
+    type: 'lobby'; side: Side; flags: number; ready: boolean; nation: Nation; taken: Nation[]; mode: Mode; seats: Seat[]; slots: number; reserveSlots: number;
     difficulty: Difficulty | null; map: MapId; forecast: Forecast; night: boolean; testing: boolean; host: boolean; locked: boolean; // `locked` once someone is ready
   }
   | { type: 'start'; side: Side; seat: number; armies: Muster[]; map: MapId; mapSeed: number; night: boolean }

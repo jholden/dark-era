@@ -20,10 +20,14 @@ export class Land {
     });
   }
 
-  /** Where fence panels go around a field, as the field sees them: both long sides and one end. The last value tells whether a panel runs along the field. */
-  edgeOf(field: Field): [x: number, z: number, along: boolean][] {
-    const w = FIELD.halfWidth + 0.9, d = FIELD.halfDepth + 0.9, end = field.x > 0 ? 1 : -1, panels = (half: number) => Array.from({ length: Math.floor((half * 2) / 2.5) }, (_, i) => -half + 1.25 + i * 2.5);
-    return [...[-1, 1].flatMap((side) => panels(w).map((x): [number, number, boolean] => [x, side * d, true])), ...panels(d).map((z): [number, number, boolean] => [end * w, z, false])];
+  /** Where the posts of the fence around a field stand, all the way around from one side of its gate to the other. */
+  fenceOf({ x, z, turn }: Field): Point[] {
+    const w = FIELD.halfWidth + 0.9, d = FIELD.halfDepth + 0.9, gate = 1.6, corners = [[gate, d], [w, d], [w, -d], [-w, -d], [-w, d], [-gate, d]], posts = [corners[0]];
+    corners.slice(1).forEach(([toX, toZ], i) => {
+      const [fromX, fromZ] = corners[i], panels = Math.round(Math.hypot(toX - fromX, toZ - fromZ) / 2.4);
+      for (let k = 1; k <= panels; k++) posts.push([fromX + ((toX - fromX) * k) / panels, fromZ + ((toZ - fromZ) * k) / panels]);
+    });
+    return posts.map(([a, b]) => ({ x: x + a * Math.cos(turn) + b * Math.sin(turn), z: z - a * Math.sin(turn) + b * Math.cos(turn) }));
   }
 
   /** Whether a field here would lie on open, level ground. */

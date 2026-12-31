@@ -1,4 +1,4 @@
-// Rain on green maps and blizzards on snowy ones. They roll in and pass while the battle goes on.
+// Rain on green maps, blizzards on snowy ones and sandstorms in the desert. They roll in and pass while the battle goes on.
 
 /** What the host asks for. A surprise can be anything, at any time. */
 export const FORECASTS = ['surprise', 'clear', 'stormy'] as const;
@@ -26,9 +26,11 @@ export function stormAt({ from, until }: Weather, time: number): number {
 export const STORM = {
   rain: { misfire: 0.15, sight: 0.25, foot: 0.08, horse: 0.15, gun: 0.25 },
   snow: { misfire: 0.06, sight: 0.38, foot: 0.12, horse: 0.12, gun: 0.2 },
+  sand: { misfire: 0.08, sight: 0.42, foot: 0.08, horse: 0.1, gun: 0.16 },
 };
+export const stormKind = ({ snowy, desert }: { snowy: boolean; desert?: boolean }): keyof typeof STORM => (snowy ? 'snow' : desert ? 'sand' : 'rain');
 /** How far men see at night: in the `dark`, by the light of a `torch` they carry themselves, or when what they look at is `lit` by one. Snow helps a little. */
 export type NightEyes = 'dark' | 'torch' | 'lit';
-const NIGHT_SIGHT = { rain: { dark: 0.16, torch: 0.34, lit: 0.42 }, snow: { dark: 0.22, torch: 0.4, lit: 0.48 } };
+const NIGHT_SIGHT = { rain: { dark: 0.16, torch: 0.34, lit: 0.42 }, snow: { dark: 0.22, torch: 0.4, lit: 0.48 }, sand: { dark: 0.2, torch: 0.36, lit: 0.44 } };
 /** Share of the usual distance that men can see. */
-export const clarity = (snowy: boolean, storm: number, night?: NightEyes) => (1 - STORM[snowy ? 'snow' : 'rain'].sight * storm) * (night ? NIGHT_SIGHT[snowy ? 'snow' : 'rain'][night] : 1);
+export const clarity = (kind: keyof typeof STORM, storm: number, night?: NightEyes) => (1 - STORM[kind].sight * storm) * (night ? NIGHT_SIGHT[kind][night] : 1);

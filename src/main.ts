@@ -15,7 +15,7 @@ import { paintBattle } from './painting';
 import { portraits, standingGeneral } from './portraits';
 import { MODES, NATIONS, type BattleView, type ClientMessage, type Mode, type Muster, type Nation, type Recruit, type ServerMessage } from './protocol';
 import {
-  TEST_SLOTS, otherSide, hasEnoughFlags, hasFlagLeft, isBattery, RESERVE_SLOTS, SLOTS, SLOT_TYPES, isMounted, isMusketeer, isValidLoadout, middle, type Command, type Loadout, type Side, type SlotType,
+  TEST_SLOTS, otherSide, dealFlags, hasEnoughFlags, hasFlagLeft, isBattery, RESERVE_SLOTS, SLOTS, SLOT_TYPES, isMounted, isMusketeer, isValidLoadout, middle, type Command, type Loadout, type Side, type SlotType,
 } from './sim';
 import { chartPicture } from './chart';
 import { LegionCards, WarMap } from './panels';
@@ -221,6 +221,7 @@ const nationButtons = Object.entries(NATIONS).map(([id, { name }]) =>
   [id, choice('nations', name, () => send({ type: 'chooseNation', nation: id as Nation }))] as const);
 for (const [id, button] of nationButtons) button.prepend(Object.assign(new Image(), { src: flagPicture(id as Nation), alt: '' }));
 const mapInfo = (id: MapId) => (id === 'random' ? RANDOM_MAP : MAPS[id]);
+const SCALES = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v17M7 20.5h10M4 5.5L20 9M4 5.5L1.5 12h5zM20 9l-2.5 6.5h5z"/></svg>'; // tipped to one side
 const mapButtons = MAP_IDS.map((id) => [id, choice('maps', mapInfo(id).name, () => send({ type: 'chooseMap', map: id }))] as const);
 
 /** Draws a little war map on each button, one at a time, so the page never freezes. */
@@ -235,6 +236,7 @@ async function drawMaps() {
 }
 
 const FORECAST_NAMES: Record<Forecast, string> = { surprise: 'Surprise me', clear: 'Clear', stormy: 'Stormy' };
+for (const [id, button] of mapButtons) if (id !== 'random' && MAPS[id].uneven) button.append(Object.assign(document.createElement('span'), { className: 'unfair', title: 'Unfair on purpose', innerHTML: `${SCALES}Unfair` }));
 const forecastButtons = FORECASTS.map((id) => [id, choice('weather', FORECAST_NAMES[id], () => send({ type: 'chooseWeather', forecast: id }))] as const);
 const hourButtons = [false, true].map((night) => [night, choice('hours', night ? 'Night' : 'Day', () => send({ type: 'chooseNight', night }))] as const);
 const sizeButtons = [false, true].map((big) => [big, choice('sizes', big ? 'Testing: large armies' : 'Normal', () => send({ type: 'chooseTesting', testing: big }))] as const);
@@ -262,16 +264,19 @@ const kindButtons = SLOT_TYPES.map((type) => {
   return [type, button] as const;
 });
 
+/** The first flag of the next battle, and which general of a pair you are. */
+const flags = { first: 0, seat: 0 };
 function showSlots() {
   const pictures = portraits(nation);
   const count = (army: Loadout, test: (slot: SlotType | null) => boolean) => army.filter(test).length;
-  const army = filling();
+  const army = filling(), banners = dealFlags([...loadout, ...reserves], flags.first, flags.seat);
   for (const [from, i, button] of slotButtons) {
     const slot = from[i];
     button.hidden = i >= from.length;
     button.className = slot ? '' : 'empty';
     button.textContent = slot ? KINDS[slot].name : 'Empty';
     button.style.backgroundImage = slot ? pictures[slot] : '';
+    if (slot) button.prepend(Object.assign(new Image(), { src: flagPicture(nation, slot, banners[from === loadout ? i : loadout.length + i]), alt: '' }));
     button.title = slot ? 'Click to remove' : '';
     button.disabled = ready || !slot;
   }
@@ -383,6 +388,7 @@ function showLobby(lobby: Extract<ServerMessage, { type: 'lobby' }>) {
   ready = lobby.ready;
   map = lobby.map;
   taken = lobby.taken;
+  Object.assign(flags, { first: lobby.flags, seat: lobby.seats.find(({ who }) => who === 'you')?.seat ?? 0 });
   resize(loadout, lobby.slots);
   resize(reserves, lobby.reserveSlots);
   $('slots').classList.toggle('many', lobby.slots > SLOTS);
@@ -527,11 +533,11 @@ function showTruce({ truce, countdown, winner, surrendered }: BattleView) {
 let storming = false;
 /** Says so when the weather turns, and what it means. */
 function showWeather({ storm }: BattleView) {
-  const { snowy } = field.ground.spec, now = storm > (storming ? 0.2 : 0.4);
-  if (now !== storming) announce(!now ? 'The sky is clearing' : snowy ? 'A blizzard: you can hardly see' : 'Rain: more muskets will misfire', 'sky');
+  const { snowy, desert } = field.ground.spec, now = storm > (storming ? 0.2 : 0.4);
+  if (now !== storming) announce(!now ? 'The sky is clearing' : snowy ? 'A blizzard: you can hardly see' : desert ? 'A sandstorm: you can hardly see' : 'Rain: more muskets will misfire', 'sky');
   storming = now;
   $('storm').hidden = !now;
-  $('storm').textContent = snowy ? 'Blizzard' : 'Rain';
+  $('storm').textContent = snowy ? 'Blizzard' : desert ? 'Sandstorm' : 'Rain';
 }
 function showHud(b: BattleView) {
   showWeather(b);

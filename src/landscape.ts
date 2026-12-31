@@ -10,7 +10,8 @@ import { MAP, RAMPART, RIVER, distance, groundOf, randomFrom, type Ground, type 
 import { simplified } from './simplify';
 import { hoop, limb, merge, paint, turned, type V3 } from './shapes';
 
-const GRASS_TUFTS = 15000;
+const GRASS_TUFTS = 20000;
+const DESERT_TUFTS = 900;
 const DRY_TUFTS = 3500; // what pokes through the snow
 
 let current = groundOf('forest');
@@ -45,11 +46,12 @@ export function buildLandscape(fog: FogOfWar, ground: Ground, lamps: boolean): L
   const land = new Land(ground);
   const surface = buildSurface(fog, ground, land);
   const grass = new THREE.Group().add(buildGrass(fog, ground, land)), rocks = buildRocks(fog, ground, land);
-  if (!ground.spec.snowy) grass.add(buildFlowers(fog, ground, land));
-  grass.add(...buildUndergrowth(fog, ground, land), ...buildBanks(fog, ground));
-  const falling = ground.spec.snowy ? buildSnowfall() : buildRain();
+  const { snowy, desert } = ground.spec;
+  if (!snowy && !desert) grass.add(buildFlowers(fog, ground, land));
+  if (!desert) grass.add(...buildUndergrowth(fog, ground, land), ...buildBanks(fog, ground));
+  const falling = snowy ? buildFlakes(new THREE.Color(1, 1, 1), 0.75, CALM_FLAKES) : desert ? buildFlakes(new THREE.Color(0.8, 0.6, 0.36), 0.5, 0) : buildRain();
   group.add(surface, grass, ...buildTrees(fog, ground), rocks, ...buildFarms(fog, ground, land, lamps), ...buildRiver(fog, ground), falling);
-  return { group, surface, grass, falling, ground, scarred: false, lamps, chimneys: ground.buildings.filter((b) => b.kind === 'house' && b.look % 3 !== 2).map(chimneyTop), earth: fog.apply(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 }), { color: 'diffuseColor.rgb *= 0.65 + 0.6 * noise(vField.xz * 6.0 + vField.y * 5.0);' }) };
+  return { group, surface, grass, falling, ground, scarred: false, lamps, chimneys: ground.buildings.filter((b) => b.kind === 'house' && b.look % 3 !== 2 && !desert).map(chimneyTop), earth: fog.apply(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 }), { color: 'diffuseColor.rgb *= 0.65 + 0.6 * noise(vField.xz * 6.0 + vField.y * 5.0);' }) };
 }
 
 /** Digs a crater into the ground, or knocks a hole in a wall. */
@@ -139,12 +141,12 @@ const bumps = (pattern: string, strength: number) => `
     normal = normalize(normal - (viewMatrix * vec4(dx, 0.0, dz, 0.0)).xyz * ${strength.toFixed(2)}); }`;
 
 /** Roads with worn edges and wheel ruts, and fields in rows. `vCover` holds how much of each there is, then which way the rows run. A wheat field counts below zero. */
-const coverColor = (snowy: boolean) => `
+const coverColor = (snowy: boolean, desert = false) => `
   {
     float worn = noise(vField.xz * 1.6) * 0.6 + noise(vField.xz * 5.0) * 0.4;
     float road = smoothstep(0.4, 0.62, vCover.x + (worn - 0.5) * 0.5);
-    vec3 dirt = ${snowy ? 'vec3(0.36, 0.33, 0.31)' : 'vec3(0.27, 0.2, 0.125)'} * (0.72 + 0.55 * worn);
-    diffuseColor.rgb = mix(diffuseColor.rgb, dirt, road * ${snowy ? '0.62' : '0.85'});
+    vec3 dirt = ${snowy ? 'vec3(0.36, 0.33, 0.31)' : desert ? 'vec3(0.5, 0.33, 0.16)' : 'vec3(0.27, 0.2, 0.125)'} * (0.72 + 0.55 * worn);
+    diffuseColor.rgb = mix(diffuseColor.rgb, dirt, road * ${snowy ? '0.62' : desert ? '0.6' : '0.85'});
     float field = smoothstep(0.35, 0.6, abs(vCover.y) + (worn - 0.5) * 0.35);
     if (field > 0.0) {
       vec2 rows = normalize(vCover.zw + 0.0001);
@@ -165,13 +167,13 @@ const PUDDLES = `
   }`;
 const CLIFF_ROCK = 0x77736b;
 function buildSurface(fog: FogOfWar, ground: Ground, land: Land): THREE.Mesh {
-  const { snowy } = ground.spec, columns = 280, rows = 210;
+  const { snowy, desert } = ground.spec, columns = 280, rows = 210;
   const geometry = new THREE.PlaneGeometry(MAP.halfWidth * 2 + 60, MAP.halfDepth * 2 + 60, columns, rows).rotateX(-Math.PI / 2);
   const position = geometry.attributes.position;
   const colors: number[] = [], ice: number[] = [], covers: number[] = [];
-  const [open, patchy, woods] = snowy ? [0xc6d1de, 0xa9b8ca, 0x8f9db0] : [0x66753a, 0x8b8648, 0x4a3f2a];
+  const [open, patchy, woods] = snowy ? [0xc6d1de, 0xa9b8ca, 0x8f9db0] : desert ? [0xc39d64, 0xb08850, 0x85793f] : [0x66753a, 0x8b8648, 0x4a3f2a];
   const meadow = new THREE.Color(open), dry = new THREE.Color(patchy), soil = new THREE.Color(woods), mud = new THREE.Color(0x3b3524), mixed = new THREE.Color(), cliff = new THREE.Color();
-  const crest = new THREE.Color(snowy ? 0xe6edf5 : 0x9a9a55), bare = new THREE.Color(snowy ? 0x75746f : 0x776145);
+  const crest = new THREE.Color(snowy ? 0xe6edf5 : desert ? 0xe2c48c : 0x9a9a55), bare = new THREE.Color(snowy ? 0x75746f : desert ? 0xb08a56 : 0x776145);
   const heights = Array.from({ length: position.count }, (_, i) => ground.bed(position.getX(i), position.getZ(i)));
   /** The height a number of steps to the side. */
   const near = (i: number, across: number, down: number) => {
@@ -211,7 +213,20 @@ function buildSurface(fog: FogOfWar, ground: Ground, land: Land): THREE.Mesh {
   const grassy = `
     float grain = noise(vField.xz * 0.6) * 0.45 + noise(vField.xz * 2.7) * 0.3 + noise(vField.xz * 11.0) * 0.25;
     diffuseColor.rgb *= 0.66 + grain * 0.66;
+    // Single blades and bits of earth, too fine to see from far away. Greener and yellower patches lie over it all.
+    float close = 1.0 - smoothstep(14.0, 60.0, length(vField - cameraPosition));
+    float blades = noise(vField.xz * vec2(34.0, 19.0)) * 0.5 + noise(vField.zx * vec2(47.0, 26.0) + vField.xz * 9.0) * 0.5;
+    diffuseColor.rgb *= 1.0 + (blades - 0.5) * 0.6 * close;
+    diffuseColor.rgb *= mix(vec3(0.84, 1.04, 0.8), vec3(1.16, 1.02, 0.86), noise(vField.xz * 0.09 + 20.0) * 0.65 + noise(vField.xz * 0.8 + 4.0) * 0.35);
     diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.19, 0.145, 0.085), smoothstep(0.62, 0.8, noise(vField.xz * 0.23 + 7.0) * 0.7 + grain * 0.35) * 0.55);`;
+  // Wind ripples that bend around each other, and grains that catch the light.
+  const ripples = 'sin(p.x * 5.5 + p.y * 2.2 + noise(p * 0.45) * 9.0)';
+  const sandy = `
+    vec2 p = vField.xz;
+    float grain = noise(p * 0.35) * 0.55 + noise(p * 1.7) * 0.45, close = 1.0 - smoothstep(18.0, 75.0, length(vField - cameraPosition));
+    diffuseColor.rgb *= 0.84 + grain * 0.3;
+    diffuseColor.rgb *= 1.0 + (0.06 * ${ripples} * smoothstep(0.35, 0.65, noise(p * 0.12 + 5.0)) + (noise(p * 31.0) - 0.5) * 0.22) * close;
+    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.36, 0.24, 0.13), smoothstep(0.66, 0.8, noise(p * 0.2 + 11.0) * 0.75 + grain * 0.25) * 0.4);`;
   const snowyColor = `
     float drift = noise(vField.xz * 0.35) * 0.6 + noise(vField.xz * 1.9) * 0.4;
     diffuseColor.rgb *= 0.84 + drift * 0.24;
@@ -231,6 +246,12 @@ function buildSurface(fog: FogOfWar, ground: Ground, land: Land): THREE.Mesh {
     declare: 'attribute float ice; varying float vIce; attribute vec4 cover; varying vec4 vCover;', vertex: 'vIce = ice; vCover = cover;',
     declareFragment: 'varying float vIce; float bare = 0.0; varying vec4 vCover;', color: snowyColor + coverColor(true),
     relief: `roughnessFactor = mix(roughnessFactor, 0.2, bare); if (bare < 0.5) ${bumps('noise(p * 0.8) * 0.75 + noise(p * 2.6) * 0.3', 0.7)}`,
+  } : desert ? {
+    declare: 'attribute vec4 cover; varying vec4 vCover;', vertex: 'vCover = cover;', declareFragment: 'varying vec4 vCover;', color: sandy + coverColor(false, true),
+    relief: `{ float close = 1.0 - smoothstep(18.0, 75.0, length(vField - cameraPosition)); vec2 r = vField.xz, e = vec2(0.05, 0.0); if (close > 0.0) {
+      #define RIPPLE(q) (sin((q).x * 5.5 + (q).y * 2.2 + noise((q) * 0.45) * 9.0))
+      float much = close * 0.55 * smoothstep(0.35, 0.65, noise(r * 0.12 + 5.0)) * (1.0 - smoothstep(0.2, 0.6, vCover.x));
+      normal = normalize(normal - (viewMatrix * vec4(RIPPLE(r + e.xy) - RIPPLE(r - e.xy), 0.0, RIPPLE(r + e.yx) - RIPPLE(r - e.yx), 0.0)).xyz * much); } }`,
   } : {
     declare: 'attribute vec4 cover; varying vec4 vCover;', vertex: 'vCover = cover;', declareFragment: 'varying vec4 vCover;', color: grassy + coverColor(false), relief: bumps('noise(p * 1.1) * 0.6 + noise(p * 3.7) * 0.4', 0.85) + PUDDLES,
   });
@@ -259,7 +280,7 @@ export function driftFalling({ material: { uniforms } }: Falling, at: THREE.Vect
 }
 /** Lets as much fall as the weather asks for. A little snow always falls on snowy maps. */
 export function letFall(falling: Falling, storm: number) {
-  const all = falling.geometry.attributes.position.count, always = falling instanceof THREE.Points ? CALM_FLAKES : 0;
+  const all = falling.geometry.attributes.position.count, always = (falling.userData.always as number | undefined) ?? 0;
   falling.geometry.setDrawRange(0, Math.floor((always + (all - always) * storm) / 2) * 2);
 }
 const DROPS = 4200;
@@ -292,7 +313,8 @@ function buildRain(): Falling {
   return lines;
 }
 const FLAKES = 15000, CALM_FLAKES = 2600;
-function buildSnowfall(): Falling {
+/** Snowflakes, or grains of sand in the wind. `always` is how many there are in calm weather. */
+function buildFlakes(color: THREE.Color, thick: number, always: number): Falling {
   const random = randomFrom(3);
   const flakes = Array.from({ length: FLAKES * 3 }, () => random());
   const geometry = new THREE.BufferGeometry();
@@ -311,10 +333,11 @@ function buildSnowfall(): Falling {
         gl_PointSize = max(1.4, (0.035 + own * 0.05) * (1.0 + 0.8 * storm) * pixels / -view.z);
         vFade = smoothstep(2.0, 6.0, -view.z);
       }`,
-    fragmentShader: 'varying float vFade; void main() { gl_FragColor = vec4(1.0, 1.0, 1.0, 0.75 * vFade * smoothstep(0.5, 0.15, length(gl_PointCoord - 0.5))); }',
+    fragmentShader: `varying float vFade; void main() { gl_FragColor = vec4(${color.toArray().map((v) => v.toFixed(3)).join()}, ${thick.toFixed(2)} * vFade * smoothstep(0.5, 0.15, length(gl_PointCoord - 0.5))); }`,
   });
   const points = new THREE.Points(geometry, material);
   points.frustumCulled = false;
+  points.userData.always = always;
   return points;
 }
 
@@ -324,9 +347,9 @@ const PETALS = [0xe9e4d2, 0xd8b13a, 0xb2332c, 0x6a62a8].map((c) => new THREE.Col
 function buildFlowers(fog: FogOfWar, ground: Ground, land: Land): THREE.InstancedMesh {
   const random = randomFrom(23);
   const corners: number[] = [], faces: number[] = [];
-  for (let i = 0; i < 3; i++) { // three blossoms, each a small tilted diamond on a short stem
-    const a = i * 2.2, x = Math.cos(a) * 0.16, z = Math.sin(a) * 0.16, y = 0.24 + i * 0.06, s = 0.075, first = corners.length / 3;
-    corners.push(x - s, y, z, x, y + 0.03, z + s, x + s, y, z, x, y - 0.03, z - s);
+  for (let i = 0; i < 6; i++) { // six little blossoms at different heights, each tilted its own way
+    const a = i * 2.4, out = 0.06 + i * 0.045, x = Math.cos(a) * out, z = Math.sin(a) * out, y = 0.2 + ((i * 5) % 6) * 0.03, s = 0.024 + (i % 3) * 0.004, first = corners.length / 3;
+    corners.push(x - s, y, z, x, y + s * 0.6, z + s, x + s, y, z, x, y - s * 0.6, z - s);
     faces.push(first, first + 1, first + 2, first, first + 2, first + 3);
   }
   const blossom = new THREE.BufferGeometry();
@@ -353,22 +376,24 @@ function buildGrass(fog: FogOfWar, ground: Ground, land: Land): THREE.InstancedM
   const random = randomFrom(7);
   // Flat, curved blades: thousands of tufts have to stay cheap to draw.
   const corners: number[] = [], faces: number[] = [];
-  for (let i = 0; i < 6; i++) {
-    const a = i * 2.4, out = { x: Math.cos(a), z: Math.sin(a) }, h = 0.34 + (i % 4) * 0.09, first = corners.length / 3;
-    for (const [up, reach, width] of [[-0.05, 0.05, 0.026], [0.6 * h, 0.1, 0.02], [h, 0.24, 0]]) {
-      for (const side of width ? [-1, 1] : [0]) corners.push(out.x * reach - out.z * side * width, up, out.z * reach + out.x * side * width);
+  const shades: number[] = []; // dark at the foot, pale at the tip
+  for (let i = 0; i < 11; i++) {
+    const a = i * 2.4, out = { x: Math.cos(a), z: Math.sin(a) }, h = 0.2 + ((i * 7) % 11) * 0.026, spread = 0.05 + ((i * 4) % 11) * 0.022, first = corners.length / 3;
+    for (const [up, reach, width, shade] of [[-0.05, spread * 0.8, 0.012, 0.6], [0.6 * h, spread, 0.01, 1], [h, spread + 0.12, 0, 1.55]]) {
+      for (const side of width ? [-1, 1] : [0]) { corners.push(out.x * reach - out.z * side * width, up, out.z * reach + out.x * side * width); shades.push(shade, shade, shade * 0.9); }
     }
     faces.push(...[0, 1, 2, 1, 3, 2, 2, 3, 4].map((v) => first + v));
   }
   const tuft = new THREE.BufferGeometry();
   tuft.setAttribute('position', new THREE.Float32BufferAttribute(corners, 3));
   tuft.setAttribute('normal', new THREE.Float32BufferAttribute(corners.map((_, i) => (i % 3 === 1 ? 1 : 0)), 3)); // lit like the ground
+  tuft.setAttribute('color', new THREE.Float32BufferAttribute(shades, 3));
   tuft.setIndex(faces);
-  const material = fog.apply(new THREE.MeshStandardMaterial({ roughness: 0.9, side: THREE.DoubleSide }), {
+  const material = fog.apply(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, side: THREE.DoubleSide }), {
     vertex: sway('position.y * position.y', 0.75), litFromAbove: true,
     color: 'diffuseColor.rgb *= 0.75 + 0.5 * noise(vField.xz * 3.0);',
   });
-  const mesh = new THREE.InstancedMesh(tuft, material, ground.spec.snowy ? DRY_TUFTS : GRASS_TUFTS);
+  const mesh = new THREE.InstancedMesh(tuft, material, ground.spec.snowy ? DRY_TUFTS : ground.spec.desert ? DESERT_TUFTS : GRASS_TUFTS);
   const matrix = new THREE.Matrix4(), turn = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), color = new THREE.Color();
   for (let i = 0; i < mesh.count;) {
     const x = (random() * 2 - 1) * MAP.halfWidth, z = (random() * 2 - 1) * MAP.halfDepth;
@@ -381,8 +406,8 @@ function buildGrass(fog: FogOfWar, ground: Ground, land: Land): THREE.InstancedM
     const s = (0.75 + random() * 0.8) * (reeds ? 1.7 : 1);
     matrix.compose(new THREE.Vector3(x, groundHeight(x, z), z), turn.setFromAxisAngle(up, random() * 6.28), new THREE.Vector3(reeds ? s * 0.6 : s, s, reeds ? s * 0.6 : s));
     mesh.setMatrixAt(i, matrix);
-    if (ground.spec.snowy) mesh.setColorAt(i, color.setHSL(0.11 + random() * 0.03, 0.3, 0.2 + random() * 0.12));
-    else mesh.setColorAt(i, color.setHSL(0.2 + random() * 0.055, 0.42 + random() * 0.14, 0.075 + random() * 0.055));
+    if (ground.spec.snowy || ground.spec.desert) mesh.setColorAt(i, color.setHSL(0.11 + random() * 0.03, 0.3, 0.2 + random() * 0.12));
+    else mesh.setColorAt(i, color.setHSL(0.165 + random() * 0.075, 0.36 + random() * 0.16, 0.11 + random() * 0.08));
     i++;
   }
   mesh.receiveShadow = true;
@@ -435,6 +460,13 @@ function treeModels(): { wood: THREE.BufferGeometry; leaves: THREE.BufferGeometr
       leaves: crown(0x7d9440, [[[0, 7, 0], [1.15, 1.4, 1.15]], [[0.7, 5.6, 0.3], [1.05, 1.05, 1]], [[-0.7, 5.8, -0.35], [1.05, 1.1, 1]], [[0.05, 4.8, 0.55], [0.9, 0.8, 0.85]]]),
     },
     { wood: trunk(0x4a3526, 7.5, 0.22, []), leaves: fir },
+    { // date palm: a leaning, ringed trunk under a crown of drooping fronds
+      wood: merge([limb([[0, -0.4, 0], [0.12, 1.6, 0.05], [0.42, 4, 0.1], [0.55, 6.1, 0.1]], [0.27, 0.2, 0.17, 0.2], 0x8a6d4a, { sides: 9, rings: 14 }), ...Array.from({ length: 9 }, (_, i) => paint(new THREE.TorusGeometry(0.19, 0.035, 5, 10).rotateX(Math.PI / 2).translate(0.1 + i * 0.05, 1.4 + i * 0.52, 0.06), 0x6f5539))]),
+      leaves: merge(Array.from({ length: 17 }, (_, i) => {
+        const a = i * 2.4, up = 1 - i / 17, long = 2.3 + (i % 3) * 0.25, at = (out: number, high: number): V3 => [0.55 + Math.cos(a) * out, 6.1 + high, 0.1 + Math.sin(a) * out];
+        return limb([at(0.05, 0), at(long * 0.4, 0.35 + up * 0.75), at(long * 0.8, 0.1 + up * 0.7), at(long, -0.75 + up * 0.8)], [0.05, 0.27, 0.24, 0.02], i > 13 ? 0x8f7c4a : 0x73804a, { sides: 5, rings: 7, flatten: 0.2 });
+      })),
+    },
   ];
 }
 
@@ -443,6 +475,11 @@ export const SNOW_CAPS = `
   float skyward = inverseTransformDirection(normal, viewMatrix).y;
   float settled = smoothstep(0.12, 0.55, skyward + (noise(vField.xz * 2.2 + vField.y) - 0.5) * 0.6);
   diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.83, 0.88, 0.94), settled * 0.94);`;
+
+/** Frays the outline of a crown into leaves, and lets a little sky through it. */
+export const RAGGED = `
+  { float edge = abs(dot(normalize(vNormal), normalize(vViewPosition))), leaf = noise(vField.xy * 9.0 + vField.z * 5.0) * 0.6 + noise(vField.zy * 15.0 + vField.x * 7.0) * 0.4;
+    if (leaf > 0.42 + edge * 0.75) discard; }`;
 
 /** Trees are drawn in patches, so those off the screen cost nothing. */
 const PATCH = 60;
@@ -460,7 +497,7 @@ function buildTrees(fog: FogOfWar, ground: Ground): THREE.InstancedMesh[] {
     if (!trees.length) return [];
     const woodMaterial = fog.apply(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 }), { color: 'diffuseColor.rgb *= 0.65 + 0.6 * noise(vec2(vField.x * 9.0 + vField.z * 9.0, vField.y * 2.5));', relief });
     const leafMaterial = fog.apply(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85 }), {
-      relief, vertex: sway('max(0.0, position.y - 2.0)', 0.028),
+      relief: kind < 2 ? RAGGED + (relief ?? '') : relief, vertex: sway('max(0.0, position.y - 2.0)', 0.028),
       color: `
         float leafy = noise(vField.xz * 5.0 + vField.y * 3.0) * 0.55 + noise(vField.zy * 11.0 + vField.x * 5.0) * 0.45;
         // Darker underneath and toward the trunk, like real foliage.
@@ -487,14 +524,18 @@ function buildTrees(fog: FogOfWar, ground: Ground): THREE.InstancedMesh[] {
 
 function buildRocks(fog: FogOfWar, ground: Ground, land: Land): THREE.InstancedMesh {
   const random = randomFrom(23);
-  const mesh = new THREE.InstancedMesh(leafMass([0, 0, 0], [0.6, 0.4, 0.5], 4, 0x8a867b), fog.apply(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9 }), { color: 'diffuseColor.rgb *= 0.7 + 0.5 * noise(vField.xz * 6.0 + vField.y * 4.0);', relief: ground.spec.snowy ? SNOW_CAPS : undefined }), 70);
+  const mesh = new THREE.InstancedMesh(leafMass([0, 0, 0], [0.6, 0.4, 0.5], 4, ground.spec.desert ? 0xb08d5e : 0x8a867b, 3), fog.apply(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9 }), { color: 'diffuseColor.rgb *= 0.7 + 0.5 * noise(vField.xz * 6.0 + vField.y * 4.0);', relief: ground.spec.snowy ? SNOW_CAPS : undefined }), 210);
   const matrix = new THREE.Matrix4(), turn = new THREE.Quaternion();
-  for (let i = 0; i < mesh.count; i++) {
-    const x = (random() * 2 - 1) * MAP.halfWidth, z = (random() * 2 - 1) * MAP.halfDepth, s = 0.3 + random() * 0.9;
+  let home = { x: 0, z: 0 }, i = 0;
+  while (i < mesh.count) {
+    // Pebbles lie around the bigger stones they broke off.
+    const alone = i % 5 === 0, s = alone ? 0.35 + random() ** 2 * 1.1 : 0.08 + random() ** 2 * 0.3;
+    if (alone) home = { x: (random() * 2 - 1) * MAP.halfWidth, z: (random() * 2 - 1) * MAP.halfDepth };
+    const x = home.x + (alone ? 0 : (random() - 0.5) * 3.4), z = home.z + (alone ? 0 : (random() - 0.5) * 3.4);
     const { road, field } = land.at({ x, z });
     if (ground.outside({ x, z }, 1).x !== x || ground.toRiver({ x, z }) < RIVER.half + 1 || road > 0.1 || field > 0.1) continue;
     matrix.compose(new THREE.Vector3(x, groundHeight(x, z), z), turn.setFromEuler(new THREE.Euler(random(), random() * 6, random())), new THREE.Vector3(s, s, s));
-    mesh.setMatrixAt(i, matrix);
+    mesh.setMatrixAt(i++, matrix);
   }
   mesh.castShadow = mesh.receiveShadow = true;
   mesh.name = 'rocks';
@@ -574,6 +615,31 @@ function barn({ halfWidth: w, halfDepth: d, look }: Building): THREE.BufferGeome
   ];
 }
 
+/** A flat-roofed house of mud brick, with roof beams that stick out of the wall. Some have a room on the roof. */
+function mudHouse({ halfWidth: w, halfDepth: d, look }: Building): THREE.BufferGeometry[] {
+  const tall = 2.9 + (look % 3) * 0.3, mud = [0xc29a66, 0xcfae7c, 0xb58b58][look % 3], edge = 0xa98050, upper = look % 2 === 0, uw = w * 0.5, ud = d * 0.72, ux = (look % 4 < 2 ? 1 : -1) * w * 0.42;
+  const rim = (x: number, y: number, z: number, hw: number, hd: number) => [-1, 1].flatMap((s) => [box([x, y, z + s * (hd - 0.1)], [hw * 2, 0.42, 0.24], mud), box([x + s * (hw - 0.1), y, z], [0.24, 0.42, hd * 2], mud)]);
+  const beams = Array.from({ length: Math.round(w * 1.4) }, (_, i) => box([-w + ((i + 0.5) * 2 * w) / Math.round(w * 1.4), tall - 0.42, 0], [0.13, 0.13, d * 2 + 0.55], TIMBER));
+  const hole = (x: number, y: number, z: number, wide: number, high: number) => box([x, y, z], [wide, high, 0.1], PANE);
+  return [
+    box([0, tall / 2 - 0.8, 0], [w * 2, tall + 1.6, d * 2], mud), box([0, -0.2, 0], [w * 2 + 0.22, 1.5, d * 2 + 0.22], edge), ...rim(0, tall + 0.18, 0, w, d), ...beams,
+    box([0, 1, d + 0.02], [0.95, 2, 0.12], 0x5b3d26), box([0, 2.08, d + 0.04], [1.3, 0.16, 0.16], TIMBER), ...[-1, 1].flatMap((s) => [hole(s * w * 0.6, 1.9, d + 0.01, 0.42, 0.6), hole(s * w * 0.45, 1.9, -d - 0.01, 0.42, 0.6)]),
+    ...(upper ? [box([ux, tall + 1.15, 0], [uw * 2, 2.3, ud * 2], mud), ...rim(ux, tall + 2.42, 0, uw, ud), hole(ux, tall + 1.3, ud + 0.01, 0.5, 0.7)] : []),
+    ...(look % 4 === 1 ? [...[-1, 1].map((s) => box([s * 1.5, 1.05, d + 1.7], [0.09, 2.3, 0.09], TIMBER)), box([0, 0, 0], [3.5, 0.05, 1.9], 0xa8643c).rotateX(0.12).translate(0, 2.28, d + 0.9)] : []), // an awning
+  ];
+}
+/** An old pyramid. Its smooth casing is gone, except near the top. */
+function pyramid({ halfWidth: w }: Building): THREE.BufferGeometry[] {
+  const random = randomFrom(77), steps = 26, high = w * 1.27, stone = new THREE.Color(0xc09a63);
+  const courses = Array.from({ length: steps }, (_, i) => {
+    const half = w * (1 - i / steps) * (i / steps > 0.7 ? 0.75 : 1) + (random() - 0.5) * 0.12, y = (i * high) / steps;
+    return box([(random() - 0.5) * 0.1, y + high / steps / 2 - (i ? 0 : 1), (random() - 0.5) * 0.1], [half * 2, high / steps + (i ? 0 : 2), half * 2], stone.clone().multiplyScalar(0.82 + random() * 0.26).getHex());
+  });
+  const cap = paint(new THREE.ConeGeometry(w * 0.3 * Math.SQRT2, high * 0.3, 4).rotateY(Math.PI / 4).translate(0, high * 0.87, 0), 0xd9c197);
+  const rubble = Array.from({ length: 40 }, () => { const s = random() * 4, along = (random() * 2 - 1) * w, out = w + random() ** 2 * 1.6, size = 0.3 + random() * 0.6; return box([0, 0, 0], [size * 1.3, size, size], stone.clone().multiplyScalar(0.7 + random() * 0.3).getHex()).rotateY(random() * 3).translate(...((s < 1 ? [along, 0.1, out] : s < 2 ? [along, 0.1, -out] : s < 3 ? [out, 0.1, along] : [-out, 0.1, along]) as V3)); });
+  return [...courses, cap, box([0, 1.2, w - 1.2], [2.8, 2.9, 2.6], 0xa98455), box([0, 0.95, w + 0.08], [1.2, 1.9, 0.1], PANE), ...rubble];
+}
+
 /** A square tower in the city wall, with battlements. The two beside the gate are taller. */
 function tower({ halfWidth: w, look }: Building): THREE.BufferGeometry[] {
   const tall = look ? 7.4 : 5.6, stone = 0x9b9382, edge = 0x857d6d, corbels = w * 2 + 0.7;
@@ -628,10 +694,10 @@ function buildFarms(fog: FogOfWar, ground: Ground, land: Land, lamps: boolean): 
   const parts: THREE.BufferGeometry[] = [], stones: Stone[] = [];
   for (const building of ground.buildings) {
     const { x, z, turn, kind } = building;
-    for (const part of { house, barn, church, mill, tower }[kind](building)) parts.push(darkenFoot(part).rotateY(turn).translate(x, groundHeight(x, z), z));
+    for (const part of { house: ground.spec.desert ? mudHouse : house, barn, church, mill, tower, pyramid }[kind](building)) parts.push(darkenFoot(part).rotateY(turn).translate(x, groundHeight(x, z), z));
   }
   if (ground.spec.siege) { const { gate } = ground.spec.uneven!; for (const part of gateArch(5.4)) parts.push(part.translate(gate.x, groundHeight(gate.x, gate.z), gate.z)); }
-  parts.push(...buildYards(ground, land));
+  if (!ground.spec.desert) parts.push(...buildYards(ground, land));
   const random = randomFrom(31);
   let first = parts.reduce((sum, part) => sum + part.attributes.position.count, 0);
   for (const { from, to, earth, rampart } of ground.walls) {
@@ -657,7 +723,7 @@ function buildFarms(fog: FogOfWar, ground: Ground, land: Land, lamps: boolean): 
     const length = distance(from, to), turn = Math.atan2(-(to.z - from.z), to.x - from.x);
     for (const [y, size, thick] of [[0.18, 0.75, 0.58], [0.62, 0.62, 0.48], [0.97, 0.7, 0.42]]) for (let along = 0; along < length; along += size) {
       const t = Math.min(1, (along + size / 2) / length), x = from.x + (to.x - from.x) * t, z = from.z + (to.z - from.z) * t;
-      const shade = new THREE.Color(STONE).multiplyScalar(0.72 + random() * 0.5).getHex();
+      const shade = new THREE.Color(ground.spec.desert ? 0xb8925e : STONE).multiplyScalar(0.72 + random() * 0.5).getHex();
       const stone = paint(new THREE.BoxGeometry(size * 0.97, y < 0.3 ? 0.8 : 0.42, thick * (0.88 + random() * 0.24)).rotateZ((random() - 0.5) * 0.08), shade);
       parts.push(stone.rotateY(turn + (random() - 0.5) * 0.1).translate(x, groundHeight(x, z) + y, z));
       stones.push({ x, z, first, count: stone.attributes.position.count });

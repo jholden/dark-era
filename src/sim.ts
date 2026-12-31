@@ -1,6 +1,6 @@
 // Battle rules for individual soldiers. No networking or drawing here.
 // Randomness comes from the battle's own seed, so a battle can be replayed exactly.
-import { CLEAR, STORM, clarity, stormAt, type NightEyes, type Weather } from './weather';
+import { CLEAR, STORM, clarity, stormAt, stormKind, type NightEyes, type Weather } from './weather';
 import { formationSlots, type Formation, type Slot } from './formation';
 import type { MapId } from './battlefields';
 import { SMOKE, addSmoke, driftSmoke, type Cloud } from './powder';
@@ -81,7 +81,7 @@ export interface Events { shots: Shot[]; deaths: number[]; clashes: Point[]; fla
 
 export interface Truce { offer: { side: Side; until: number } | null; until: number; next: number } // `until` is when the fighting starts again, `next` when one may be offered
 /** A legion on its way into battle, and the seat of its general. */
-export interface Posted { type: SlotType; seat: number }
+export interface Posted { type: SlotType; seat: number; banner: number }
 export interface Battle {
   weather: Weather;
   night: boolean;
@@ -246,16 +246,27 @@ const DEPLOYMENT: { types: SlotType[]; abreast: number; width: number; depth: nu
   { types: ['artillery', 'mortars', 'band'], abreast: 3, width: 13, depth: 5 },
 ];
 
+/** Every battle starts from a different flag. */
+export const firstBanner = (seed: number) => seed % 997;
 export function emptyBattle(seed = 1, map: MapId = 'forest', mapSeed?: number): Battle {
   const bearing = (seed * 2.4) % (Math.PI * 2);
   return {
     night: false, wind: { bearing, next: bearing, shiftsAt: 25 }, smoke: [], truce: { offer: null, until: 0, next: 0 }, surrender: null, shells: [],
-    weather: CLEAR, firstBanner: seed % 997, casualties: { west: 0, east: 0 }, soldiers: [], lastId: 0, crowd: new Grid([]), fallenFlags: [], regiments: new Map(), seen: { west: new Set(), east: new Set() }, ground: groundOf(map, mapSeed).fresh(),
+    weather: CLEAR, firstBanner: firstBanner(seed), casualties: { west: 0, east: 0 }, soldiers: [], lastId: 0, crowd: new Grid([]), fallenFlags: [], regiments: new Map(), seen: { west: new Set(), east: new Set() }, ground: groundOf(map, mapSeed).fresh(),
     reserves: { west: [], east: [] }, countdown: 0, time: 0, leaders: { west: [], east: [] }, oneNation: { west: false, east: false }, absent: { west: [], east: [] }, winner: null, reason: '', random: randomFrom(seed),
   };
 }
 
-const post = (armies: Loadout[]): Posted[] => armies.flatMap((slots, seat) => slots.flatMap((type) => (type ? [{ type, seat }] : [])));
+/** Which flag each slot of an army and its reserves gets, counting on from `first`. The second general of a pair counts backward, so two armies of one nation never share a flag. */
+export const dealFlags = (slots: Loadout, first: number, seat: number): number[] => slots.map((type, i) => {
+  const before = type ? slots.slice(0, i).filter((slot) => slot !== null && bannerKind(slot) === bannerKind(type)).length : 0;
+  return first + (seat ? FLAGS_OF_A_KIND - 1 - before : before);
+});
+/** The legions of every army of a side. `after` are the armies whose flags have been dealt already. */
+const post = (armies: Loadout[], first: number, after: Loadout[] = []): Posted[] => armies.flatMap((slots, seat) => {
+  const before = after[seat] ?? [], banners = dealFlags([...before, ...slots], first, seat).slice(before.length);
+  return slots.flatMap((type, i) => (type ? [{ type, seat, banner: banners[i] }] : []));
+});
 /** Each side has the army of one general, or of two. */
 export function createBattle(loadouts: Record<Side, Loadout[]>, seed = 1, map: MapId = 'forest', reserves?: Record<Side, Loadout[]>, mapSeed?: number, oneNation?: Record<Side, boolean>): Battle {
   const battle = emptyBattle(seed, map, mapSeed);
@@ -263,7 +274,7 @@ export function createBattle(loadouts: Record<Side, Loadout[]>, seed = 1, map: M
   if (oneNation) battle.oneNation = oneNation;
   battle.ground.chart(Object.values(ELBOW_ROOM));
   for (const side of ['west', 'east'] as const) {
-    const { back, home, toCorner, edge, heading } = deploy(battle, side, post(loadouts[side]));
+    const { back, home, toCorner, edge, heading } = deploy(battle, side, post(loadouts[side], battle.firstBanner));
     const behind = Math.min(back + 3, edge - 9);
     battle.leaders[side] = loadouts[side].map((_, seat) => {
       const aside = (seat - (loadouts[side].length - 1) / 2) * 14;
@@ -271,7 +282,7 @@ export function createBattle(loadouts: Record<Side, Loadout[]>, seed = 1, map: M
     });
     // A nation has only one flag for its generals, so the second of a pair rides without.
     if (battle.oneNation[side]) battle.soldiers = battle.soldiers.filter((s) => !(s.side === side && s.seat === 1 && s.type === 'general' && s.role === 'flag'));
-    if (reserves) battle.reserves[side] = post(reserves[side]);
+    if (reserves) battle.reserves[side] = post(reserves[side], battle.firstBanner, loadouts[side]);
   }
   updateSight(battle);
   return battle;
@@ -297,9 +308,9 @@ function deploy(battle: Battle, side: Side, slots: Posted[]) {
     const legions = slots.filter(({ type }) => types.includes(type)), abreast = usual + wider; // in order of seat, so each general's stand together
     for (let i = 0; i < legions.length; i += abreast) {
       const row = legions.slice(i, i + abreast);
-      row.forEach(({ type, seat }, k) => {
+      row.forEach(({ type, seat, banner }, k) => {
         const aside = (k - (row.length - 1) / 2) * width;
-        men.push(...addRegiment(battle, side, type, home.x + toCorner.x * back + Math.cos(heading) * aside, home.z + toCorner.z * back - Math.sin(heading) * aside, heading, 'column', seat));
+        men.push(...addRegiment(battle, side, type, home.x + toCorner.x * back + Math.cos(heading) * aside, home.z + toCorner.z * back - Math.sin(heading) * aside, heading, 'column', seat, banner));
       });
       back += depth;
     }
@@ -327,12 +338,12 @@ export const bannerKind = (type: UnitType): BannerKind => (type === 'artillery' 
 
 export function addRegiment(
   battle: Battle, side: Side, type: UnitType, x: number, z: number, heading = side === 'west' ? Math.PI / 2 : -Math.PI / 2,
-  formation: Formation = 'line', seat = 0,
+  formation: Formation = 'line', seat = 0, dealt?: number,
 ): Soldier[] {
   const id = battle.regiments.size + 1;
   const size = STATS[type].men + 1;
   // Counting on from a different flag every battle, so no two regiments ever carry the same.
-  const banner = battle.firstBanner + [...battle.regiments.values()].filter((r) => r.side === side && (battle.oneNation[side] || r.seat === seat) && bannerKind(r.type) === bannerKind(type)).length;
+  const banner = dealt ?? battle.firstBanner + [...battle.regiments.values()].filter((r) => r.side === side && (battle.oneNation[side] || r.seat === seat) && bannerKind(r.type) === bannerKind(type)).length;
   battle.regiments.set(id, { id, side, seat, type, size, morale: 100, routing: false, calmFor: 99, lostFlag: false, steady: battle.random() > MAY_BREAK.chance });
   const roles: Role[] = [
     ...Array.from({ length: isBattery(type) ? GUNS_PER_BATTERY : 0 }, (): Role => 'gun'),
@@ -1584,7 +1595,7 @@ const homeEdge = (side: Side) => (side === 'west' ? -MAP.halfWidth : MAP.halfWid
 
 /** How hard it rains or snows now, from 0 to 1, and what that does here. */
 export const stormNow = (battle: Battle) => stormAt(battle.weather, battle.time);
-const stormOn = (battle: Battle) => STORM[battle.ground.spec.snowy ? 'snow' : 'rain'];
+const stormOn = (battle: Battle) => STORM[stormKind(battle.ground.spec)];
 
 export const isRouting = (battle: Battle, s: Soldier) => battle.regiments.get(s.regiment)!.routing;
 
@@ -1640,7 +1651,7 @@ function updateMorale(battle: Battle, dt: number, bands: (Point & { side: Side }
 const TORCH_EVERY = 5, TORCH_GLOW = 9; // one foot soldier in so many carries a torch at night, and it lights up everyone this near
 export const carriesTorch = ({ id, role, type }: Pick<Soldier, 'id' | 'role' | 'type'>) => role === 'soldier' && isMusketeer(type) && id % TORCH_EVERY === 0;
 function updateSight(battle: Battle) {
-  const { ground, smoke, night } = battle, eyes = (by?: NightEyes) => clarity(ground.spec.snowy, stormNow(battle), by), byDay = eyes(), dark = eyes('dark'), torch = eyes('torch'), lit = eyes('lit');
+  const { ground, smoke, night } = battle, eyes = (by?: NightEyes) => clarity(stormKind(ground.spec), stormNow(battle), by), byDay = eyes(), dark = eyes('dark'), torch = eyes('torch'), lit = eyes('lit');
   const bearers = night ? battle.soldiers.filter(carriesTorch) : [], glows = lookouts(bearers);
   for (const side of ['west', 'east'] as const) {
     const observers = lookouts(battle.soldiers.filter((s) => s.side === side && s.role !== 'gun')), withTorch = lookouts(bearers.filter((s) => s.side === side));
