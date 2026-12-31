@@ -138,7 +138,8 @@ export function fieldwork({ from, to }: Wall, ditch: Point, high: (x: number, z:
   }
   const baskets = Math.max(2, Math.round(long / 0.62));
   for (let i = 0; i < baskets; i++) for (const part of gabion(random)) put(part, ((i + 0.5) / baskets) * long, -0.34);
-  for (let i = 0; i < 9; i++) { const lift = random() * 0.1; put(limb([[-long / 2 - 0.05 + random() * 0.15, lift, (random() - 0.5) * 0.17], [0, lift + random() * 0.04, (random() - 0.5) * 0.17], [long / 2 + 0.05 - random() * 0.15, lift, (random() - 0.5) * 0.17]], [0.022, 0.026, 0.014], shaded(0x6d5434, random, 0.5), { sides: 5, rings: 4 }), long / 2, -0.2, 0.95); } // the bundle
+  const middle = high((from.x + to.x) / 2, (from.z + to.z) / 2), start = high(from.x, from.z) - middle, end = high(to.x, to.z) - middle, [left, right] = front > 0 ? [start, end] : [end, start]; // the bundle follows the slope, below the muskets
+  for (let i = 0; i < 9; i++) { const lift = random() * 0.1; put(limb([[-long / 2 - 0.05 + random() * 0.15, left + lift, (random() - 0.5) * 0.17], [0, lift + random() * 0.04, (random() - 0.5) * 0.17], [long / 2 + 0.05 - random() * 0.15, right + lift, (random() - 0.5) * 0.17]], [0.022, 0.026, 0.014], shaded(0x6d5434, random, 0.5), { sides: 5, rings: 4 }), long / 2, -0.2, 0.91); } // the bundle
   const stakes = Math.max(2, Math.round(long / 0.5));
   for (let i = 0; i < stakes; i++) { const lean = 0.42 + random() * 0.16, reach = 1.0 + random() * 0.2; put(limb([[0, 0.25, -0.2], [(random() - 0.5) * 0.1, 0.25 + Math.sin(lean) * reach, Math.cos(lean) * reach], [(random() - 0.5) * 0.1, 0.25 + Math.sin(lean) * (reach + 0.2), Math.cos(lean) * (reach + 0.2)]], [0.05, 0.045, 0.004], shaded(0x8a7048, random, 0.3), { sides: 6, rings: 5 }), ((i + 0.5) / stakes) * long, 0.42, 0.1); }
   return pieces;

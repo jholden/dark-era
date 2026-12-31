@@ -211,6 +211,7 @@ export class Ground {
     if (mark.cracked) this.hits.push(mark.cracked);
     if (mark.raised) {
       this.walls.push(mark.raised);
+      this.dug = true;
       this.chartAgain();
     }
     if (mark.bridge) {
@@ -555,20 +556,23 @@ export class Ground {
     });
     return best;
   }
-  /** Stone walls within `reach` of `p`. */
+  private dug = false; // sappers threw up an earth wall, which can be far from any farm
+  /** Walls within `reach` of `p`. */
   wallsNear(p: Point, reach: number): Wall[] {
-    return this.nearFarm(p) || this.spec.walls.length ? this.walls.filter(({ from, to }) => distanceToLine(p, from, to) < reach) : [];
+    return this.nearFarm(p) || this.spec.walls.length || this.dug ? this.walls.filter(({ from, to }) => distanceToLine(p, from, to) < reach) : [];
   }
   /** Walls one can shoot over, within `reach` of `p`. */
   lowWalls(p: Point, reach: number): Wall[] { return this.walls.filter((w) => !w.rampart && distanceToLine(p, w.from, w.to) < reach); }
   /** Places for men to lean on the low walls within `reach` of `p`, on the side away from `enemy`. City walls have a bank to stand on instead. The wall at `p` will do whichever way it runs. */
   wallPlaces(p: Point, reach: number, enemy: Point): (Point & { heading: number })[] {
-    return this.lowWalls(p, reach).flatMap(({ from, to }) => {
+    return this.lowWalls(p, reach).flatMap(({ from, to, earth }) => {
       const length = distance(from, to), along = { x: (to.x - from.x) / length, z: (to.z - from.z) / length }, beyond = (enemy.x - from.x) * -along.z + (enemy.z - from.z) * along.x > 0 ? 1 : -1;
       const out = { x: -along.z * beyond, z: along.x * beyond }, off = distance(enemy, from) || 1;
       if (((enemy.x - from.x) * out.x + (enemy.z - from.z) * out.z) / off < 0.4 && distanceToLine(p, from, to) > 1.5) return []; // it runs toward him, and hides nobody
-      return Array.from({ length: Math.floor((length - 0.4) / LEANING.apart) }, (_, i) => {
-        const t = 0.4 + (i + 0.5) * LEANING.apart;
+      // The parts of an earth wall join up, so nobody has to keep clear of their ends.
+      const room = Math.floor((length - (earth ? 0 : 0.4)) / LEANING.apart);
+      return Array.from({ length: room }, (_, i) => {
+        const t = earth ? ((i + 0.5) * length) / room : 0.4 + (i + 0.5) * LEANING.apart;
         return { x: from.x + along.x * t - out.x * LEANING.back, z: from.z + along.z * t - out.z * LEANING.back, heading: Math.atan2(out.x, out.z) };
       });
     }).filter((spot) => distance(spot, p) < reach && !this.trunkAt(spot) && distance(this.outside(spot, 0.48), spot) < 0.05);
