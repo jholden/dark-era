@@ -280,13 +280,13 @@ describe('the general', () => {
     expect(leader.charging).toBe(false);
     expect(men[2].some((s) => s.charging)).toBe(true);
   });
-  it('surrenders: the fighting stops at once, and the battle ends five seconds later', () => {
+  it('surrenders: the fighting stops at once, and the battle ends eight seconds later', () => {
     const { battle, men: [mine, theirs] } = setup(['west', 'infantry', -8, 0], ['east', 'infantry', 8, 0]);
     order(battle, 'west', mine, { kind: 'atWill', on: true });
     order(battle, 'east', theirs, { kind: 'atWill', on: true });
     run(battle, 3);
     surrender(battle, 'west', 'France has surrendered.');
-    expect(run(battle, 4.8).shots).toHaveLength(0);
+    expect(run(battle, 7.8).shots).toHaveLength(0);
     expect(battle.winner).toBeNull();
     run(battle, 0.5);
     expect(battle.winner).toBe('east');

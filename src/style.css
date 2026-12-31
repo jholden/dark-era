@@ -147,7 +147,7 @@ progress.low::-webkit-progress-value { background: linear-gradient(#e8685a, #8f1
 #general-orders { position: fixed; top: 12px; right: 12px; display: grid; gap: 7px; justify-items: end; }
 #general-orders button { display: flex; align-items: center; gap: 9px; padding: 7px 14px 7px 10px; }
 #truce.asked { box-shadow: 0 0 0 2px var(--bright), 0 0 18px #ffe3a099; }
-#desk { position: fixed; left: 26px; top: 70px; perspective: 900px; }
+#desk { z-index: 4; position: fixed; left: 26px; top: 70px; perspective: 900px; }
 .folded { display: block; overflow: visible; width: 330px; height: 150px; padding: 0; color: #3a2412; background: linear-gradient(172deg, #0000 49.6%, #7a532440 50%, #fff8 50.5%, #0000 52%), linear-gradient(8deg, #0000 49.6%, #7a532433 50%, #0000 51%), radial-gradient(120% 130% at 50% 40%, #f4e6c3 40%, #d9ba80 90%, #b78f50); box-shadow: inset 0 0 0 1px #8a643055, 0 12px 26px #000a; transform: rotate(-3deg); animation: delivered .7s cubic-bezier(.2, .9, .3, 1.15) both; }
 .folded::before { display: none; }
 .folded:hover:not(:disabled) { transform: rotate(-1deg) scale(1.03); }
@@ -175,12 +175,15 @@ progress.low::-webkit-progress-value { background: linear-gradient(#e8685a, #8f1
 .stamp { position: absolute; left: 50%; top: 46%; padding: 4px 16px; font: 700 34px/1.2 var(--display); letter-spacing: .06em; border: 4px solid; border-radius: 6px; opacity: .85; transform: translate(-50%, -50%) rotate(-13deg); animation: stamp .28s ease-in both; }
 .stamp.agreed { color: #2d5a33; }
 .stamp.refused { color: #9c1f24; }
+.unsigned .signature { visibility: hidden; }
+.unsigned .seal { display: none; }
+.signed .signature { animation: sign .8s ease-in-out both; }
 .letter.gone { opacity: 0; transform: translateY(-40px) rotate(-5deg); transition: opacity .55s, transform .55s; animation: none; }
 @keyframes unfold { 0% { opacity: 0; transform: translateY(-60px) rotate(-9deg) rotateX(70deg) scaleY(.3); } 45% { opacity: 1; transform: translateY(0) rotate(-3deg) rotateX(40deg) scaleY(.4); } 100% { transform: rotate(-1.6deg); } }
+@keyframes sign { from { clip-path: inset(-20% 100% -20% 0); } to { clip-path: inset(-20% -10% -20% 0); } }
 @keyframes press { from { opacity: 0; transform: scale(1.7); } }
 @keyframes stamp { from { opacity: 0; transform: translate(-50%, -50%) rotate(-13deg) scale(2.4); } }
 #surrender { color: var(--paper); background: var(--raised); box-shadow: inset 0 0 0 1px #7a5a2688; }
-#surrender.asking { background: linear-gradient(#c9413a, #7f1a1b); }
 
 #orders::before { content: ''; position: absolute; top: -5px; left: 50%; width: 10px; height: 10px; background: var(--brass); box-shadow: 0 0 0 1px #000; transform: translateX(-50%) rotate(45deg); }
 #orders { border-top: 3px solid var(--nation); position: fixed; bottom: 0; left: 50%; transform: translateX(-50%); padding: 7px 22px 5px; text-align: center; white-space: nowrap; background: var(--plate); box-shadow: inset 0 2px 0 var(--bronze), 0 -8px 30px #0009; }
@@ -234,4 +237,4 @@ kbd { font: 12px/1 monospace; opacity: .75; }
 @keyframes glow { from { filter: brightness(1); } to { filter: brightness(1.22); } }
 @media (max-width: 1310px) { #war-map, #legions { bottom: 212px; } #war-map { width: 190px; } } /* no room beside the orders */
 @media (max-width: 1000px) { .columns, .army { grid-template-columns: 1fr; } #palette { grid-template-columns: 1fr 1fr; } }
-@media (prefers-reduced-motion: reduce) { .folded, .letter, .seal, .stamp, #countdown.beat, #buttons .next, .legion.fights, #result.finale, #result.finale *, #gallery { animation: none; } button, #menu button { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .folded, .letter, .seal, .signed .signature, .stamp, #countdown.beat, #buttons .next, .legion.fights, #result.finale, #result.finale *, #gallery { animation: none; } button, #menu button { transition: none; } }

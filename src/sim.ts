@@ -1068,7 +1068,7 @@ const TRUCE = { seconds: 30, answer: 12, again: 60, tooClose: 26, backOff: 14, g
 const HOSTILE = new Set<Command['kind']>(['attack', 'bombard', 'fire', 'charge']);
 /** Nobody fights during a truce, or once an army has surrendered. */
 export const atTruce = (battle: Battle) => battle.time < battle.truce.until || battle.surrender !== null;
-const SURRENDER_SECONDS = 5;
+const SURRENDER_SECONDS = 8; // time to wave the white flags and read the letter
 /** Both armies stop where they are while the white flags go up. Then the battle is over. */
 export function surrender(battle: Battle, side: Side, reason: string) {
   if (battle.winner || battle.surrender) return;

@@ -47,6 +47,7 @@ To play with a friend anywhere, one player creates a party in the lobby and the 
 - **Houses:** men go in by the front door one after another, and shoot from the windows on their own, one man at each. A few cannonballs drive them out, and sappers break in quickly.
 - **Sappers:** each legion can build four times, earth walls or bridges.
 - **Cavalry:** horsemen charge in a curve and come in from the side, unless they start close or something is in the way.
+- **Letters:** generals offer a truce or surrender by letter. Click a folded one to break its seal.
 - **Canister:** cannon fire a spread of small shot at anyone who comes close.
 
 ## Morale
