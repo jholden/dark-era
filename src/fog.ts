@@ -7,7 +7,7 @@ const COLUMNS = 128, ROWS = 88;
 const MARGIN = 10; // the picture reaches a little past the map edge
 const WIDTH = (MAP.halfWidth + MARGIN) * 2, DEPTH = (MAP.halfDepth + MARGIN) * 2;
 const SOFT_EDGE = 7;
-const TORCH_REACH = 7.5;
+const TORCH_REACH = 8.5;
 const FLASHES = 8; // muzzle flashes that can light up the night at once
 
 /** Fading, grime, mud on the legs, and shadow where the body folds in on itself. */
@@ -55,6 +55,8 @@ export class FogOfWar {
   readonly wet = { value: 0 };
   /** Share of the usual distance that men can see through the weather. */
   clarity = 1;
+  /** The same for men who carry a torch. */
+  torchClarity = 1;
   private readonly uniforms = {
     wet: this.wet,
     mistColor: this.mistColor, mapEdge: { value: new THREE.Vector2(MAP.halfWidth, MAP.halfDepth) },
@@ -93,12 +95,12 @@ export class FogOfWar {
   setClouds({ cover, shade }: { cover: number; shade: number }) { this.uniforms.clouds.value.set(cover, shade); }
 
   /** With no men given, the whole field is lit, as behind the menu. */
-  look(men: Point[] | null) {
-    const observers = men && lookouts(men).map((o) => ({ ...o, outlook: this.ground?.outlook(o) ?? 0 }));
+  look(men: (Point & { torch: boolean })[] | null) {
+    const observers = men && [true, false].flatMap((torch) => lookouts(men.filter((m) => m.torch === torch)).map((o) => ({ ...o, outlook: this.ground?.outlook(o) ?? 0, clarity: torch ? this.torchClarity : this.clarity })));
     this.cells.forEach((cell, i) => {
-      let near = Infinity; // distance to the nearest man, less what high ground gains him
-      if (observers) for (const o of observers) near = Math.min(near, distance(o, cell) - (cell.open ? o.outlook * this.clarity : 0));
-      this.goal[i] = (observers ? THREE.MathUtils.clamp((cell.sight * this.clarity - near) / SOFT_EDGE + 0.5, 0, 1) : 1);
+      let clear = -Infinity; // how far inside the sight of whoever sees it best
+      if (observers) for (const o of observers) clear = Math.max(clear, (cell.sight + (cell.open ? o.outlook : 0)) * o.clarity - distance(o, cell));
+      this.goal[i] = (observers ? THREE.MathUtils.clamp(clear / SOFT_EDGE + 0.5, 0, 1) : 1);
     });
   }
 
@@ -200,7 +202,7 @@ export class FogOfWar {
           outgoingLight *= mix(1.0, clouds.y, smoothstep(1.0 - clouds.x, 1.26 - clouds.x, cloud));
           vec2 field = texture2D(fogMap, vField.xz / fogSize + 0.5).rg;
           float lit = mix(1.0, field.r, veil);
-          outgoingLight = mix(outgoingLight * vec3(0.16, 0.19, 0.25), outgoingLight, lit) + diffuseColor.rgb * vec3(1.0, 0.56, 0.24) * field.g * 1.1;
+          outgoingLight = mix(outgoingLight * vec3(0.16, 0.19, 0.25), outgoingLight, lit) + diffuseColor.rgb * vec3(1.0, 0.56, 0.24) * field.g * 1.35;
           if (flashing > 0.0) for (int i = 0; i < ${FLASHES}; i++) { vec3 to = flashes[i].xyz - vField; outgoingLight += diffuseColor.rgb * vec3(1.0, 0.6, 0.27) * flashes[i].w / (1.0 + dot(to, to) * 0.12); }
           #include <opaque_fragment>`)
         // The mist goes on last, so it matches the sky behind it exactly.

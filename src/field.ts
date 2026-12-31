@@ -11,7 +11,7 @@ import { buildMist } from './mist';
 import type { MapId } from './battlefields';
 import { MAP, groundOf, type Ground, type Mark, type Point } from './map';
 import type { BattleView, Nation, Recruit } from './protocol';
-import { GUN_CREW, SHELL, isMounted, isMusketeer, type Side, type UnitType } from './sim';
+import { GUN_CREW, SHELL, carriesTorch, isMounted, isMusketeer, type Side, type UnitType } from './sim';
 import { clarity } from './weather';
 import { Smoke } from './smoke';
 import { Winter } from './winter';
@@ -357,7 +357,8 @@ export class Field {
     this.storm.goal = view.storm;
     if (view.surrendered) this.army.yield(view.surrendered);
     turnWind(view.wind);
-    this.fog.clarity = clarity(this.ground.spec.snowy, view.storm, this.night);
+    this.fog.clarity = clarity(this.ground.spec.snowy, view.storm, this.night ? 'dark' : undefined);
+    this.fog.torchClarity = clarity(this.ground.spec.snowy, view.storm, this.night ? 'torch' : undefined);
     this.lookout = view.winner ? 'everywhere' : side;
 
     if (!view.winner) this.watch(view);
@@ -472,7 +473,7 @@ export class Field {
     if (this.toSketch && this.toSketch.wait-- <= 0) { this.drawSketch(this.toSketch); this.toSketch = null; }
 
     // Several updates can arrive between two frames; the fog only needs the latest.
-    if (this.lookout) this.fog.look(this.lookout === 'everywhere' ? null : this.living().filter((f) => f.recruit.side === this.lookout && f.recruit.role !== 'gun').map((f) => ({ x: f.toX, z: f.toZ })));
+    if (this.lookout) this.fog.look(this.lookout === 'everywhere' ? null : this.living().filter((f) => f.recruit.side === this.lookout && f.recruit.role !== 'gun').map((f) => ({ x: f.toX, z: f.toZ, torch: this.night && carriesTorch(f.recruit) })));
     this.lookout = null;
     this.fog.animate(pace);
     if (time > this.nextSculpt) {

@@ -1,6 +1,6 @@
 // Battle rules for individual soldiers. No networking or drawing here.
 // Randomness comes from the battle's own seed, so a battle can be replayed exactly.
-import { CLEAR, STORM, clarity, stormAt, type Weather } from './weather';
+import { CLEAR, STORM, clarity, stormAt, type NightEyes, type Weather } from './weather';
 import { formationSlots, type Formation, type Slot } from './formation';
 import type { MapId } from './battlefields';
 import { SMOKE, addSmoke, driftSmoke, type Cloud } from './powder';
@@ -1580,16 +1580,21 @@ function updateMorale(battle: Battle, dt: number, bands: (Point & { side: Side }
   }
 }
 
+const TORCH_EVERY = 5, TORCH_GLOW = 9; // one foot soldier in so many carries a torch at night, and it lights up everyone this near
+export const carriesTorch = ({ id, role, type }: Pick<Soldier, 'id' | 'role' | 'type'>) => role === 'soldier' && isMusketeer(type) && id % TORCH_EVERY === 0;
 function updateSight(battle: Battle) {
-  const { ground, smoke } = battle, byDay = clarity(ground.spec.snowy, stormNow(battle)), clear = clarity(ground.spec.snowy, stormNow(battle), battle.night);
+  const { ground, smoke, night } = battle, eyes = (by?: NightEyes) => clarity(ground.spec.snowy, stormNow(battle), by), byDay = eyes(), dark = eyes('dark'), torch = eyes('torch'), lit = eyes('lit');
+  const bearers = night ? battle.soldiers.filter(carriesTorch) : [], glows = lookouts(bearers);
   for (const side of ['west', 'east'] as const) {
-    const observers = lookouts(battle.soldiers.filter((s) => s.side === side && s.role !== 'gun'));
+    const observers = lookouts(battle.soldiers.filter((s) => s.side === side && s.role !== 'gun')), withTorch = lookouts(bearers.filter((s) => s.side === side));
     const known = new Map<string, boolean>(); // looking through smoke takes time, so men who stand together are looked at once
     battle.seen[side] = new Set(battle.soldiers.filter((s) => {
       if (s.side === side) return false;
-      const quiet = battle.time - s.firedAt, light = battle.night && quiet < FLASH_SEEN ? byDay : clear;
+      const quiet = battle.time - s.firedAt, flashed = !night || quiet < FLASH_SEEN, isLit = !flashed && glows.some((t) => distance(t, s) < TORCH_GLOW), light = flashed ? byDay : isLit ? lit : dark;
       const hides = s.type === 'mercenaries' && !s.charging && quiet > HIDING.shown && ground.inWoods(s);
-      const plain = hides ? Math.max(HIDING.least, light * HIDING.share) : light, look = () => ground.isSeen(s, observers, plain, smoke); // `plain`: how easily he is seen
+      // `plain`: how easily he is seen. In the dark, a man with a torch sees farther than the others.
+      const share = (of: number) => (hides ? Math.max(Math.min(of, HIDING.least), of * HIDING.share) : of), plain = share(light);
+      const look = () => ground.isSeen(s, observers, plain, smoke) || (!flashed && !isLit && ground.isSeen(s, withTorch, share(torch), smoke));
       if (!smoke.length) return look();
       const spot = `${Math.round(s.x / 2)},${Math.round(s.z / 2)},${plain}`;
       if (!known.has(spot)) known.set(spot, look());

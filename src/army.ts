@@ -10,7 +10,7 @@ import { POSES, type Nation, type Pose, type Recruit, type Sighting } from './pr
 import { withDetail } from './shapes';
 import { simplified } from './simplify';
 import { Torches } from './torches';
-import { GUN_WORK, MUSICIANS, SLOT_TYPES, STATS, isMounted, isMusketeer, type Side, type UnitType, type Work } from './sim';
+import { GUN_WORK, MUSICIANS, SLOT_TYPES, STATS, carriesTorch, isMounted, isMusketeer, type Side, type UnitType, type Work } from './sim';
 
 const CAPACITY = 210; // men who share one look
 const FEW = 110;
@@ -21,7 +21,6 @@ const PARRY_SECONDS = 0.4;
 const LUNGE = { foot: 0.12, lance: 0.25, saber: 0.55 };
 /** What men do while they stand around. Meant to be barely noticeable: the angles are in radians, and `breath` is a share of his height. */
 const IDLE = { after: 3, often: 0.35, look: 0.4, sway: 0.009, breath: 0.0025 };
-const TORCH_EVERY = 5; // one man in so many carries one at night
 const TORCH_DIES = 1.5; // seconds after its bearer falls
 const FAR_DETAIL = 0.42;
 const GRAVITY = 13;
@@ -528,7 +527,7 @@ export class Army {
     for (const f of this.figures.values()) {
       if (!f.settled) this.move(f, dt);
       const shown = f.visible && !Number.isNaN(f.x) && (!view || inView(view, f));
-      if (this.night && f.visible && carriesTorch(f) && (f.deadFor ?? 0) < TORCH_DIES) this.torches.burning.push(f);
+      if (this.night && f.visible && carriesTorch(f.recruit) && (f.deadFor ?? 0) < TORCH_DIES) this.torches.burning.push(f);
       if (shown) { this.assign(f); this.place(f); } else f.flag?.mesh.setMatrixAt(f.flag.slot, NOWHERE);
       if (!shown || !f.visible || f.deadFor !== null) continue;
       const mounted = isMounted(f.recruit.type);
@@ -702,7 +701,7 @@ export class Army {
     setPose(mesh, f.slot, f.weights);
     if (horse) setPose(horse.mesh, f.slot, f.horse!.weights);
     if (f.flag) this.placeFlag(f, f.flag, size, fallen);
-    if (this.night && carriesTorch(f)) this.torches.place(matrix, f.recruit.id, packOf(f), (f.deadFor ?? 0) < TORCH_DIES);
+    if (this.night && carriesTorch(f.recruit)) this.torches.place(matrix, f.recruit.id, packOf(f), (f.deadFor ?? 0) < TORCH_DIES);
   }
 
   /** A man with nothing to do turns his head now and then, each in his own time. */
@@ -786,7 +785,6 @@ function packOf({ weights }: Figure) {
   PACK_IN.forEach(({ lean, twist, drop }, i) => { sum.lean += lean * weights[i]; sum.twist += twist * weights[i]; sum.drop += drop * weights[i]; });
   return sum;
 }
-const carriesTorch = ({ recruit }: Figure) => recruit.role === 'soldier' && isMusketeer(recruit.type) && recruit.id % TORCH_EVERY === 0;
 const sphere = new THREE.Sphere(), tint = new THREE.Color();
 /** Whether any of him, his horse or his shadow could be on screen. */
 function inView(view: THREE.Frustum, f: Figure): boolean {

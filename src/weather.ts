@@ -27,7 +27,8 @@ export const STORM = {
   rain: { misfire: 0.15, sight: 0.25, foot: 0.08, horse: 0.15, gun: 0.25 },
   snow: { misfire: 0.06, sight: 0.38, foot: 0.12, horse: 0.12, gun: 0.2 },
 };
-/** By moonlight. Snow throws some of it back. */
-const NIGHT_SIGHT = { dark: 0.33, snow: 0.42 };
+/** How far men see at night: in the `dark`, by the light of a `torch` they carry themselves, or when what they look at is `lit` by one. Snow helps a little. */
+export type NightEyes = 'dark' | 'torch' | 'lit';
+const NIGHT_SIGHT = { rain: { dark: 0.16, torch: 0.34, lit: 0.42 }, snow: { dark: 0.22, torch: 0.4, lit: 0.48 } };
 /** Share of the usual distance that men can see. */
-export const clarity = (snowy: boolean, storm: number, night = false) => (1 - STORM[snowy ? 'snow' : 'rain'].sight * storm) * (night ? NIGHT_SIGHT[snowy ? 'snow' : 'dark'] : 1);
+export const clarity = (snowy: boolean, storm: number, night?: NightEyes) => (1 - STORM[snowy ? 'snow' : 'rain'].sight * storm) * (night ? NIGHT_SIGHT[snowy ? 'snow' : 'rain'][night] : 1);

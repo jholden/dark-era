@@ -29,7 +29,7 @@ const LIGHTS: Record<Exclude<MapId, 'random'>, Light> = {
 };
 
 /** Moonlight, from wherever the sun would stand. */
-const moonlit = (day: Light, snowy: boolean): Light => ({ ...day, sun: 0xa9c2ff, sunlight: 0.85, sky: 0x5b72ad, bounce: snowy ? 0x2c3850 : 0x14181f, daylight: 0.32, mist: 0x0a0f19, lamps: true });
+const moonlit = (day: Light, snowy: boolean): Light => ({ ...day, sun: 0xa9c2ff, sunlight: 0.26, sky: 0x46597f, bounce: snowy ? 0x1c2434 : 0x0c0f14, daylight: snowy ? 0.15 : 0.12, mist: 0x04060b, lamps: true });
 
 /** Random maps borrow the light of one that has the same weather. */
 export function lightOf(id: MapId, spec: MapSpec, night = false): Light {
