@@ -1,5 +1,6 @@
 // Draws the battlefields: rolling or frozen ground, swaying grass, trees, rocks and falling snow.
 import * as THREE from 'three';
+import { dressBuildings } from './dressing';
 import { fieldstone, fieldwork, stoneBridge, timberBridge } from './bridges';
 import { buildLawn, leafed, type Lawn } from './lawn';
 import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
@@ -41,7 +42,7 @@ export const sway = (stiffness: string, amount: number) => `
   vec2 lean = vec2(dot(instanceMatrix[0].xz, windDirection), dot(instanceMatrix[2].xz, windDirection));
   transformed.xz += lean * bendBy;`;
 
-export interface Landscape { group: THREE.Group; surface: THREE.Mesh; grass: THREE.Object3D; falling: Falling; ground: Ground; scarred: boolean; lamps: boolean; chimneys: THREE.Vector3[]; built: THREE.Material; fences: THREE.Mesh[]; lawn?: Lawn; sites: Map<string, THREE.Mesh> } // `built` is for what sappers build
+export interface Landscape { group: THREE.Group; surface: THREE.Mesh; grass: THREE.Object3D; falling: Falling; ground: Ground; scarred: boolean; lamps: boolean; chimneys: THREE.Vector3[]; built: THREE.Material; fences: THREE.Mesh[]; land: Land; lawn?: Lawn; dressed?: boolean; sites: Map<string, THREE.Mesh> } // `built` is for what sappers build
 export function buildLandscape(fog: FogOfWar, ground: Ground, lamps: boolean): Landscape {
   setGround(ground);
   const group = new THREE.Group();
@@ -54,15 +55,19 @@ export function buildLandscape(fog: FogOfWar, ground: Ground, lamps: boolean): L
   const fences = desert ? [] : buildFences(fog, ground, land);
   const falling = snowy ? buildFlakes(new THREE.Color(1, 1, 1), 0.75, CALM_FLAKES) : desert ? buildFlakes(new THREE.Color(0.8, 0.6, 0.36), 0.5, 0) : buildRain();
   group.add(surface, grass, ...buildTrees(fog, ground), rocks, ...buildFarms(fog, ground, lamps), ...buildRiver(fog, ground), ...fences, falling);
-  return { group, surface, grass, fences, falling, ground, scarred: false, sites: new Map(), lamps, chimneys: ground.buildings.filter((b) => b.kind === 'house' && b.look % 3 !== 2 && !desert).map(chimneyTop), built: fog.apply(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 }), { color: 'diffuseColor.rgb *= 0.65 + 0.6 * noise(vField.xz * 6.0 + vField.y * 5.0);' }) };
+  return { land, group, surface, grass, fences, falling, ground, scarred: false, sites: new Map(), lamps, chimneys: ground.buildings.filter((b) => b.kind === 'house' && b.look % 3 !== 2 && !desert).map(chimneyTop), built: fog.apply(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 }), { color: 'diffuseColor.rgb *= 0.65 + 0.6 * noise(vField.xz * 6.0 + vField.y * 5.0);' }) };
 }
 
-/** Lets grass and wheat grow around the camera, for the highest graphics. Not much of it does in snow or sand. */
-export function sowLawn(landscape: Landscape, fog: FogOfWar) {
+/** What only the highest graphics show: the craft in the buildings, and grass and wheat, which don't do well in snow or sand. */
+export function addFinery(landscape: Landscape, fog: FogOfWar) {
   const { ground, group, surface } = landscape;
+  if (!landscape.dressed && !ground.spec.desert) {
+    for (const mesh of dressBuildings(fog, ground, ground.spec.snowy ? SNOW_CAPS : undefined)) { mesh.userData.finery = true; group.add(mesh); }
+    landscape.dressed = true;
+  }
   if (landscape.lawn || ground.spec.snowy || ground.spec.desert) return;
-  landscape.lawn = buildLawn(fog, ground, surface, GRID.columns, GRID.rows, MAP.halfWidth * 2 + 60, MAP.halfDepth * 2 + 60);
-  group.add(landscape.lawn.mesh);
+  landscape.lawn = buildLawn(fog, ground, surface, GRID.columns, GRID.rows, MAP.halfWidth * 2 + 60, MAP.halfDepth * 2 + 60, landscape.land);
+  for (const mesh of landscape.lawn.meshes) { mesh.userData.finery = true; group.add(mesh); }
 }
 
 /** Digs a crater into the ground, or knocks a hole in a wall. */
@@ -587,12 +592,23 @@ function roof(length: number, half: number, eaves: number, height: number, color
 const TIMBER = 0x4a3524, PLASTER = 0xd8ccb0, STONE = 0x8f897c;
 const PLASTERS = [PLASTER, 0xc9b48a, 0xe4ddcc, 0xb9a48c, 0xc7bfae, 0xd6bd9a], ROOFS = [0x84452f, 0x5f5a58, 0x9a8250, 0x6e3f2c, 0x4c5358, 0x94583a, 0x7b6a48], SHUTTERS = [0x3d5a4a, 0x5a2f2a, 0x2f4660, 0x6b5a34, 0x47504a];
 /** How high a house's walls and roof are, and where its chimney stands. */
-const houseSize = ({ halfWidth: w, look }: Building) => ({ floors: look % 3 === 1 ? 2 : 1, tall: look % 3 === 1 ? 4.7 : 2.9 - (look % 4) * 0.12, steep: 2.1 + (look % 3) * 0.35, chimney: (look % 2 ? -1 : 1) * w * 0.6 });
+export const houseSize = ({ halfWidth: w, look }: Building) => ({ floors: look % 3 === 1 ? 2 : 1, tall: look % 3 === 1 ? 4.7 : 2.9 - (look % 4) * 0.12, steep: 2.1 + (look % 3) * 0.35, chimney: (look % 2 ? -1 : 1) * w * 0.6 });
+/** What a house is made of, and the colors of its shutters and its door. */
+export const looksOf = ({ look }: Building) => { const shutter = SHUTTERS[look % SHUTTERS.length], stony = look % 5 === 3; return { timbered: look % 4 !== 2, stony, shutter, door: look % 2 ? shutter : 0x5b3d26, walls: stony ? 0x9c9484 : PLASTERS[look % PLASTERS.length] }; };
+/** The pitched roofs of a building: how long and wide, where they begin and how high they go, their color, and how far along the building their middle is. */
+export function roofsOf(b: Building): { length: number; half: number; eaves: number; height: number; color: number; shift: number }[] {
+  const { kind, look, halfWidth: w, halfDepth: d } = b;
+  if (kind === 'house') { const { tall, steep } = houseSize(b); return [{ length: w * 2, half: d, eaves: tall, height: steep, color: ROOFS[look % ROOFS.length], shift: 0 }]; }
+  if (kind === 'barn') return [{ length: w * 2, half: d, eaves: 2.7, height: 2.5, color: [0x9a8250, 0x7b6a48, 0x6e3f2c][look % 3], shift: 0 }]; // thatch or tiles
+  if (kind === 'church') { const nave = (w - d * 0.92) * 2; return [{ length: nave, half: d, eaves: 5.2, height: 3.4, color: 0x4a5157, shift: w - nave / 2 }]; }
+  return [];
+}
+const roofed = (b: Building, ends: number) => roofsOf(b).flatMap(({ length, half, eaves, height, color, shift }) => roof(length, half, eaves, height, color, ends).map((part) => part.translate(shift, 0, 0)));
 function chimneyTop(building: Building): THREE.Vector3 {
   const { tall, steep, chimney } = houseSize(building), { x, z, turn } = building;
   return new THREE.Vector3(chimney, tall + steep * 0.81 + 1.35, -0.5).applyAxisAngle(new THREE.Vector3(0, 1, 0), turn).add(new THREE.Vector3(x, groundHeight(x, z), z));
 }
-const WINDOW = { half: 0.5, sill: 1.16, top: 2.2 };
+export const WINDOW = { half: 0.5, sill: 1.16, top: 2.2 };
 /** The walls of a house with holes for its windows, which stand open, and a dark room behind them. */
 function hollowWalls({ halfWidth: w, halfDepth: d }: Building, openings: Opening[], tall: number, color: number, shutter: number | null): THREE.BufferGeometry[] {
   const thick = 0.2, { half, sill, top } = WINDOW, frame = shutter === null ? TIMBER : 0xe6dfcc;
@@ -623,14 +639,14 @@ export function floorHeight(p: Point, floor: 0 | 1): number {
 }
 /** Every look has its own colors, height and chimney; some houses are timbered, some bare stone, and some have an upper floor. */
 function house(building: Building, openings: Opening[]): THREE.BufferGeometry[] {
-  const { halfWidth: w, halfDepth: d, look } = building, { floors, tall, steep, chimney } = houseSize(building), beam = 0.17;
-  const timbered = look % 4 !== 2, stony = look % 5 === 3, walls = stony ? 0x9c9484 : PLASTERS[look % PLASTERS.length], shutter = SHUTTERS[look % SHUTTERS.length];
+  const { halfWidth: w, halfDepth: d } = building, { floors, tall, steep, chimney } = houseSize(building), beam = 0.17;
+  const { timbered, stony, walls, shutter, door } = looksOf(building);
   const posts = [-w, -w / 3, w / 3, w].flatMap((x) => [-1, 1].map((s) => box([x, tall / 2, s * d], [beam, tall, beam], TIMBER)));
   const rails = [0.95, ...(floors === 2 ? [2.65] : []), tall - 0.08].flatMap((y) => [-1, 1].flatMap((s) => [box([0, y, s * d], [w * 2, beam, beam], TIMBER), box([s * w, y, 0], [beam, beam, d * 2], TIMBER)]));
   return [
     ...hollowWalls(building, openings, tall, walls, shutter), box([0, -0.3, 0], [w * 2 + 0.16, 1.6, d * 2 + 0.16], STONE),
-    ...(timbered && !stony ? [...posts, ...rails] : []), box([0, 1.05, d + 0.03], [0.95, 2.1, 0.12], look % 2 ? shutter : 0x5b3d26), box([0.32, 1.05, d + 0.1], [0.07, 0.07, 0.06], 0x1d1a18),
-    ...roof(w * 2, d, tall, steep, ROOFS[look % ROOFS.length], walls),
+    ...(timbered && !stony ? [...posts, ...rails] : []), box([0, 1.05, d + 0.03], [0.95, 2.1, 0.12], door), box([0.32, 1.05, d + 0.1], [0.07, 0.07, 0.06], 0x1d1a18),
+    ...roofed(building, walls),
     box([chimney, tall + steep * 0.81, -0.5], [0.75, 2.4, 0.75], STONE), box([chimney, tall + steep * 0.81 + 1.25, -0.5], [0.92, 0.16, 0.92], 0x6f695e),
   ];
 }
@@ -648,12 +664,13 @@ function mill({ halfWidth: w, look }: Building): THREE.BufferGeometry[] {
   ];
 }
 /** A stone church: a long nave under a slate roof, and a square tower with a spire at one end. */
-function church({ halfWidth: w, halfDepth: d }: Building): THREE.BufferGeometry[] {
+function church(building: Building): THREE.BufferGeometry[] {
+  const { halfWidth: w, halfDepth: d } = building;
   const stone = 0xa9a08e, dark = CHURCH_PANE, slate = 0x4a5157, tall = 5.2, side = d * 0.92, tower = -w + side, top = 11.5, nave = w * 2 - side * 2, middle = w - nave / 2;
   const arch = (x: number, y: number, z: number, wide: number, high: number, color = dark) => [box([x, y, z], [wide, high, 0.12], color), paint(new THREE.CylinderGeometry(wide / 2, wide / 2, 0.12, 14).rotateX(Math.PI / 2).translate(x, y + high / 2, z), color)];
   const spire = paint(new THREE.ConeGeometry(side * 1.5, 7, 4).rotateY(Math.PI / 4).translate(tower, top + 3.5, 0), slate);
   return [
-    box([middle, tall / 2 - 0.8, 0], [nave, tall + 1.6, d * 2], stone), ...roof(nave, d, tall, 3.4, slate, stone).map((g) => g.translate(middle, 0, 0)),
+    box([middle, tall / 2 - 0.8, 0], [nave, tall + 1.6, d * 2], stone), ...roofed(building, stone),
     ...[-1, 1].flatMap((s) => [-0.32, 0, 0.32].flatMap((k) => arch(middle + k * nave, 2.6, s * (d + 0.02), 0.75, 2.2))),
     ...[-1, 1].flatMap((s) => [-0.48, -0.16, 0.16, 0.48].map((k) => box([middle + k * nave, 1.9, s * (d + 0.12)], [0.4, 4.6, 0.4], 0x8f8776))), // buttresses
     box([tower, top / 2 - 0.8, 0], [side * 2, top + 1.6, side * 2], stone), box([tower, 5.6, 0], [side * 2 + 0.24, 0.26, side * 2 + 0.24], 0x8f8776), box([tower, top, 0], [side * 2 + 0.4, 0.4, side * 2 + 0.4], 0x8f8776),
@@ -661,13 +678,14 @@ function church({ halfWidth: w, halfDepth: d }: Building): THREE.BufferGeometry[
     spire, box([tower, top + 7.6, 0], [0.1, 1.5, 0.1], 0xc9a24a), box([tower, top + 7.9, 0], [0.75, 0.1, 0.1], 0xc9a24a),
   ];
 }
-function barn({ halfWidth: w, halfDepth: d, look }: Building): THREE.BufferGeometry[] {
+function barn(building: Building): THREE.BufferGeometry[] {
+  const { halfWidth: w, halfDepth: d } = building;
   const tall = 2.7, boards = Array.from({ length: 17 }, (_, i) => -w + (i * w) / 8);
   return [
     box([0, tall / 2 - 0.8, 0], [w * 2, tall + 1.6, d * 2], 0x6d553a), box([0, -0.25, 0], [w * 2 + 0.2, 1.7, d * 2 + 0.2], STONE),
     ...boards.flatMap((x) => [-1, 1].map((s) => box([x, tall / 2 + 0.3, s * d], [0.09, tall - 0.6, 0.09], 0x574229))),
     ...[-1, 1].flatMap((s) => [box([s * 0.72, 1.15, -d - 0.05], [1.36, 2.3, 0.1], 0x4c3723), box([s * 0.72, 1.15, -d - 0.11], [1.6, 0.13, 0.05], 0x33261a)]),
-    ...roof(w * 2, d, tall, 2.5, [0x9a8250, 0x7b6a48, 0x6e3f2c][look % 3], 0x6d553a), // thatch or tiles
+    ...roofed(building, 0x6d553a),
   ];
 }
 
@@ -806,8 +824,8 @@ function buildFarms(fog: FogOfWar, ground: Ground, lamps: boolean): THREE.Mesh[]
     for (const [y, size, thick] of [[0.18, 0.75, 0.58], [0.62, 0.62, 0.48], [0.97, 0.7, 0.42]]) for (let along = 0; along < length; along += size) {
       const t = Math.min(1, (along + size / 2) / length), x = from.x + (to.x - from.x) * t, z = from.z + (to.z - from.z) * t;
       const shade = new THREE.Color(ground.spec.desert ? 0xb8925e : STONE).multiplyScalar(0.72 + random() * 0.5).getHex();
-      const low = y < 0.3, split = 0.35 + random() * 0.3; // two stones to a length, seldom of the same size
-      const pair = [split, 1 - split].map((share, k) => fieldstone([size * share * 1.08, (low ? 0.86 : 0.45) * (0.92 + random() * 0.14), thick * (0.92 + random() * 0.24)], new THREE.Color(shade).multiplyScalar(0.88 + random() * 0.24).getHex(), random).rotateZ((random() - 0.5) * 0.14).translate(((k ? split : split - 1) * size) / 2, 0, 0));
+      const low = y < 0.3, split = 0.35 + random() * 0.3; // sometimes two stones to a length
+      const pair = (random() < 0.35 ? [split, 1 - split] : [1]).map((share, k, { length }) => fieldstone([size * share * 1.08, (low ? 0.86 : 0.45) * (0.92 + random() * 0.14), thick * (0.92 + random() * 0.24)], new THREE.Color(shade).multiplyScalar(0.88 + random() * 0.24).getHex(), random).rotateZ((random() - 0.5) * 0.14).translate(length < 2 ? 0 : ((k ? split : split - 1) * size) / 2, 0, 0));
       const stone = merge(pair);
       parts.push(stone.rotateY(turn + (random() - 0.5) * 0.08).translate(x, groundHeight(x, z) + y, z));
       stones.push({ x, z, first, count: stone.attributes.position.count });

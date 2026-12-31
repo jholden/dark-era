@@ -6,7 +6,7 @@ import { blow, turnWind } from './flags';
 import { FogOfWar } from './fog';
 import { Shine } from './shine';
 import { trample } from './countryside';
-import { buildLandscape, drawTrees, groundHeight, letFall, driftFalling, scar, setGround, showWorks, sowLawn, type Landscape } from './landscape';
+import { buildLandscape, drawTrees, groundHeight, letFall, driftFalling, scar, setGround, showWorks, addFinery, type Landscape } from './landscape';
 import { lightOf, type Light } from './light';
 import { buildMist } from './mist';
 import type { MapId } from './battlefields';
@@ -196,14 +196,14 @@ export class Field {
     this.smoke.thin = this.army.stiff = QUALITY[this.quality].potato;
     this.winter.prints.visible = !QUALITY[this.quality].potato;
     this.treesDrawn = null;
-    this.growLawn();
+    this.showFinery();
     this.resize();
   }
 
-  private growLawn() {
+  private showFinery() {
     const { shine } = QUALITY[this.quality];
-    if (shine) sowLawn(this.landscape, this.fog);
-    if (this.landscape.lawn) this.landscape.lawn.mesh.visible = shine;
+    if (shine) addFinery(this.landscape, this.fog);
+    for (const mesh of this.landscape.group.children) if (mesh.userData.finery) mesh.visible = shine;
   }
   private resize() {
     this.renderer.setPixelRatio(Math.min(devicePixelRatio, QUALITY[this.quality].sharpness));

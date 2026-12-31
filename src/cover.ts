@@ -2,7 +2,7 @@
 import { MAP, distance, type Ground, type Point } from './map';
 
 const ROAD = { half: 1.5, soft: 1.3 };
-const FIELD = { halfWidth: 10, halfDepth: 6.5, away: 18.5 };
+export const FIELD = { halfWidth: 10, halfDepth: 6.5, away: 18.5 };
 /** `wheat` fields are ripe, the others are freshly plowed. */
 interface Field extends Point { turn: number; wheat: boolean }
 /** From 0 to 1, how much of a road or a field there is, and which way the field's furrows run. */
