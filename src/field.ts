@@ -4,7 +4,7 @@ import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment
 import { Army, type Blow, type Detail, type Figure } from './army';
 import { blow, turnWind } from './flags';
 import { FogOfWar } from './fog';
-import { Glow } from './glow';
+import { Shine } from './shine';
 import { trample } from './countryside';
 import { buildLandscape, drawTrees, groundHeight, letFall, driftFalling, scar, setGround, type Landscape } from './landscape';
 import { lightOf, type Light } from './light';
@@ -41,12 +41,13 @@ const FANFARE_SECONDS = 10; // the bands wait for it to end
 const SALUTE = { from: 3.5, until: 15 }; // when the victors fire into the air
 /** On automatic, these are tried in order until the game runs smoothly on this computer. */
 const QUALITY = [
-  { sharpness: 1.75, shadows: true, grass: true, glow: true, simple: false, potato: false },
-  { sharpness: 1, shadows: true, grass: true, glow: false, simple: false, potato: false },
-  { sharpness: 1, shadows: false, grass: false, glow: false, simple: true, potato: false },
-  { sharpness: 0.5, shadows: false, grass: false, glow: false, simple: true, potato: true }, // for computers that can't even manage low
+  { sharpness: 1.75, shadows: true, grass: true, shine: true, simple: false, potato: false },
+  { sharpness: 1, shadows: true, grass: true, shine: false, simple: false, potato: false },
+  { sharpness: 1, shadows: false, grass: false, shine: false, simple: true, potato: false },
+  { sharpness: 0.5, shadows: false, grass: false, shine: false, simple: true, potato: true }, // for computers that can't even manage low
 ];
 export type Graphics = 'auto' | 'high' | 'medium' | 'low' | 'potato';
+const BEAMS = 1; // how thick the sunbeams are on a clear day
 const HEARTH_EVERY = 0.5; // seconds between puffs from a chimney
 const TOO_SLOW = 1 / 32; // seconds per frame
 
@@ -59,7 +60,7 @@ export class Field {
   private readonly army = new Army(this.fog);
   private readonly smoke = new Smoke();
   private readonly winter = new Winter(this.fog);
-  private readonly glow = new Glow();
+  private readonly shine = new Shine();
   private readonly sun = new THREE.DirectionalLight(0xffe3b8, 3.1);
   private readonly sky = new THREE.HemisphereLight();
   private readonly landscapes = new Map<Ground, Landscape>();
@@ -187,7 +188,9 @@ export class Field {
     this.applyQuality();
   }
   private applyQuality() {
-    this.sun.castShadow = QUALITY[this.quality].shadows;
+    const { shadows, shine } = QUALITY[this.quality], sharp = shine ? 4096 : 2048;
+    this.sun.castShadow = shadows;
+    if (this.sun.shadow.mapSize.x !== sharp) { this.sun.shadow.mapSize.set(sharp, sharp); this.sun.shadow.map?.dispose(); this.sun.shadow.map = null; }
     this.landscape.grass.visible = QUALITY[this.quality].grass;
     this.smoke.thin = this.army.stiff = QUALITY[this.quality].potato;
     this.winter.prints.visible = !QUALITY[this.quality].potato;
@@ -515,8 +518,8 @@ export class Field {
     this.sound.footsteps(time, walkers.map((f) => ({ x: f.x, z: f.z, mounted: isMounted(f.recruit.type) })));
     if (!this.night && !this.ground.spec.snowy && !this.ground.spec.desert && this.storm.now < 0.3) this.sound.birdsong(time);
     this.playBands();
-    this.renderer.render(this.scene, this.camera);
-    if (QUALITY[this.quality].glow) this.glow.draw(this.renderer);
+    if (QUALITY[this.quality].shine) this.shine.draw(this.renderer, this.scene, this.camera, { sun: this.sun, sky: this.background, river: !!this.ground.spec.river, beams: BEAMS * Math.min(1, this.sun.intensity / 3) * (this.scenic ? 0.5 : 1) });
+    else this.renderer.render(this.scene, this.camera);
   }
 
   // --- The painting
@@ -607,7 +610,7 @@ export class Field {
   /** Keeps the sharp shadow area on what the camera sees. */
   private aimSun() {
     const reach = Math.min(95, 14 + this.zoom * 1.05);
-    const step = (reach * 2) / 2048 * 8; // move in steps so shadow edges don't shimmer
+    const step = (reach * 2) / this.sun.shadow.mapSize.x * 8; // move in steps so shadow edges don't shimmer
     const x = Math.round((this.focus.x - Math.sin(this.turned) * this.zoom * 0.12) / step) * step, z = Math.round((this.focus.z - Math.cos(this.turned) * this.zoom * 0.12) / step) * step;
     // The title screen has the sun low and across from the camera, so the figures stand out against the sky.
     if (this.scenic) this.sun.position.set(x - Math.sin(this.scenic.turn[0] + 1.15) * 82, 34, z - Math.cos(this.scenic.turn[0] + 1.15) * 82);

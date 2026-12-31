@@ -39,7 +39,7 @@ export interface Soldier extends Point {
   arriving: boolean; // still marching in out of the mist, from beyond the edge of the map
   through: (Point & { until: number }) | null; // a horseman breaking through the enemy: the spot behind them where he pulls up and turns
   momentum: number; // seconds spent charging, which makes the first blow count
-  task: 'haul' | 'lift' | 'wheel' | 'trail' | 'carry' | 'load' | 'wait' | 'ram' | null; // what a crewman's hands are doing at his gun
+  task: 'haul' | 'lift' | 'wheel' | 'trail' | 'fetch' | 'carry' | 'load' | 'wait' | 'ram' | 'ears' | null; // what a crewman's hands are doing at his gun
   mans: number | null; // the cannon he is running to, to take the place of its fallen crew
   serves: number | null; // the gun a crewman works, or the general a guard protects
   drill: Drill;
@@ -1516,15 +1516,23 @@ const STANDING_BY: Work[] = [
   { place: [-0.64, -1.15], turn: IN, task: 'trail' }, { place: [0.64, -1.15], turn: -IN, task: 'trail' },
 ];
 /** One man brings the ball and pushes it into the muzzle while another waits with the rammer. A mortar is loaded from above, and needs no ramming. */
-const RAMMING: Work = { place: [-0.2, 2.5], turn: Math.PI, task: 'ram' }, WITH_BALL: Work = { place: [0.52, 1.27], turn: -IN, task: 'load', mortar: false }, WITH_SHELL: Work = { place: [0.42, 0.95], turn: Math.atan2(-0.42, -0.53), task: 'load', mortar: true };
-const BALL_IN: Work[] = [{ ...RAMMING, task: 'wait' }, WITH_BALL, ...STANDING_BY.slice(2)], SHELL_IN: Work[] = [STANDING_BY[0], WITH_SHELL, ...STANDING_BY.slice(2)];
+/** He keeps his rammer clear of the muzzle until the ball is in. */
+const WAITING: Work = { place: [-0.2, 3.1], turn: Math.PI, task: 'wait' };
+const RAMMING: Work = { place: [-0.2, 2.5], turn: Math.PI, task: 'ram' }, WITH_BALL: Work = { place: [0.52, 1.34], turn: -IN, task: 'load', mortar: false }, WITH_SHELL: Work = { place: [0.42, 0.95], turn: Math.atan2(-0.42, -0.53), task: 'load', mortar: true };
+/** He takes the ball out of a chest beside the wheel first. */
+const FROM_CHEST: Work = { place: [1.5, 0], turn: 0, task: 'fetch' };
+const FETCHING: Work[] = [WAITING, FROM_CHEST, ...STANDING_BY.slice(2)], FETCHING_SHELL: Work[] = [STANDING_BY[0], FROM_CHEST, ...STANDING_BY.slice(2)];
+const BALL_IN: Work[] = [WAITING, WITH_BALL, ...STANDING_BY.slice(2)], SHELL_IN: Work[] = [STANDING_BY[0], WITH_SHELL, ...STANDING_BY.slice(2)];
+/** Just before the shot three of them step back and cover their ears, and the last man fires the gun. */
+const FIRING: Work[] = [{ place: [-1.55, -0.45], turn: 0.35, task: 'ears' }, { place: [1.55, -0.45], turn: -0.35, task: 'ears' }, { place: [-1.05, -1.55], turn: 0.25, task: 'ears' }, STANDING_BY[3]];
 /** Then he rams it down while the others steady the gun. */
 const LOADING: Work[] = [RAMMING, ...STANDING_BY.slice(1)];
 /** What the crew of a gun that stands still is busy with, by how much of the loading is left. */
 function drillOf(gun: Soldier): Work[] {
   const left = gun.reloadLeft / STATS[gun.type].reload;
-  if (gun.type === 'mortars') return left > 0.5 && left < 0.8 ? SHELL_IN : STANDING_BY;
-  return left <= 0 ? STANDING_BY : left > 0.58 ? BALL_IN : LOADING;
+  if ((gun.loaded && gun.wanted === 'aim') || left > 0.93) return FIRING;
+  if (gun.type === 'mortars') return left > 0.85 ? FETCHING_SHELL : left > 0.6 ? SHELL_IN : STANDING_BY;
+  return left <= 0 ? STANDING_BY : left > 0.81 ? FETCHING : left > 0.54 ? BALL_IN : LOADING;
 }
 /** Two men push at the wheels and two lift the bar across the trail. */
 const HAULING: Work[] = [
@@ -1532,7 +1540,7 @@ const HAULING: Work[] = [
   { place: [-0.33, -2.05], turn: 0, task: 'lift' }, { place: [0.33, -2.05], turn: 0, task: 'lift' },
 ];
 /** Every place around a gun where somebody has his hands on it. */
-export const GUN_WORK: readonly Work[] = [...STANDING_BY, RAMMING, WITH_BALL, WITH_SHELL, ...HAULING];
+export const GUN_WORK: readonly Work[] = [...STANDING_BY, WAITING, RAMMING, FROM_CHEST, WITH_BALL, WITH_SHELL, ...HAULING];
 /** Anyone more than four waits nearby. */
 const SPARE_HANDS = [[-2.4, -1], [2.4, -1], [-2.4, -2.6], [2.4, -2.6]];
 /** Sideways and ahead. The last guard's place is the banner's. */

@@ -13,7 +13,7 @@ export type Nation = keyof typeof NATIONS;
 /** What never changes about a man. Sent once, the first time a player sees him. */
 export interface Recruit { id: number; side: Side; type: UnitType; role: Role; regiment: number; seat: number; banner: number; height: number }
 
-export const POSES = ['march', 'ready', 'aim', 'reload', 'empty', 'strike', 'charge', 'haul', 'lift', 'wheel', 'trail', 'carry', 'load', 'wait', 'stumble', 'dig'] as const;
+export const POSES = ['march', 'ready', 'aim', 'reload', 'empty', 'strike', 'charge', 'haul', 'lift', 'wheel', 'trail', 'fetch', 'carry', 'load', 'wait', 'ears', 'stumble', 'dig'] as const;
 export type Pose = (typeof POSES)[number];
 /** id, x, z, heading, index into POSES, 1 if running away, 1 if firing at will, his duty in a square, at a wall or in a house (see dutyOf) */
 export type Sighting = [number, number, number, number, number, number, number, number];

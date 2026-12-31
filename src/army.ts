@@ -1,6 +1,6 @@
 // Draws and animates every man, horse, gun and flag. The fallen stay where they drop.
 import * as THREE from 'three';
-import { DEATH_POSES, FIGURE_POSES, FLAG_HEIGHT, FLAG_TILT, FLAG_TOP, LOOKS, SADDLE, WHEELS, WHEEL_RADIUS, isRider, packIn, sculptFigure, sculptGun, sculptInSteps, sculptHorse, sculptWheel, type FigureKind, type FigurePose, type Part } from './figures';
+import { BALL, ammunitionChest, DEATH_POSES, FIGURE_POSES, FLAG_HEIGHT, FLAG_TILT, FLAG_TOP, LOOKS, SADDLE, WHEELS, WHEEL_RADIUS, isRider, packIn, sculptFigure, sculptGun, sculptInSteps, sculptHorse, sculptWheel, type FigureKind, type FigurePose, type Part } from './figures';
 import { flagsOf, WHITE_FLAG, flagOf, makeFlagMesh, wind } from './flags';
 import type { FogOfWar } from './fog';
 import { HORSE_WEIGHTS, collapse, ride, type Motion } from './horse';
@@ -59,8 +59,9 @@ const LEAN: Record<number, number> = { [MARCH]: 0.2, [READY]: 0.35, [AIM]: 0.48 
 const LEVELED = [AIM, KICK, KNEEL, KNEEL_AIM, STRIKE, poseSlot('charge')];
 const HALFWAY = 0.2;
 /** Crewmen at work borrow poses of the musket drill, which they never do themselves. See RAMMER in figures.ts. */
-const CREW_WORK: Partial<Record<Pose, number>> = { haul: READY, lift: AIM, wheel: BITE, trail: KICK, carry: KNEEL, load: KNEEL_AIM, wait: RAM_UP };
-const HANDS_ON_GUN: Partial<Record<Pose, Work['task']>> = { wheel: 'wheel', trail: 'trail', haul: 'haul', lift: 'lift', load: 'load', wait: 'ram', reload: 'ram' };
+const CHARGING = poseSlot('charge');
+const CREW_WORK: Partial<Record<Pose, number>> = { haul: READY, lift: AIM, wheel: BITE, trail: KICK, fetch: AIM, carry: KNEEL, load: KNEEL_AIM, wait: RAM_UP, ears: CHARGING };
+const HANDS_ON_GUN: Partial<Record<Pose, Work['task']>> = { wheel: 'wheel', trail: 'trail', haul: 'haul', lift: 'lift', fetch: 'fetch', load: 'load', wait: 'wait', reload: 'ram' };
 /** Three ways of loading a musket, and every man keeps his own: seconds until he pours the powder and until he rams it down, how long one stroke of the rod takes, and how far he bends to look down the barrel and to push. */
 const LOADS = [
   { pour: 0.75, ram: 1.4, stroke: 0.62, peer: 0, push: 0.02 }, // by the book
@@ -111,11 +112,15 @@ export interface Figure {
   ducking: number; // seconds left of flinching from a cannonball
   idle: number; // seconds he has stood with nothing to do
   glance: number; // how far he has turned his head
+  ball: Ball | null; // the cannonball he is loading
+  emptyHanded: boolean; // he has put it in, though he still stands there
   bow: number; // how far he is bent forward, tripping or ducking
   flag: { mesh: THREE.InstancedMesh; slot: number } | null;
 }
 /** The blow that killed a man: which way it pushed him, and how hard it threw him up. */
 export interface Blow { x: number; z: number; up: number; blade?: boolean }
+/** `held` is how long he has had it, `rolls` how long ago it left his hands, and `from` where it was then. */
+interface Ball { held: number; atGun: number; rolls: number; from: THREE.Vector3 }
 interface Runaway { x: number; z: number; heading: number; speed: number; seconds: number; gone: boolean }
 /** A body tumbling under its own weight. */
 interface Fall {
@@ -186,6 +191,11 @@ function tiltOf(id: number, pose: number): number {
   return Math.max(0, pose === READY ? sideways : pose === AIM ? -sideways : pose === POUR ? forward : pose === KICK ? -forward : 0);
 }
 /** The pose to go to next: the one wanted, or 'ready' while his hands still have to change places. */
+/** A gunner's hands go up to his ears and down again in front of him, or his arms would seem to fold up. */
+function byWayOfChest(f: Figure, wanted: number): number {
+  if (wanted === CHARGING) return f.weights[CHARGING] < 0.05 && f.weights[POUR] < 0.75 ? POUR : CHARGING;
+  return f.weights[CHARGING] > 0.2 ? POUR : wanted;
+}
 function byWayOfReady(f: Figure, wanted: number): number {
   if (f.deadFor !== null) return wanted;
   let shouldered = 1, leveled = 0;
@@ -193,6 +203,9 @@ function byWayOfReady(f: Figure, wanted: number): number {
   return (LEVELED.includes(wanted) && shouldered > HALFWAY) || (wanted < 0 && leveled > HALFWAY) ? READY : wanted;
 }
 const AT_REST: Pose[] = ['march', 'ready', 'empty'];
+const MOST_BALLS = 400, HOLDS_AT_GUN = 0.5, ROLLS_IN = 0.55; // seconds until he lets go of a ball at the muzzle, and until it is down the barrel
+const CHEST = { side: 1.5, ahead: 0.43, high: 0.52 }; // where it stands, beside and ahead of the gun
+const INTO_CANNON = [[1.045, 1.16], [1.02, 0.5]], INTO_MORTAR = [[1.4, 0.43], [1.12, 0.19]]; // height and distance ahead: the mouth of the barrel, and deep inside
 const TRAIL_UP = 0.2; // how far a gun tips when its crew lifts the trail
 function loadingStep(f: Figure): number {
   const { pour, ram } = loadOf(f.recruit);
@@ -243,6 +256,8 @@ export class Army {
   /** By night some of the men carry torches. */
   night = false;
   readonly torches: Torches;
+  private readonly balls: THREE.InstancedMesh;
+  private readonly chests: THREE.InstancedMesh;
   private readonly squads = new Map<string, Squad>();
   private readonly flags = new Map<string, { mesh: THREE.InstancedMesh; used: number }>();
   private readonly unmade: [Nation, Kind, number][] = [];
@@ -255,7 +270,10 @@ export class Army {
     this.rings.frustumCulled = false;
     this.contact.frustumCulled = false;
     this.torches = new Torches(fog);
-    this.group.add(this.rings, this.contact, this.torches.group);
+    this.balls = new THREE.InstancedMesh(new THREE.SphereGeometry(BALL.size, 14, 10), fog.apply(new THREE.MeshStandardMaterial({ color: 0x2b2b2f, roughness: 0.5, metalness: 0.4 })), MOST_BALLS);
+    this.chests = new THREE.InstancedMesh(ammunitionChest(CHEST.high), fog.apply(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9 }), { color: 'diffuseColor.rgb *= 0.75 + 0.5 * noise(vField.xz * 9.0 + vField.y * 11.0);' }), 64);
+    for (const mesh of [this.balls, this.chests]) { mesh.castShadow = mesh.receiveShadow = true; mesh.frustumCulled = false; }
+    this.group.add(this.rings, this.contact, this.torches.group, this.balls, this.chests);
   }
 
   /** Puts a nation's figures first in line to be sculpted: all of them, or just what these regiments need. */
@@ -395,7 +413,7 @@ export class Army {
       recruit, nation, squad, slot: -1, mix, flag, x: NaN, y: 0, z: 0, heading: 0, toX: 0, toZ: 0, toHeading: 0, pose: 'march',
       routing: false, atWill: false, kneeling: false, leaning: false, floor: null, unseen: false, covering: false, visible: false, weights: new Float32Array(BLENDED),
       horse: squad.horse && { weights: new Float32Array(HORSE_WEIGHTS), motion: { cycle: (recruit.id * 0.37) % 1, rise: 0, pitch: 0 }, dent: 0, lean: 0 }, flagTurn: NaN, stride: recruit.id * 1.7, speed: 0,
-      deadFor: null, parry: 0, struck: false, fall: null, horseAt: null, settled: false, recoil: 0, grip: 0, rolled: 0, loading: 0, lifted: 0, kick: 0, ducking: 0, idle: 0, glance: 0, bow: 0, runaway: null,
+      deadFor: null, parry: 0, struck: false, fall: null, horseAt: null, settled: false, recoil: 0, grip: 0, rolled: 0, loading: 0, lifted: 0, kick: 0, ducking: 0, ball: null, emptyHanded: false, idle: 0, glance: 0, bow: 0, runaway: null,
     });
   }
 
@@ -526,8 +544,11 @@ export class Army {
       for (const f of this.figures.values()) if (f.flag && f.flag.mesh !== white && f.deadFor === null && f.recruit.side === beaten && seconds > 0.4 + (f.recruit.id % 9) * 0.2) this.raiseWhite(f);
     }
     let rings = 0, shaded = 0;
+    this.balls.count = this.chests.count = 0;
     this.torches.begin();
     this.guns = [...this.figures.values()].filter((f) => f.recruit.role === 'gun' && f.deadFor === null);
+    if (detail === 'near' || detail === 'lowNear') for (const gun of this.guns) this.placeChest(gun);
+    this.taken.clear();
     for (const f of this.figures.values()) {
       if (!f.settled) this.move(f, dt);
       const shown = f.visible && !Number.isNaN(f.x) && (!view || inView(view, f));
@@ -555,6 +576,7 @@ export class Army {
       if (squad.wheels) squad.wheels.mesh.count = squad.drawn.length * WHEELS.length;
     }
     this.torches.end();
+    this.balls.instanceMatrix.needsUpdate = this.chests.instanceMatrix.needsUpdate = true;
     this.rings.count = rings;
     this.rings.instanceMatrix.needsUpdate = true;
     if (this.rings.instanceColor) this.rings.instanceColor.needsUpdate = true;
@@ -602,6 +624,7 @@ export class Army {
     if (cheers && !f.horse) f.y += Math.max(0, cheer) * 0.14;
     f.recoil *= Math.exp(-dt * 2.6);
     if (f.recruit.role === 'crew') f.grip = HANDS_ON_GUN[f.pose] ? f.grip + (1 - f.grip) * (1 - Math.exp(-dt * 7)) : 0;
+    this.carryBall(f, dt);
     f.kick = Math.max(0, f.kick - dt);
     f.parry = Math.max(0, f.parry - dt);
     f.ducking = Math.max(0, f.ducking - dt);
@@ -619,9 +642,9 @@ export class Army {
     const gait = walkOf(f.recruit), step = Math.sin(f.stride), swing = Math.sign(step) * Math.abs(step) ** gait.swing * gait.reach * moving;
     // He holds his aim for a moment after firing, while the kick passes, before he starts to reload.
     f.loading = f.pose === 'reload' && f.kick === 0 ? f.loading + dt : 0;
-    const wanted = f.parry > 0 && f.pose !== 'strike' && !f.kneeling ? READY : f.pose === 'load' && f.recruit.type === 'mortars' ? POUR : CREW_WORK[f.pose] ?? (f.kneeling && (f.kick > 0 || f.pose === 'aim') ? KNEEL_AIM : f.kneeling && AT_REST.includes(f.pose) ? KNEEL : f.covering && AT_REST.includes(f.pose) ? AIM
+    const wanted = f.parry > 0 && f.pose !== 'strike' && !f.kneeling ? READY : f.pose === 'load' && f.recruit.type === 'mortars' ? POUR : f.recruit.role === 'crew' && f.pose === 'charge' ? MARCH : CREW_WORK[f.pose] ?? (f.kneeling && (f.kick > 0 || f.pose === 'aim') ? KNEEL_AIM : f.kneeling && AT_REST.includes(f.pose) ? KNEEL : f.covering && AT_REST.includes(f.pose) ? AIM
       : f.kick > 0 ? AIM : f.pose === 'empty' ? READY : f.pose === 'reload' ? loadingStep(f) : poseSlot(f.pose as FigurePose));
-    const musketeer = isMusketeer(f.recruit.type) && !f.flag, pose = musketeer && f.kick === 0 ? byWayOfReady(f, wanted) : wanted;
+    const musketeer = isMusketeer(f.recruit.type) && !f.flag, pose = musketeer && f.kick === 0 ? byWayOfReady(f, wanted) : f.recruit.role === 'crew' ? byWayOfChest(f, wanted) : wanted;
     const ramming = pose !== RAM_UP ? 0 : f.pose === 'wait' ? 1 : rodUp(f); // 1 with the rod drawn up
     const kicked = f.deadFor === null && f.kick > 0 ? Math.sin(Math.min(1, (KICK_SECONDS - f.kick) / 0.1) * Math.PI / 2) * (f.kick / KICK_SECONDS) : 0;
     // At a wall he bends his knees until his musket lies on top of it.
@@ -703,6 +726,7 @@ export class Army {
       matrix.compose(position, turn, scale.setScalar(size));
     }
     if (f.unseen || (f.floor !== null && f.deadFor !== null)) matrix.scale(scale.setScalar(0)); // or something of him would stick out through a wall
+    if (f.ball) this.holdBall(f, f.ball);
     mesh.setMatrixAt(f.slot, matrix);
     f.squad.glances.setX(f.slot, f.glance);
     if (f.recruit.role === 'gun') { slid[0] = f.recoil; setPose(mesh, f.slot, slid); } else setPose(mesh, f.slot, f.weights);
@@ -712,6 +736,17 @@ export class Army {
   }
 
   /** A man with nothing to do turns his head now and then, each in his own time. */
+  /** Keeps track of the ball in a gunner's hands. */
+  private carryBall(f: Figure, dt: number) {
+    const busy = f.pose === 'fetch' || f.pose === 'carry' || f.pose === 'load';
+    if (f.deadFor !== null) { f.ball = null; return; }
+    if (busy && !f.ball && !f.emptyHanded && (f.pose !== 'fetch' || f.weights[AIM] > 0.9)) { f.ball = { held: 0, atGun: 0, rolls: 0, from: new THREE.Vector3() }; f.emptyHanded = true; }
+    if (!busy) f.emptyHanded = false;
+    if (!f.ball) return;
+    f.ball.held += dt;
+    if (f.pose === 'load') f.ball.atGun += dt;
+    if (f.ball.rolls || f.ball.atGun > HOLDS_AT_GUN || !busy) f.ball.rolls += Math.max(dt, 0.0001);
+  }
   private idle(f: Figure, dt: number) {
     const { id, role, type } = f.recruit, resting = !this.stiff && f.deadFor === null && f.speed < 0.2 && f.pose === 'march' && !f.kneeling && !f.covering && !this.victor && role !== 'gun' && type !== 'band';
     f.idle = resting ? f.idle + dt : 0;
@@ -731,6 +766,36 @@ export class Army {
     position.y += THREE.MathUtils.clamp(gun.y - f.y, -0.15, 0.15) * f.grip; // on a slope he stretches or stoops a little
     turn.setFromAxisAngle(UP, f.heading + Math.atan2(Math.sin(off), Math.cos(off)) * f.grip);
   }
+
+  /** Moves the ball he is loading: up from the pile, along in his hands, and then out of them down the barrel. */
+  private holdBall(f: Figure, ball: Ball) {
+    const gun = this.gunBeside(f);
+    if (!gun) { f.ball = null; return; }
+    this.taken.add(gun);
+    if (!ball.rolls) {
+      const w = [f.weights[AIM], f.weights[KNEEL], f.weights[KNEEL_AIM], f.weights[POUR]], total = w.reduce((sum, weight) => sum + weight, 0) || 1;
+      ballAt.set(0, 0, 0);
+      [BALL.inChest, BALL.carried, BALL.atMuzzle, BALL.overMortar].forEach((at, i) => ballAt.addScaledVector(inHands.fromArray(at), w[i] / total));
+      ballAt.applyMatrix4(matrix);
+      ball.from.copy(ballAt);
+    } else {
+      // Into the mouth of the barrel and on down it.
+      const mortar = gun.recruit.type === 'mortars', t = ball.rolls / ROLLS_IN, [mouth, deep] = (mortar ? INTO_MORTAR : INTO_CANNON).map(([y, ahead]) => new THREE.Vector3(gun.x + Math.sin(gun.heading) * ahead, gun.y + y, gun.z + Math.cos(gun.heading) * ahead));
+      if (t < 0.4) ballAt.lerpVectors(ball.from, mouth, THREE.MathUtils.smoothstep(t, 0, 0.4)); else ballAt.lerpVectors(mouth, deep, Math.min(1, (t - 0.4) / 0.6));
+      if (t >= 1) { f.ball = null; return; }
+    }
+    this.putBall(ballAt);
+  }
+  private putBall(at: THREE.Vector3) { if (this.balls.count < MOST_BALLS) this.balls.setMatrixAt(this.balls.count++, ballMatrix.makeTranslation(at)); }
+  /** An open chest of cannonballs beside every gun that stands still. One ball lies on top, unless a gunner has just taken it. */
+  private placeChest(gun: Figure) {
+    if (gun.speed > 0.15 || !gun.visible || Number.isNaN(gun.x)) return;
+    const { x, z, heading } = gun, sin = Math.sin(heading), cos = Math.cos(heading), at = (side: number, ahead: number, up: number) => ballAt.set(x + cos * (CHEST.side + side) + sin * (CHEST.ahead + ahead), gun.y + up, z - sin * (CHEST.side + side) + cos * (CHEST.ahead + ahead));
+    if (this.chests.count < this.chests.instanceMatrix.count) this.chests.setMatrixAt(this.chests.count++, ballMatrix.compose(at(0, 0, 0), turn.setFromAxisAngle(UP, heading), ONE));
+    for (const side of [-0.16, 0, 0.16]) for (const ahead of [-0.08, 0.08]) this.putBall(at(side, ahead, CHEST.high - 0.045));
+    if (!this.taken.has(gun)) this.putBall(at(0, 0, BALL.inChest[1]));
+  }
+  private readonly taken = new Set<Figure>(); // guns whose next ball is on its way
 
   /** Wheels turn as far as the gun rolls. */
   private placeWheels(f: Figure, wheels: Model) {
@@ -798,6 +863,7 @@ function inView(view: THREE.Frustum, f: Figure): boolean {
   const at = f.runaway && !f.runaway.gone ? f.runaway : f;
   return [f, at].some(({ x, z }) => view.intersectsSphere(sphere.set(position.set(x, f.y + 1.5, z), f.flag ? 6.5 : 5.5)));
 }
+const ballAt = new THREE.Vector3(), inHands = new THREE.Vector3(), ballMatrix = new THREE.Matrix4();
 const slid = new Float32Array(1);
 function setPose(mesh: THREE.InstancedMesh, slot: number, pose: Float32Array) {
   if (!mesh.morphTexture) return;

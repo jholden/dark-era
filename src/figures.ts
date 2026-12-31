@@ -129,8 +129,10 @@ function outfitFor(nation: Nation, kind: FigureKind, look: number): Outfit {
   return { ...base, hair: 5 };
 }
 
-/** What the hands do in each pose. `elbow` is which way the right one points, if not down and back. `firing` puts his finger on the trigger. `clasp` closes both hands on something that runs from side to side. A `slung` tool is strapped to his back. `thumbBack` turns the right thumb toward him instead of along the weapon. `twist` turns his chest so the left shoulder comes forward. `drop` lowers the whole man onto bent knees. `unfixed` has the bayonet back in its scabbard. `cartridge` is which way the one in his right hand points. `rod` is how far along the musket its ramrod starts. A long tool runs from `butt` in direction `along`; hands grip it. */
-interface Hold { butt: V3; along: V3; right: number | V3; left: number | V3; elbow?: V3; firing?: boolean; thumbBack?: boolean; clasp?: boolean; slung?: boolean; lean?: number; twist?: number; tilt?: V3; rod?: number; drop?: number; unfixed?: boolean; ball?: V3; cartridge?: V3 }
+/** What the hands do in each pose. `elbow` is which way the right one points, if not down and back. `firing` puts his finger on the trigger. `clasp` closes both hands on something that runs from side to side. `wide` raises both elbows to the sides. A `slung` tool is strapped to his back. `thumbBack` turns the right thumb toward him instead of along the weapon. `twist` turns his chest so the left shoulder comes forward. `drop` lowers the whole man onto bent knees. `unfixed` has the bayonet back in its scabbard. `cartridge` is which way the one in his right hand points. `rod` is how far along the musket its ramrod starts. A long tool runs from `butt` in direction `along`; hands grip it. */
+/** Something round between his palms. `right` and `left` point from its middle to where each palm lies, and `fingers` is the way they stretch. */
+interface Round { at: V3; size: number; right: V3; left: V3; fingers: V3 }
+interface Hold { butt: V3; along: V3; right: number | V3; left: number | V3; elbow?: V3; firing?: boolean; thumbBack?: boolean; clasp?: boolean; slung?: boolean; lean?: number; twist?: number; tilt?: V3; rod?: number; drop?: number; unfixed?: boolean; round?: Round; wide?: boolean; cartridge?: V3 }
 /** Limp arms for each death pose, with the weapon lying close along the body. */
 function limp(weapon: Pick<Hold, 'butt' | 'along'>): Record<(typeof DEATH_POSES)[number], Hold> {
   return {
@@ -172,6 +174,8 @@ const RIFLE: PerPose<Hold> = (() => {
  * The gun crew sling the rammer on their backs until there is a barrel to load. They never drill with muskets, so some of
  * those poses serve other work here: 'ready' pushes a wheel, 'aim' lifts the trail, 'bite' and 'kick' hold the wheel and the trail.
  */
+/** How big a cannonball is, and where a gunner has it, as he sees it himself. */
+export const BALL = { size: 0.075, carried: [0, 1.12, 0.33] as V3, atMuzzle: [0, 1.045, 0.52] as V3, overMortar: [0, 1.5, 0.5] as V3, inChest: [0, 0.63, 0.42] as V3 };
 const RAMMER: PerPose<Hold> = (() => {
   // Loading, he stands in front of the muzzle and a little to one side. The rod lies exactly along the bore, and only slides.
   const inBore = (z: number, right: number, left: number): Hold => ({ butt: [-0.2, 1.047 - 0.05 * (z - 1.3), z], along: [0, -0.05, 1], right, left });
@@ -180,16 +184,20 @@ const RAMMER: PerPose<Hold> = (() => {
   const idle: Hold = { ...slung, right: [-0.255, 0.83, 0.06], left: [0.255, 0.83, 0.06] };
   /** Both hands on the gun, thumbs toward each other. */
   const onGun = (apart: number, y: number, z: number, more: Partial<Hold>): Hold => ({ ...slung, clasp: true, right: [-apart, y + (more.drop ?? 0), z], left: [apart, y + (more.drop ?? 0), z], ...more });
-  const withBall = (y: number, z: number, lean = 0): Hold => ({ ...slung, clasp: true, right: [-0.085, y, z], left: [0.085, y, z], ball: [0, y + 0.01, z - 0.04], lean });
+  const holding = (round: Round, lean = 0): Hold => ({ ...slung, right: round.at, left: round.at, round, lean });
   return {
     ...MUSKET, march: idle, strideLeft: idle, strideRight: idle,
     ready: { ...slung, clasp: true, right: [-0.02, 0.975, 0.44], left: [0.02, 1.214, 0.614], lean: 0.3 }, // one hand above the other on the rim
-    aim: onGun(0.11, 0.606, 0.418, { lean: 0.32, drop: 0.3 }),
+    // Under the bar of the trail, or around a ball in its chest, and turned just as when he carries one, so his hands keep their shape on the way.
+    aim: { ...holding({ at: [0, 0.936, 0.418], size: 0.086, right: [-0.82, -0.57, 0], left: [0.82, -0.57, 0], fingers: [0, 0, 1] }, 0.32), drop: 0.3 },
     bite: onGun(0.2, 1.383, 0.5, { lean: 0.06 }),
     kick: onGun(0.07, 0.56, 0.5, { lean: 0.3, drop: 0.3 }),
     ramUp: drawn, ramDown: home,
-    // A cannonball in both hands: carried in front of him, pushed into a cannon's muzzle, and let down into a mortar from above.
-    kneel: withBall(1.1, 0.33), kneelAim: withBall(1.045, 0.52, 0.2), reload: withBall(1.5, 0.5, 0.12),
+    // A cannonball in both hands: carried in front of him, held at a cannon's muzzle, and held over a mortar's. Then both hands over his ears.
+    kneel: holding({ at: BALL.carried, size: BALL.size, right: [-0.82, -0.57, 0], left: [0.82, -0.57, 0], fingers: [0, 0, 1] }),
+    kneelAim: holding({ at: BALL.atMuzzle, size: BALL.size, right: [-0.25, -0.95, -0.1], left: [0.93, -0.3, -0.2], fingers: [0, 0.1, 1] }, 0.14),
+    reload: holding({ at: BALL.overMortar, size: BALL.size, right: [-0.9, -0.42, 0], left: [0.9, -0.42, 0], fingers: [0, 0, 1] }, 0.12),
+    charge: { ...holding({ at: [0, 1.64, 0.055], size: 0.094, right: [-1, 0, 0], left: [1, 0, 0], fingers: [0, 1, -0.1] }, 0.04), wide: true },
   };
 })();
 /** Sappers carry their tools over the right shoulder, clear of the epaulette. 'ready' is the top of a swing and 'strike' the bottom, in a fight as in digging. */
@@ -374,12 +382,10 @@ const instrument = (kind: Musician, hold: Hold, nation: Nation): THREE.BufferGeo
   : kind === 'bugler' ? [...brass(hold, 0.56, 0.085), coil(hold, 0.14, 0.4, 0.1)]
   : kind === 'trumpeter' ? [...brass(hold, 0.82, 0.075), coil(hold, 0.16, 0.58, 0.075)]
   : coiledHorn(hold);
-/** The rammer, and a cannonball that is too small to see unless he carries one. */
 function rammer(hold: Hold): THREE.BufferGeometry[] {
   return [
     limb([along(hold, 0), along(hold, 1.75)], [0.017, 0.017], WOOD, { sides: 6, rings: 2 }),
     limb([along(hold, 1.7), along(hold, 1.92)], [0.05, 0.05], 0xd9d3c4, { sides: 8, rings: 3 }),
-    ball(hold.ball ?? grip(hold, hold.right), hold.ball ? [0.078, 0.078, 0.078] : [0.0003, 0.0003, 0.0003], CANNONBALL, 9),
   ];
 }
 
@@ -403,7 +409,6 @@ function sapperTool(hold: Hold, look: number): THREE.BufferGeometry[] {
 /** The top of a leather apron, up to the chest, and the string around the neck. */
 const bib = (color: number) => [limb([onChest(0, 0.93, 0.012), onChest(0, 1.1, 0.014), onChest(0, 1.27, 0.012)], [0.15, 0.13, 0.1], color, { sides: 10, rings: 6, flatten: 0.12 })];
 
-const CANNONBALL = 0x2a2a2d;
 const TORSO: [number, number][] = [[0.02, 0.87], [0.198, 0.835], [0.195, 0.87], [0.178, 0.95], [0.14, 1.06], [0.155, 1.17], [0.183, 1.3], [0.186, 1.37], [0.15, 1.445], [0.075, 1.49], [0.056, 1.54]];
 const TORSO_DEPTH = 0.74;
 /** Radius of the body at each height above the waist, along the same smooth curve that it is turned from. */
@@ -514,12 +519,12 @@ function sunk(shoulder: V3, elbow: V3, hand: V3, { lean = 0, twist = 0 }: Hold, 
 }
 /** Elbows hang down and back, but swing outward as far as it takes to bring the forearm around the body instead of through it. */
 function elbowFor(side: 1 | -1, shoulder: V3, hand: V3, hold: Hold, armor: number): V3 {
-  const reach = vec(hand).sub(vec(shoulder)).normalize(), natural = vec((side < 0 && hold.elbow) || [side * 0.32, -0.45, -0.85]).applyAxisAngle(vec([0, 1, 0]), -(hold.twist ?? 0));
+  const reach = vec(hand).sub(vec(shoulder)).normalize(), natural = vec(hold.wide ? [side, -0.25, 0.3] : (side < 0 && hold.elbow) || [side * 0.32, -0.45, -0.85]).applyAxisAngle(vec([0, 1, 0]), -(hold.twist ?? 0));
   let best: V3 = shoulder, least = Infinity;
   for (let turn = 0; turn <= 150; turn += 10) for (const way of [1, -1]) {
     const elbow = bend(shoulder, hand, 0.31, 0.3, natural.clone().applyAxisAngle(reach, (way * turn * Math.PI) / 180).toArray() as V3);
     // An elbow raised above the shoulder looks odd, so that only happens when nothing else will do.
-    const cost = Math.max(0, sunk(shoulder, elbow, hand, hold, armor) - 0.012) + turn * 0.00006 + Math.max(0, elbow[1] - shoulder[1]) * 0.3;
+    const cost = Math.max(0, sunk(shoulder, elbow, hand, hold, armor) - 0.012) + turn * 0.00006 + (hold.wide ? 0 : Math.max(0, elbow[1] - shoulder[1]) * 0.3);
     if (cost < least) { least = cost; best = elbow; }
   }
   return best;
@@ -593,8 +598,8 @@ function upperBody(u: Outfit, hold: Hold, still: Trunk): THREE.BufferGeometry[] 
     const shoulder = shoulderFor(side, hold);
     const armor = u.armor ? 0.03 : 0;
     // A first guess at the elbow settles how the hand turns. Then the forearm is aimed at the heel of that hand, where the wrist joins it.
-    const grasp = graspOf(vec(held).sub(vec(elbowFor(side, shoulder, held, hold, armor))), hold.clasp ? vec([-side, 0, 0]) : vec(hold.along).multiplyScalar(hold.thumbBack && side < 0 ? -1 : 1), side, hold.clasp || typeof (side < 0 ? hold.right : hold.left) === 'number');
-    const hand = grasp.level ? onHand(held, grasp, -0.0036, 0.0048, 0) : held; // low enough for the thumb to press on the wood
+    const cupped = hold.round && cup(hold.round, side), grasp = cupped?.grasp ?? graspOf(vec(held).sub(vec(elbowFor(side, shoulder, held, hold, armor))), hold.clasp ? vec([-side, 0, 0]) : vec(hold.along).multiplyScalar(hold.thumbBack && side < 0 ? -1 : 1), side, hold.clasp || typeof (side < 0 ? hold.right : hold.left) === 'number');
+    const hand = cupped ? cupped.at : grasp.level ? onHand(held, grasp, -0.0036, 0.0048, 0) : held; // low enough for the thumb to press on the wood
     const joint = onHand(hand, grasp, 0, -0.056, 0.019);
     const elbow = elbowFor(side, shoulder, joint, hold, armor);
     // The sleeve stops at the wrist, which comes bare out of the open cuff.
@@ -603,7 +608,7 @@ function upperBody(u: Outfit, hold: Hold, still: Trunk): THREE.BufferGeometry[] 
       limb([shoulder, vec(shoulder).lerp(vec(elbow), 0.5).toArray() as V3, elbow, before(0.055)], [0.069, 0.064, 0.055, 0.049, 0.052, 0.045, 0.04], u.coat, { sides: 11, rings: 16, hollowEnd: true }),
       limb([before(0.105), before(0.018)], [0.046, 0.05], u.trim, { sides: 11, rings: 2, hollowEnd: true }),
       limb([before(0.06), before(0.015), joint, onHand(hand, grasp, 0, -0.034, 0.02)], [0.028, 0.0265, 0.0215, 0.01], SKIN, { sides: 11, rings: 8 }),
-      ...handAt(hand, grasp, side, side < 0 && !!hold.firing),
+      ...handAt(hand, grasp, side, side < 0 && !!hold.firing, hold.round),
     ];
   };
   return [...torso, ...head, ...arm(-1, grip(hold, hold.right)), ...arm(1, grip(hold, hold.left))];
@@ -769,9 +774,20 @@ function graspOf(reach: THREE.Vector3, axis: THREE.Vector3, side: 1 | -1, holdin
   w.normalize();
   return { u, w, v: u.clone().cross(w).multiplyScalar(side), level };
 }
-function handAt(at: V3, grasp: Grasp, side: 1 | -1, firing: boolean): THREE.BufferGeometry[] {
+/** How an open palm lies against something round. */
+function cup({ at, size, right, left, fingers }: Round, side: 1 | -1): { at: V3; grasp: Grasp } {
+  // `v` comes out of the back of the hand, and `w` runs along it to the fingers.
+  const v = vec(side < 0 ? right : left).normalize(), w = vec(fingers).addScaledVector(v, -vec(fingers).dot(v)).normalize(), u = side < 0 ? v.clone().cross(w) : w.clone().cross(v);
+  return { at: vec(at).addScaledVector(v, size - 0.004).addScaledVector(w, 0.012).toArray() as V3, grasp: { u, v, w, level: false } };
+}
+function handAt(at: V3, grasp: Grasp, side: 1 | -1, firing: boolean, round?: Round): THREE.BufferGeometry[] {
   if (!isDetailed()) return [ball(at, [0.036, 0.044, 0.04], SKIN, 6)];
   const { u, w, v } = grasp, place = (a: number, b: number, c: number) => onHand(at, grasp, a, b, c);
+  /** A place so far around something round toward the fingertips, to the side of that, and off its surface. */
+  const around = (turn: number, aside: number, off: number): V3 => {
+    const across = aside / round!.size, way = v.clone().multiplyScalar(Math.cos(turn)).addScaledVector(w, Math.sin(turn)).multiplyScalar(Math.cos(across)).addScaledVector(u, Math.sin(across));
+    return vec(round!.at).addScaledVector(way, round!.size + off).toArray() as V3;
+  };
   // The back of the hand is modelled flat, then stood on the axes of the grip.
   const palm = loft([[-0.072, 0.019, 0.003, 0.035], [-0.062, 0.0235, -0.002, 0.039], [-0.042, 0.0285, 0.002, 0.0395], [-0.015, 0.036, 0.009, 0.039], [0.004, 0.039, 0.011, 0.038], [0.02, 0.037, 0.015, 0.032]], SKIN, 0.8, 12);
   if (side > 0) palm.index!.array.reverse(); // a left hand is a mirror image, which turns its surface inside out
@@ -785,6 +801,11 @@ function handAt(at: V3, grasp: Grasp, side: 1 | -1, firing: boolean): THREE.Buff
   // Offset along the grip, length and thickness of each finger, from the little finger to the first.
   const fingers = ([[-0.03, 0.86, 0.0082], [-0.0105, 0.97, 0.0092], [0.0095, 1.03, 0.0095], [0.029, 0.96, 0.0093]] as const).flatMap(([offset, long, thick], i) => {
     const slant = (i - 1.5) * 0.0012;
+    if (round) {
+      // From the knuckle down onto the curve, then bent around it, so that all of it touches.
+      const bent = [0.62, 0.8, 0.98, 1.16, 1.34].map((t) => around(t * long * 0.079 / round.size, offset * 1.08, thick * 0.9)), tip = around(1.36 * long * 0.079 / round.size, offset * 1.08, thick * 1.75);
+      return [limb([place(offset, -0.008, 0.018), place(offset, 0.016, 0.0165), ...bent], [1, 1.02, 1.03, 0.96, 0.96, 0.88, 0.74].map((r) => r * thick), SKIN, { sides: 7, rings: 11 }), ball(tip, [0.0043, 0.0043, 0.0011], NAIL, 6)];
+    }
     // The first finger reaches along the side of the stock and hooks in front of the trigger.
     if (firing && i === 3) return [
       limb([place(offset, -0.006, 0.0265), place(0.0295, 0.027, 0.0285), place(0.029, 0.051, 0.021), place(0.028, 0.06, 0.002), place(0.0255, 0.0555, -0.0155)], [1, 1, 1.03, 0.94, 0.98, 0.88, 0.74].map((r) => r * thick), SKIN, { sides: 7, rings: 11 }),
@@ -796,6 +817,10 @@ function handAt(at: V3, grasp: Grasp, side: 1 | -1, firing: boolean): THREE.Buff
       nail([offset * 0.93 + slant, 0.0055 + 0.0095 * long, -0.0255], [0, -0.95, -0.3], [0, 0.3, -0.95], thick * 0.8, 0.0043),
     ];
   });
+  if (round) return [palm, ...fingers,
+    limb([place(0.008, -0.05, 0.018), place(0.026, -0.03, 0.014), around(0.06, 0.055, 0.0115)], [0.012, 0.0165, 0.0125], SKIN, { sides: 8, rings: 5 }),
+    limb([around(0.02, 0.052, 0.0115), around(0.14, 0.068, 0.0105), around(0.28, 0.081, 0.0095), around(0.42, 0.09, 0.0085)], [0.0122, 0.0112, 0.0114, 0.0105, 0.0106, 0.0078], SKIN, { sides: 8, rings: 9 }),
+    ball(around(0.4, 0.089, 0.0165), [0.0056, 0.0056, 0.0011], NAIL, 6)];
   const thumb = [
     limb([place(0.012, -0.05, 0.02), place(0.027, -0.034, 0.008), place(0.037, -0.017, -0.008)], [0.012, 0.0165, 0.0125], SKIN, { sides: 8, rings: 5 }),
     limb([place(0.035, -0.021, -0.005), place(0.043, -0.007, -0.02), place(0.043, 0.012, -0.028), place(0.041, 0.027, -0.028)], [0.0122, 0.0112, 0.0114, 0.0105, 0.0106, 0.0078], SKIN, { sides: 8, rings: 9 }),
@@ -1115,7 +1140,7 @@ const FEET: PerPose<{ left: V3; right: V3 }> = (() => {
 /** The crew's work with the gun, in the poses they borrow from the musket drill. */
 const CREW_FEET: Partial<Record<FigurePose, { left: V3; right: V3 }>> = {
   ready: { left: [0.1, 0.09, 0.22], right: [-0.1, 0.12, -0.36] }, aim: { left: [0.14, 0.09, 0.14], right: [-0.14, 0.1, -0.18] },
-  kneel: { left: [0.1, 0.09, 0.03], right: [-0.1, 0.09, -0.03] }, kneelAim: { left: [0.12, 0.09, 0.14], right: [-0.12, 0.09, -0.12] },
+  charge: { left: [0.13, 0.09, 0.03], right: [-0.13, 0.09, -0.02] }, kneel: { left: [0.1, 0.09, 0.03], right: [-0.1, 0.09, -0.03] }, kneelAim: { left: [0.12, 0.09, 0.14], right: [-0.12, 0.09, -0.12] },
   bite: { left: [0.1, 0.09, 0.08], right: [-0.1, 0.09, -0.06] }, kick: { left: [0.15, 0.09, 0.12], right: [-0.15, 0.09, -0.12] },
 };
 
@@ -1198,6 +1223,15 @@ export function sculptHorse(nation: Nation, kind: FigureKind, look = 0): THREE.B
   // Which legs have white socks (one bit each) and whether he has a blaze (16).
   const markings = kind === 'guard' ? 0 : [0, 16 + 3, 16 + 4][look];
   return paintHorse(isDetailed() ? 1 : 0.42, { coat: u.horse, cloth: u.cloth, trim: u.fringed ? 0xc99a35 : u.trim, markings });
+}
+
+/** An open wooden chest with rope handles and iron corners, for cannonballs. */
+export function ammunitionChest(high: number): THREE.BufferGeometry {
+  const w = 0.29, d = 0.19, thick = 0.03, plank = (at: V3, size: V3, color = 0x6d5236) => paint(new THREE.BoxGeometry(...size).translate(...at), color);
+  return merge([
+    ...[-1, 1].flatMap((s) => [plank([0, high / 2, s * d], [w * 2 + thick, high, thick]), plank([s * w, high / 2, 0], [thick, high, d * 2]), hoop([s * (w + 0.03), high * 0.62, 0], 0.06, 0.012, 0xb59a6a, [0, 0, Math.PI / 2])]),
+    plank([0, high - 0.13, 0], [w * 2, 0.03, d * 2], 0x3d2e20), ...[-1, 1].flatMap((a) => [-1, 1].map((b) => plank([a * w, high / 2, b * d], [0.05, high + 0.01, 0.05], IRON))),
+  ]);
 }
 
 const PAINTWORK: Record<Nation, number> = { france: 0x5d6b46, britain: 0x6c7682, prussia: 0x6f8ea3, russia: 0x3d5e3c, austria: 0xb8923e };
