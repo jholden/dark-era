@@ -14,13 +14,14 @@ import { nameForPainting, namesFor } from './names';
 import { paintBattle } from './painting';
 import { openGallery } from './gallery';
 import { portraits } from './portraits';
-import { MODES, NATIONS, type BattleView, type ClientMessage, type Mode, type Muster, type Nation, type Recruit, type ServerMessage } from './protocol';
+import { MODES, NAME_LENGTH, NATIONS, cleanName, type BattleView, type ClientMessage, type Mode, type Muster, type Nation, type Recruit, type ServerMessage } from './protocol';
 import {
   TEST_SLOTS, otherSide, dealFlags, hasEnoughFlags, hasFlagLeft, isBattery, RESERVE_SLOTS, SLOTS, SLOT_TYPES, isMounted, isMusketeer, isValidLoadout, middle, type Command, type Loadout, type Side, type SlotType,
 } from './sim';
 import { chartPicture } from './chart';
 import { LegionCards, WarMap } from './panels';
 import { joinParty, openParty, readCode, type Line } from './party';
+import { readSaved, save } from './saved';
 import { FIRST_MAP, TitleShow } from './title';
 import { showUpdates } from './updates';
 
@@ -86,6 +87,7 @@ socket.onmessage = (event) => { if (line === socket) receive(event.data); };
 function receive(text: string) {
   const message: ServerMessage = JSON.parse(text);
   if (message.type === 'lobby') {
+    if (toldName !== line) tellName(); // a game you have just joined
     showLobby(message);
     if (battle && leaving) returnToLobby();
     else if (battle) lobbyWaits = true; // the other player has left the end screen, but you are still looking at yours
@@ -171,14 +173,14 @@ $('quit').onclick = () => window.close();
 showUpdates($<HTMLButtonElement>('update'));
 $('quit').hidden = !navigator.userAgent.includes('Electron'); // a browser tab can't close itself
 
-// --- Settings, kept between games where the browser allows it
-interface Settings { music: number; effects: number; graphics: Graphics }
-const settings: Settings = { music: 60, effects: 80, graphics: 'auto' };
-try { Object.assign(settings, JSON.parse(localStorage.getItem('settings') ?? '{}')); } catch { /* start with the defaults */ }
+// --- Settings, kept between games
+interface Settings { music: number; effects: number; graphics: Graphics; name: string }
+const settings: Settings = { music: 60, effects: 80, graphics: 'auto', name: '' };
+Object.assign(settings, readSaved());
 function applySettings() {
   field.sound.setLevels(settings.effects / 100, settings.music / 100);
   field.setGraphics(settings.graphics);
-  try { localStorage.setItem('settings', JSON.stringify(settings)); } catch { /* they last until the game closes */ }
+  save(settings);
 }
 for (const id of ['music', 'effects'] as const) {
   const slider = $<HTMLInputElement>(id);
@@ -192,6 +194,22 @@ graphics.onchange = () => { settings.graphics = graphics.value as Graphics; appl
 const fullscreen = $<HTMLInputElement>('fullscreen');
 fullscreen.onchange = () => { if (fullscreen.checked) void document.documentElement.requestFullscreen(); else void document.exitFullscreen(); };
 document.addEventListener('fullscreenchange', () => { fullscreen.checked = document.fullscreenElement !== null; });
+
+/** Your name, which the others see in the lobby and when a battle ends. */
+let toldName: Line | null = null; // who has heard it
+function tellName() { toldName = line; send({ type: 'chooseName', name: settings.name }); }
+const nameBox = $<HTMLInputElement>('name');
+let typing: ReturnType<typeof setTimeout> | undefined;
+settings.name = cleanName(settings.name);
+nameBox.maxLength = NAME_LENGTH;
+nameBox.value = settings.name;
+nameBox.oninput = () => {
+  settings.name = cleanName(nameBox.value);
+  save(settings);
+  clearTimeout(typing);
+  typing = setTimeout(tellName, 250); // once he pauses, not at every letter
+};
+nameBox.onblur = () => { nameBox.value = settings.name; };
 
 // --- Lobby
 const KINDS: Record<SlotType, { name: string; about: string }> = {
@@ -348,7 +366,7 @@ function returnToLobby() {
 let closeGallery = () => {};
 /** The winner's reward: the best moment of the battle in oil, with the general who won it standing beside. */
 function showGallery(moment: HTMLCanvasElement) {
-  const painting = document.createElement('canvas'), names = (of: Side) => nations[of].map((n) => NATIONS[n].name).join(' and ');
+  const painting = document.createElement('canvas'), names = (of: Side) => armies.filter((a) => a.side === of).map((a) => (a.name ? `${a.name} of ${NATIONS[a.nation].name}` : NATIONS[a.nation].name)).join(' and ');
   paintBattle(moment, painting);
   $('gallery').hidden = false;
   closeGallery = openGallery($<HTMLCanvasElement>('room'), painting, ownNation(), nameForPainting(), `${names(side)} victorious over ${names(otherSide(side))}${battleMap === 'random' ? '' : `, ${mapInfo(battleMap).name}`}, after ${$('clock').textContent}`);
@@ -364,8 +382,8 @@ function showSeats(lobby: Extract<ServerMessage, { type: 'lobby' }>) {
   $('teams').replaceChildren(...[lobby.side, otherSide(lobby.side)].map((of) => {
     const team = document.createElement('div');
     team.append(Object.assign(document.createElement('small'), { textContent: of === lobby.side ? 'Your side' : 'The enemy' }));
-    for (const { side: on, seat: at, who, nation: flag, ready: isReady } of lobby.seats) if (on === of) {
-      const button = Object.assign(document.createElement('button'), { type: 'button', textContent: { you: 'You', human: 'Player', computer: 'Computer', empty: 'Empty' }[who] + (who === 'human' && isReady ? ', ready' : '') });
+    for (const { side: on, seat: at, who, name, nation: flag, ready: isReady } of lobby.seats) if (on === of) {
+      const button = Object.assign(document.createElement('button'), { type: 'button', textContent: { you: name ? `${name} (you)` : 'You', human: name || 'Player', computer: 'Computer', empty: 'Empty' }[who] + (who === 'human' && isReady ? ', ready' : '') });
       if (flag && who !== 'computer') button.prepend(Object.assign(new Image(), { src: flagPicture(flag), alt: '' }));
       const fixed = ready || (who === 'human' && isReady), move = () => send({ type: 'takeSeat', side: on, seat: at });
       button.disabled = fixed;
@@ -513,8 +531,9 @@ function showTeam({ commands, winner }: BattleView) {
   const before = commanded;
   commanded = commands;
   if (!before || winner || commands.length === before.length) return;
-  if (!commands.length) { selected.clear(); announce('You no longer lead your army. Your teammate commands it now', 'bad'); }
-  else announce('Your teammate is out of the fight. His army is yours now', 'bad');
+  const teammate = armies.find((a) => a.side === side && a.seat !== seat)?.name || 'Your teammate';
+  if (!commands.length) { selected.clear(); announce(`You no longer lead your army. ${teammate} commands it now`, 'bad'); }
+  else announce(`${teammate} is out of the fight. His army is yours now`, 'bad');
 }
 let lastTruce: BattleView['truce'] = { left: 0, offer: null, ready: false };
 /** Keeps the truce button up to date, and tells you what the enemy answered. */

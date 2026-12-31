@@ -21,10 +21,13 @@ export type Sighting = [number, number, number, number, number, number, number, 
 /** How many generals fight on each side. In a 2 v 1 the pair may be on either. */
 export const MODES = { '1v1': '1 v 1', '2v1': '2 v 1', '2v2': '2 v 2' };
 export type Mode = keyof typeof MODES;
-/** A place in the lobby, and who has taken it. */
-export interface Seat { side: Side; seat: number; who: 'you' | 'human' | 'computer' | 'empty'; nation: Nation | null; ready: boolean }
+export const NAME_LENGTH = 16;
+/** A player's name as others see it, or '' if there is nothing left of what he typed. */
+export const cleanName = (typed: unknown) => (typeof typed === 'string' ? [...typed.replace(/[\p{C}\s]+/gu, ' ').trim()].slice(0, NAME_LENGTH).join('').trim() : '');
+/** A place in the lobby, and who has taken it. `name` is '' for computers and players without one. */
+export interface Seat { side: Side; seat: number; who: 'you' | 'human' | 'computer' | 'empty'; name: string; nation: Nation | null; ready: boolean }
 /** An army that is about to fight, and what kinds of troops it has, so they can be loaded. */
-export interface Muster { side: Side; seat: number; nation: Nation; types: UnitType[] }
+export interface Muster { side: Side; seat: number; name: string; nation: Nation; types: UnitType[] }
 
 export interface BattleView {
   recruits: Recruit[];
@@ -63,6 +66,7 @@ export type ClientMessage =
   | { type: 'chooseMode'; mode: Mode }
   | { type: 'takeSeat'; side: Side; seat: number }
   | { type: 'chooseNation'; nation: Nation }
+  | { type: 'chooseName'; name: string }
   | { type: 'chooseRole'; role: 'attack' | 'defend' } // on maps with a city to storm
   | { type: 'unready' }
   | { type: 'addComputer'; difficulty: Difficulty }

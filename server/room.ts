@@ -2,7 +2,7 @@ import type { WebSocket } from 'ws';
 import { DIFFICULTIES, commandArmy, pickArmy, pickReserves, thinksNow, type Difficulty } from '../src/ai';
 import { FORMATIONS } from '../src/formation';
 import { MAPS, MAP_IDS, type MapId } from '../src/battlefields';
-import { MODES, NATIONS, POSES, poseOf, type BattleView, type ClientMessage, type Mode, type Muster, type Nation, type Seat, type ServerMessage } from '../src/protocol';
+import { MODES, NATIONS, POSES, cleanName, poseOf, type BattleView, type ClientMessage, type Mode, type Muster, type Nation, type Seat, type ServerMessage } from '../src/protocol';
 import {
   LEADER_HP, PAIR_SLOTS, PLAIN_ORDERS, RESERVE_SLOTS, SLOTS, TEST_PAIR_SLOTS, TEST_SLOTS, TICK, commandedBy, leaveArmy, areValidReserves, armyMorale, worksOf, firstBanner, hasEnoughFlags, giveOrder, createBattle, finish, surrender, isRouting, isValidLoadout, otherSide, dutyOf, step, stormNow,
   type Battle, type Command, type Events, type Loadout, type Side,
@@ -17,6 +17,7 @@ interface Player {
   socket: WebSocket | null; // null for the computer
   side: Side;
   seat: number; // 0, or 1 for the second general of a pair
+  name: string; // '' until he gives one
   nation: Nation; // his from the moment he picks it, so nobody else can
   choice: { loadout: Loadout; reserves: Loadout } | null; // null until ready
   introduced: Set<number>; // men this player has been told about
@@ -58,7 +59,7 @@ export class Room {
   }
   private sit(place: { side: Side; seat: number }, socket: WebSocket | null, nation: Nation): Player {
     this.players = this.players.filter((p) => p !== this.at(place)); // a computer makes room
-    const player: Player = { ...place, socket, nation, choice: null, introduced: new Set() };
+    const player: Player = { ...place, name: '', socket, nation, choice: null, introduced: new Set() };
     this.players.push(player);
     return player;
   }
@@ -94,7 +95,7 @@ export class Room {
         return;
       }
       const { surrender: given } = this.battle; // an army that has already surrendered stays beaten
-      finish(this.battle, otherSide(given?.side ?? leaver.side), given?.reason ?? 'The enemy commander left the field.');
+      finish(this.battle, otherSide(given?.side ?? leaver.side), given?.reason ?? `${leaver.name || 'The enemy commander'} left the field.`);
       this.endBattle(QUIET);
     } else if (!this.battle) {
       this.sendLobby();
@@ -114,7 +115,7 @@ export class Room {
     if (message.type === 'surrender') {
       if (!this.battle || this.battle.winner || !commandedBy(this.battle, player.side, player.seat).length) return;
       if (leaveArmy(this.battle, player.side, player.seat)) return; // his teammate takes over
-      surrender(this.battle, player.side, `${NATIONS[player.nation].name} has surrendered.`);
+      surrender(this.battle, player.side, `${player.name || NATIONS[player.nation].name} has surrendered.`);
       if (this.battle.winner) this.endBattle(QUIET);
       return;
     }
@@ -159,6 +160,8 @@ export class Room {
         player.nation = message.nation;
         for (const p of same) if (!p.socket) p.nation = this.freeNation(); // a computer picks another
       } // the lobby also puts a refused pick back
+    } else if (message.type === 'chooseName') {
+      player.name = cleanName(message.name);
     } else if (message.type === 'chooseRole') {
       const uneven = this.map === 'random' ? undefined : MAPS[this.map].uneven;
       if (!this.mayChooseField(player) || !uneven || (player.side === uneven.defender) === (message.role === 'defend')) return;
@@ -212,7 +215,7 @@ export class Room {
     this.battle.night = this.night;
     this.battle.weather = forecastWeather(this.forecast, Math.random);
     for (const p of this.players) p.introduced.clear();
-    const armies = this.players.map(({ side, seat, nation, choice }): Muster => ({ side, seat, nation, types: [...new Set([...choice!.loadout, ...choice!.reserves].filter((slot) => slot !== null))] }));
+    const armies = this.players.map(({ side, seat, name, nation, choice }): Muster => ({ side, seat, name, nation, types: [...new Set([...choice!.loadout, ...choice!.reserves].filter((slot) => slot !== null))] }));
     for (const p of this.players) send(p, { type: 'start', side: p.side, seat: p.seat, armies, map: this.map, mapSeed, night: this.night });
     this.loading = new Set(this.players.filter((p) => p.socket));
     this.timer = setTimeout(() => this.begin(), PATIENCE * 1000);
@@ -247,7 +250,7 @@ export class Room {
     for (const p of this.players) {
       const seats = this.places().map((place): Seat => {
         const there = this.at(place);
-        return { ...place, who: !there ? 'empty' : there === p ? 'you' : there.socket ? 'human' : 'computer', nation: there?.nation ?? null, ready: !!there && (!there.socket || there.choice !== null) };
+        return { ...place, who: !there ? 'empty' : there === p ? 'you' : there.socket ? 'human' : 'computer', name: there?.name ?? '', nation: there?.nation ?? null, ready: !!there && (!there.socket || there.choice !== null) };
       });
       send(p, {
         type: 'lobby', side: p.side, flags: firstBanner(this.seed), ready: p.choice !== null, nation: p.nation, taken: this.players.filter((other) => other.side !== p.side && other.socket).map((other) => other.nation),

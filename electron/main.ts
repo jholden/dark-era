@@ -1,4 +1,5 @@
 // Desktop app: runs the game server inside the app and shows the game in its own window.
+import { readFileSync, writeFileSync } from 'node:fs';
 import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { networkInterfaces } from 'node:os';
@@ -57,7 +58,18 @@ function keepUpToDate(window: BrowserWindow, home: string) {
   check();
 }
 
+/** Keeps the player's name and settings in one small file. A friend's page may use it too, so that he keeps his name there. */
+function rememberSettings() {
+  const file = join(app.getPath('userData'), 'settings.json'), MOST = 4000; // characters
+  ipcMain.on('saved-read', (event) => { try { event.returnValue = readFileSync(file, 'utf8'); } catch { event.returnValue = null; } }); // nothing saved yet
+  ipcMain.on('saved-write', (_event, text: unknown) => {
+    if (typeof text !== 'string' || text.length > MOST) return;
+    try { writeFileSync(file, text); } catch (error) { console.error('Settings not saved:', error); }
+  });
+}
+
 app.whenReady().then(async () => {
+  rememberSettings();
   const clientDir = join(__dirname, '../dist');
   const port = await listen(createGameServer(clientDir), PREFERRED_PORT)
     .catch(() => listen(createGameServer(clientDir), 0)); // port taken: use any free one

@@ -9,6 +9,8 @@ Needs Node 22 or newer.
     npm install
     npm start
 
+Type your name at the top of the lobby. The game remembers it, and you can change it there any time before a battle.
+
 To play with a friend anywhere, one player creates a party in the lobby and the other types in its four letters. Both need the same version. The public PeerJS service introduces the two computers. Without internet, one player on the same network sends the invite link instead, and his firewall must allow Dark Era. Ctrl+N (Cmd+N on a Mac) starts over.
 
 ## Controls
