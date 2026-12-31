@@ -20,8 +20,8 @@ export interface Plan { holder: 'west' | 'east'; until: number; foot: Point[]; h
 export interface Siege { heart: Point; ring: Point[] }
 /** A flat mountaintop that runs off the east side of the map. `edge` goes around it from north to south, `cliffs` are where nobody can climb, and ramps lead up through the gaps between them. A ramp is a line of places with their heights. */
 export interface Mountain { height: number; edge: Point[]; cliffs: Point[][]; ramps: { line: (Point & { up: number })[]; half: number }[] }
-/** A river through the middle. It can only be crossed at a bridge or by wading a ford, placed this far along it from the middle. */
-export interface River { bend: number; crossings: { at: number; kind: 'bridge' | 'ford' }[] }
+/** A river through the middle, too deep to wade. Each bridge is this far along it from the middle, and sappers can build more. */
+export interface River { bend: number; bridges: number[] }
 export interface MapSpec {
   name: string; about: string; clearing: Oval; snowy: boolean; desert?: boolean; seed: number; treeSpacing: number; relief: number;
   ice?: Oval; river?: River; hills: Hill[]; farms: Farm[]; buildings: Building[]; walls: Wall[]; copses: Oval[]; marshes: Oval[];
@@ -122,7 +122,7 @@ const fort = ((): Pick<MapSpec, 'uneven' | 'mountain' | 'walls' | 'buildings' | 
 })();
 const places = (...list: [number, number][]): Point[] => list.map(([x, z]) => ({ x, z }));
 const EAST = Math.PI / 2, WEST = -Math.PI / 2;
-/** A village behind a river, with a narrow bridge in front of it and a ford far upstream. */
+/** A village behind a river, with one narrow bridge in front of it. */
 const bridgehead = ((): Pick<MapSpec, 'uneven' | 'river' | 'walls' | 'buildings' | 'hills' | 'copses' | 'roads'> => {
   const spots = (...list: [number, number][]) => list.map(([across, forward]) => spot(across, forward)), heading = Math.atan2(FORWARD.x, FORWARD.z);
   const houses: [number, number, number, number, number, Building['kind']][] = [
@@ -130,18 +130,18 @@ const bridgehead = ((): Pick<MapSpec, 'uneven' | 'river' | 'walls' | 'buildings'
     [-14, 28, 6.4, 2.9, 0, 'church'], [12, 27, 3.8, 2.5, 0.06, 'house'], [24, 30, 3.2, 2.3, -0.2, 'house'], [-28, 30, 4, 2.5, 0.25, 'barn'],
   ];
   return {
-    river: { bend: 3, crossings: [{ at: 0, kind: 'bridge' }, { at: 40, kind: 'ford' }] },
+    river: { bend: 3, bridges: [0] },
     uneven: {
       defender: 'east', gate: spot(0, 6), starts: { west: { at: spot(0, -44), heading }, east: { at: spot(0, 40), heading: heading + Math.PI } },
       plan: {
-        holder: 'east', until: 240, foot: spots([-13, 11], [13, 12], [0, 22], [34, 14], [-26, 12]), horse: spots([34, 26], [0, 34]),
-        guns: { west: spots([-20, -24], [16, -24]), east: spots([5, 27], [-4, 28]) }, ways: [spots([0, -9], [0, 14]), spots([40, -12], [40, 12], [20, 24])],
+        holder: 'east', until: 240, foot: spots([-13, 11], [13, 12], [0, 22], [24, 13], [-26, 12]), horse: spots([34, 26], [0, 34]),
+        guns: { west: spots([-20, -24], [16, -24]), east: spots([5, 27], [-4, 28]) }, ways: [spots([0, -9], [0, 14]), spots([3, -11], [4, 12], [20, 24])],
       },
     },
     walls: ([[-20, 8.5, -7, 8.5], [7, 9.5, 20, 9.5], [30, 11, 36, 10]] as const).map(([a, f, a2, f2]) => ({ from: spot(a, f), to: spot(a2, f2) })),
     buildings: houses.map(([across, forward, halfWidth, halfDepth, crooked, kind], i) => ({ ...spot(across, forward), halfWidth, halfDepth, turn: ALONG_THE_MIDDLE + crooked, kind, look: i * 3 + 1 })),
     hills: [{ ...spot(-20, -25), radius: 14, height: 5 }], copses: [oval(9, 6, spot(37, -22)), oval(6, 5, spot(-36, -16))],
-    roads: [spots([40, -4], [36, -14], [20, -34], [0, -44]), spots([40, 4], [34, 18], [18, 23], [0, 23])],
+    roads: [],
   };
 })();
 /** A line so far to the left of another one, or to its right if `off` is negative. */
@@ -197,7 +197,7 @@ export const MAPS: Record<Exclude<MapId, 'random'>, MapSpec> = {
     ...plain, ...fort, name: 'The mountain fort', about: 'Unfair on purpose. One steep road leads up to the fort. Behind it, in the north, is a goat path that only men on foot can climb', clearing: { x: 24, z: 0, halfWidth: 104, halfDepth: 74 }, seed: 1809, treeSpacing: 4.8, relief: 0.5,
     hills: [{ x: -16, z: 34, radius: 14, height: 4 }], farms: [{ x: -30, z: -34, turn: 0.3, yard: 1, look: 5 }], copses: [{ x: 20, z: -48, halfWidth: 26, halfDepth: 7 }, { x: 16, z: 46, halfWidth: 13, halfDepth: 8 }],
   },
-  bridgehead: { ...plain, ...bridgehead, name: 'The bridgehead', about: 'Unfair on purpose. Take a village behind a river, over one narrow bridge or a ford far off to the side', clearing: oval(78, 52), seed: 1813, relief: 0.6 },
+  bridgehead: { ...plain, ...bridgehead, name: 'The bridgehead', about: 'Unfair on purpose. Take a village behind a river, over one narrow bridge. Sappers can build another', clearing: oval(78, 52), seed: 1813, relief: 0.6 },
   trail: {
     ...plain, ...trail, name: 'The snowy trail', about: 'Unfair on purpose. Fight your way up one long, winding trail to the pass, or hold the top. Men on foot can also climb a goat path in the south', clearing: { x: 24, z: 0, halfWidth: 104, halfDepth: 74 }, snowy: true, seed: 1800, treeSpacing: 3.9, relief: 0.6,
     hills: [{ x: -36, z: 26, radius: 14, height: 4 }], farms: [{ x: -46, z: 42, turn: 0.2, yard: 1, look: 12 }],
@@ -225,8 +225,8 @@ export const MAPS: Record<Exclude<MapId, 'random'>, MapSpec> = {
     hills: twins({ x: -55, z: 25, radius: 15, height: 5.5 }), farms: [{ x: 26, z: -39, turn: -0.15, yard: 1, look: 4 }],
   },
   river: {
-    ...plain, name: 'River crossing', about: 'Hold the bridge, or wade the fords', clearing: oval(78, 52), seed: 1809,
-    river: { bend: 5, crossings: [{ at: -31, kind: 'ford' }, { at: 0, kind: 'bridge' }, { at: 31, kind: 'ford' }] },
+    ...plain, name: 'River crossing', about: 'One bridge over deep water. Sappers can build more', clearing: oval(78, 52), seed: 1809,
+    river: { bend: 5, bridges: [0] },
     hills: twins({ ...spot(-16, 30), radius: 15, height: 5.5 }), farms: twins({ ...spot(20, 22), turn: ALONG_THE_MIDDLE, yard: 1, look: 9 }), buildings: mills(spot(-16, 30)), copses: twins(oval(8, 7, spot(-37, 18))),
   },
   ridge: {
@@ -248,7 +248,7 @@ export const MAPS: Record<Exclude<MapId, 'random'>, MapSpec> = {
   },
   causeway: {
     ...plain, name: 'The marsh bridges', about: 'Two narrow bridges, with swamp on both sides', clearing: oval(78, 52), seed: 1796,
-    river: { bend: 4, crossings: [{ at: -25, kind: 'bridge' }, { at: 25, kind: 'bridge' }] },
+    river: { bend: 4, bridges: [-25, 25] },
     marshes: [...twins(oval(12, 8, spot(3, 14))), ...twins(oval(8, 7, spot(-44, 12)))],
     hills: twins({ ...spot(2, 36), radius: 14, height: 5.5 }), farms: twins({ ...spot(-30, 28), turn: ALONG_THE_MIDDLE, yard: 2, look: 22 }), copses: twins(oval(7, 6, spot(38, 24))),
     roads: roads([25, 0], [25, 14], [24, 30], [14, 56], [0, 100]),
@@ -265,7 +265,7 @@ export const MAPS: Record<Exclude<MapId, 'random'>, MapSpec> = {
   },
   retreat: {
     ...plain, name: 'The frozen crossing', about: 'Two bridges over an icy river, with guns on the heights', clearing: oval(78, 51), snowy: true, seed: 1813,
-    river: { bend: -6, crossings: [{ at: -13, kind: 'bridge' }, { at: 13, kind: 'bridge' }, { at: 42, kind: 'ford' }, { at: -42, kind: 'ford' }] },
+    river: { bend: -6, bridges: [-13, 13] },
     hills: twins({ ...spot(-22, 29), radius: 15, height: 6 }), farms: twins({ ...spot(26, 30), turn: ALONG_THE_MIDDLE + 0.3, yard: 1, look: 40 }), copses: twins(oval(7, 6, spot(46, 20))),
     walls: wallsAt(true, [-19, 17, -13, 14], [-7, 14, -1, 17]), roads: roads([13, 0], [12, 12], [6, 26], [2, 48], [0, 100]),
   },
@@ -278,8 +278,8 @@ export function generate(seed: number): MapSpec {
   const snowy = chance(0.35), clearing = oval(between(72, 80), between(47, 53));
   const spec: MapSpec = { ...plain, ...RANDOM_MAP, clearing, snowy, seed, treeSpacing: between(4.4, 5.6), relief: between(0.6, 1.1), hills: [], farms: [], buildings: [], copses: [], marshes: [] };
   if (!snowy && chance(0.5)) {
-    const side = between(24, 36), middle = chance(0.5) ? 'bridge' : 'ford';
-    spec.river = { bend: between(-7, 7), crossings: [{ at: -side, kind: middle === 'bridge' ? 'ford' : 'bridge' }, { at: 0, kind: middle }, { at: side, kind: middle === 'bridge' ? 'ford' : 'bridge' }] };
+    const side = between(24, 36), bridges = chance(0.5) ? [0] : [-side, side];
+    spec.river = { bend: between(-7, 7), bridges };
   }
   const taken: (Point & { reach: number })[] = [];
   const isFree = (p: Point, reach: number) => Math.hypot(p.x / clearing.halfWidth, p.z / clearing.halfDepth) < 0.86

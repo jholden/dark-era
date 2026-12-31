@@ -224,7 +224,7 @@ const KINDS: Record<SlotType, { name: string; about: string }> = {
   lancers: { name: 'Lancers', about: '12 spears. Best on the charge' },
   artillery: { name: 'Artillery', about: '2 cannon, 8 crew. Hit hard from far away' },
   mortars: { name: 'Mortars', about: '2 mortars, 8 crew. Shoot over walls, but slow and wild' },
-  sappers: { name: 'Sappers', about: '8 men with axes, hammers and shovels. Dig earth walls, lay bridges and break down walls, but poor fighters. Can build 4 things' },
+  sappers: { name: 'Sappers', about: '8 men with axes, hammers and shovels. Dig earth walls, lay bridges and break down walls, but poor fighters. Can build 4 things. Right-click a river to bridge it' },
   band: { name: 'Band', about: 'Men nearby march and reload faster, and stay brave' },
 };
 const loadout: Loadout = ['infantry', 'infantry', 'riflemen', 'mercenaries', 'sabers', 'lancers', 'artillery', 'band'];
@@ -728,7 +728,7 @@ const HIGH_GROUND = 2; // how far above the plain counts as worth mentioning
 /** Tells the player when most of the men he has selected stand on useful ground. */
 function groundUnder(men: Figure[]): string {
   const { ground } = field, most = (test: (f: Figure) => boolean) => men.filter(test).length > men.length / 2;
-  return most((f) => ground.rise(f) > HIGH_GROUND) ? '. On high ground' : most((f) => ground.footing(f) === 'ford') ? '. Wading the ford' : most((f) => ground.footing(f) === 'marsh') ? '. Slowed by the marsh' : most((f) => ground.isInHollow(f)) ? '. Down in a hollow, hard to see and to hit' : most((f) => ground.inWoods(f)) ? '. Under cover of the woods' : most((f) => ground.wallsNear(f, WALL_SHELTER).length > 0) ? '. At a stone wall' : '';
+  return most((f) => ground.rise(f) > HIGH_GROUND) ? '. On high ground' : most((f) => ground.footing(f) === 'marsh') ? '. Slowed by the marsh' : most((f) => ground.isInHollow(f)) ? '. Down in a hollow, hard to see and to hit' : most((f) => ground.inWoods(f)) ? '. Under cover of the woods' : most((f) => ground.wallsNear(f, WALL_SHELTER).length > 0) ? '. At a stone wall' : '';
 }
 /** Who the one selected man is. A cannon has no name, but it does have a score. */
 function aboutOne({ recruit, pose }: Figure): string {
@@ -749,7 +749,7 @@ function showSelection() {
   ].filter(([n]) => n).map(([n, name]) => `${n} ${name}`);
   const doing = (['ready', 'aim', 'empty', 'reload'] as const).map((pose) => [guns.filter((f) => f.pose === pose).length, { ready: 'ready', aim: 'aiming', empty: 'need to reload', reload: 'reloading' }[pose]] as const)
     .filter(([n]) => n).map(([n, name]) => `${n} ${name}`);
-  $('chosen').textContent = men.length === 1 && men[0].recruit.role === 'leader' ? 'You, the general. Your bodyguards follow you.' : men.length === 1 ? aboutOne(men[0]) + groundUnder(men) : men.length ? parts.join(', ') + (doing.length ? `: ${doing.join(', ')}` : '') + groundUnder(men) + (men.some((f) => f.recruit.type === 'mortars') ? '. Shift + right-click the ground to shell it' : '') : 'Drag to select soldiers. Click a flag bearer to select his whole legion.';
+  $('chosen').textContent = men.length === 1 && men[0].recruit.role === 'leader' ? 'You, the general. Your bodyguards follow you.' : men.length === 1 ? aboutOne(men[0]) + groundUnder(men) : men.length ? parts.join(', ') + (doing.length ? `: ${doing.join(', ')}` : '') + groundUnder(men) + (men.some((f) => f.recruit.type === 'mortars') ? '. Shift + right-click the ground to shell it' : '') + (men.every(isSapper) ? field.ground.spec.river ? '. Right-click the river to build a bridge, or a wall to break it' : '. Right-click a wall to break it' : '') : 'Drag to select soldiers. Click a flag bearer to select his whole legion.';
   $('help').hidden = men.length > 0;
   const most = (pose: string) => guns.length > 0 && guns.filter((f) => f.pose === pose).length > guns.length / 2;
   const next: Action | null = most('march') ? 'ready' : most('ready') ? 'aim' : most('aim') ? 'fire' : most('empty') ? 'reload' : null;
@@ -777,12 +777,22 @@ const dragRect = () => ({
 const isDrag = () => dragStart !== null && Math.hypot(mouse.x - dragStart.x, mouse.y - dragStart.y) > 6;
 
 /** Foot soldiers can take the place of a cannon's fallen crew. */
-/** Sappers who are sent to a wall break it down, unless it is their own city's, and where the river is deep they bridge it. False if there is neither. */
-function sendSappers(event: PointerEvent, to: { x: number; z: number }): boolean {
-  const { ground } = field, wall = field.wallAt(event.clientX, event.clientY), river = !wall && ground.bridgeSite(to, to);
-  if (!river && !(wall && !(wall.rampart && ground.spec.uneven?.defender === side))) return false;
-  if (river && !canBuild(chosen())) { announce('These sappers have used up their tools and timber'); return true; }
-  orderSelected(wall ? { kind: 'break', x: wall.x, z: wall.z } : { kind: 'bridge', ...to });
+/** What sappers would do where the pointer is: bridge the river, or break down a wall that isn't their own city's. They leave walls alone if others are selected too, who may want to line them. */
+function sapperWork(x: number, y: number): Extract<Command, { kind: 'break' | 'bridge' }> | null {
+  const { ground } = field, men = chosen(), to = men.some(isSapper) && field.groundAt(x, y);
+  if (!to) return null;
+  if (ground.bridgeSite(to, to)) return { kind: 'bridge', ...to };
+  const wall = men.every(isSapper) && field.wallAt(x, y);
+  return wall && !(wall.rampart && ground.spec.uneven?.defender === side) ? { kind: 'break', x: wall.x, z: wall.z } : null;
+}
+/** Sets the sappers among the selected men to work, and says so. Returns whether there was something to do. */
+function sendSappers(event: PointerEvent): boolean {
+  const work = sapperWork(event.clientX, event.clientY), sappers = chosen().filter(isSapper), others = chosen().filter((f) => !isSapper(f));
+  if (!work) return false;
+  if (work.kind === 'bridge' && !canBuild(sappers)) { announce('These sappers have used up their tools and timber'); return true; }
+  orderSelected(work, sappers.map((f) => f.recruit.id));
+  orderSelected({ kind: 'move', x: work.x, z: work.z }, others.map((f) => f.recruit.id));
+  announce(work.kind === 'bridge' ? 'Your sappers are going to build a bridge' : 'Your sappers are going to break the wall', 'good');
   field.sound.order('roll', ownNation());
   return true;
 }
@@ -820,7 +830,7 @@ canvas.addEventListener('pointerdown', (event) => {
       }
       const house = chosen().some(canCrew) && field.houseAt(event.clientX, event.clientY);
       if (house) orderSelected({ kind: 'enter', x: house.x, z: house.z });
-      else if (chosen().every(isSapper) && sendSappers(event, destination)) return;
+      else if (sendSappers(event)) return;
       else {
         // Foot soldiers line a low wall. Whoever else is selected goes there as usual.
         const wall = field.wallAt(event.clientX, event.clientY), toWall = wall && !wall.rampart ? chosen().filter((f) => isMusketeer(f.recruit.type)) : [];
@@ -913,6 +923,7 @@ function frame(now: number) {
     if (now > nextLook) { // crossed swords over an enemy you could attack
       nextLook = now + 120;
       const under = selected.size && mouse.inside && !dragStart ? field.figureAt(mouse.x, mouse.y) : null;
+      canvas.classList.toggle('building', !under && selected.size > 0 && mouse.inside && !dragStart && sapperWork(mouse.x, mouse.y) !== null);
       canvas.classList.toggle('attacking', !!under && under.recruit.side !== side);
       canvas.classList.toggle('crewing', !!under && field.obeys(under.recruit) && field.needsCrew(under) && chosen().some(canCrew));
     }

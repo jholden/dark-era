@@ -205,8 +205,8 @@ const ELBOW_ROOM = { foot: 0.5, horse: 1.3, gun: 1.3 }; // how far men keep from
 /** Close up, cannon fire a tin of musket balls that spreads out like a fan. */
 const CANISTER = { reach: 24, spread: 0.24, hit: 0.6, lostWithRange: 0.55 };
 const WOODS_COVER = 0.6; // share of shots that still hit a man among the trees
-/** Speed while wading a ford or crossing a marsh. */
-const SOFT_GROUND = { ford: { foot: 0.5, horse: 0.65, gun: 0.4 }, marsh: { foot: 0.6, horse: 0.4, gun: 0.3 } };
+/** Speed while crossing a marsh. */
+const SOFT_GROUND = { marsh: { foot: 0.6, horse: 0.4, gun: 0.3 } };
 const WOODS_RIDING = 0.55, WOODS_HAULING = 0.6; // speed of horses and guns among the trees
 /** Small human failings. All of them are mild, and both armies have the same. */
 const MISFIRE = { dry: 0.03, snow: 0.06 }; // chance that a musket only clicks

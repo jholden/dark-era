@@ -20,7 +20,7 @@ export function drawChart(ground: Ground, width: number): HTMLCanvasElement {
     if (ground.iceDepth(p) < 1) wash(ICE, 0.85);
     if (ground.isInHollow(p)) wash(HOLLOW, 0.4);
     if (ground.toRoad(p) < 1.4) wash(ROAD, 0.8);
-    if (ground.toRiver(p) < RIVER.half) wash(ground.footing(p) === 'ford' ? ICE : WATER, 0.9);
+    if (ground.toRiver(p) < RIVER.half) wash(WATER, 0.9);
     // Light from the upper left, a line at every step up a hill, and the grain of the paper.
     const slope = ground.rise({ x: p.x + 1.2, z: p.z + 1.2 }) - ground.rise({ x: p.x - 1.2, z: p.z - 1.2 });
     let light = 1 + Math.max(-0.22, Math.min(0.2, slope * 0.16)) + (random() - 0.5) * 0.05;

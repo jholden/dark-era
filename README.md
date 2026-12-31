@@ -40,7 +40,7 @@ To play with a friend anywhere, one player creates a party in the lobby and the 
 - **Hills:** men on high ground see farther, shoot and strike better, and are harder to hit from below. Marching uphill is slow.
 - **Woods:** men among the trees are harder to hit and harder to spot, but horses and guns move slowly.
 
-- **Rivers:** too deep to cross except by a bridge or by wading a ford, which is slow.
+- **Rivers:** too deep to cross except by a bridge. Select sappers and right-click the river to build one.
 - **Marshes:** slow for everyone, above all horses and guns.
 - **Farms:** nobody can walk through a house, a barn or a stone wall, so the way in is by the four gates. Buildings stop bullets, and men close behind a wall are much harder to hit.
 - **Fences:** only horses can cross them. Everyone on foot, and every cannon, has to use the gate or go around.

@@ -819,7 +819,8 @@ function bridgeOfTimber({ from, to }: { from: Point; to: Point }, material: THRE
   mesh.userData.bridge = { x: (from.x + to.x) / 2, z: (from.z + to.z) / 2 };
   return mesh;
 }
-/** Shows what sappers are still working on: a bank grows out of the ground, and a bridge gets one piece after another. */
+const SUNK = { bank: 1.15, bridge: 1.9 }; // how deep it starts, so that nothing of it shows
+/** Shows what sappers are still working on. It rises slowly out of the ground, or out of the river. */
 export function showWorks(landscape: Landscape, works: { bridge: boolean; from: Point; to: Point; ditch: Point; done: number }[]) {
   const { group, built, sites } = landscape, seen = new Set<string>();
   for (const { bridge, from, to, ditch, done } of works) {
@@ -833,8 +834,7 @@ export function showWorks(landscape: Landscape, works: { bridge: boolean; from: 
       group.add(mesh);
       landscape.scarred = true;
     }
-    if (bridge) mesh.geometry.setDrawRange(0, Math.floor((mesh.geometry.index!.count * done) / 3) * 3);
-    else mesh.position.y = -1.15 * (1 - done);
+    mesh.position.y = -(bridge ? SUNK.bridge : SUNK.bank) * (1 - done);
   }
   for (const [key, mesh] of sites) if (!seen.has(key)) { group.remove(mesh); mesh.geometry.dispose(); sites.delete(key); }
 }

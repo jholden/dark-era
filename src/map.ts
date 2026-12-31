@@ -35,13 +35,13 @@ const FARMYARDS = [
   { house: { x: 2.6, z: -3.5, halfWidth: 4.8, halfDepth: 2.3 }, barn: { x: -5.6, z: 3.6, halfWidth: 3, halfDepth: 2.1, turn: 0 } },
 ];
 
-/** The river's size, and how long the gaps for its crossings are. */
-export const RIVER = { half: 3.6, bridge: 5.6, ford: 11, timber: 3.6, water: -0.42 }; // `timber` is how wide a bridge that sappers build is
-const RIVER_END = 92, DEEP = 2.1, SHALLOW = 0.78, TIMBER_DECK = 0.35;
+/** The river's size, and how long the gaps for its bridges are. */
+export const RIVER = { half: 3.6, bridge: 5.6, timber: 3.6, water: -0.42 }; // `timber` is how wide a bridge that sappers build is
+const RIVER_END = 92, DEEP = 2.1, TIMBER_DECK = 0.35;
 /** How high a stone bridge rises above the plain, this far from the middle of the river. */
 export const archAt = (away: number) => 0.92 * (1 - (away / (RIVER.half + 1.7)) ** 2);
 /** A stretch of the river's middle line. */
-export interface Reach { from: Point; to: Point; kind: 'deep' | 'bridge' | 'ford'; timber?: boolean }
+export interface Reach { from: Point; to: Point; kind: 'deep' | 'bridge'; timber?: boolean }
 const smooth = (t: number) => { const k = Math.max(0, Math.min(1, t)); return k * k * (3 - 2 * k); };
 
 export const MAP = { halfWidth: 90, halfDepth: 60 };
@@ -364,7 +364,7 @@ export class Ground {
   private layRoads() {
     const { farms, river, roads } = this.spec;
     for (const road of roads) this.pave(road);
-    if (river?.crossings.some((c) => c.at === 0 && c.kind === 'bridge')) {
+    if (river?.bridges.includes(0)) {
       for (const side of [-1, 1]) this.pave([[0, 0], [side * 14, 0], [side * 34, side * 3], [side * 58, side * -2], [side * 100, 0]].map(([forward, across]) => ({ x: FORWARD.x * forward - FORWARD.z * across, z: FORWARD.z * forward + FORWARD.x * across })));
     }
     farms.forEach((farm) => {
@@ -396,32 +396,28 @@ export class Ground {
   /** How far `p` is from the middle of the nearest road. */
   toRoad(p: Point): number { return this.roads.reduce((best, { from, to }) => Math.min(best, distanceToLine(p, from, to)), Infinity); }
 
-  /** Cuts the river into deep stretches with gaps where it can be crossed. */
+  /** Cuts the river into deep stretches with gaps for the bridges. */
   private runRiver() {
-    const { bend, crossings } = this.spec.river!;
+    const { bend, bridges } = this.spec.river!;
     const at = (s: number): Point => { const off = bend * Math.sin(s * 0.07); return { x: ACROSS.x * s + FORWARD.x * off, z: ACROSS.z * s + FORWARD.z * off }; };
     const deep = (start: number, end: number) => {
       const pieces = Math.max(1, Math.round((end - start) / 13));
       for (let i = 0; i < pieces; i++) this.reaches.push({ from: at(start + ((end - start) * i) / pieces), to: at(start + ((end - start) * (i + 1)) / pieces), kind: 'deep' });
     };
     let s = -RIVER_END;
-    for (const crossing of [...crossings].sort((a, b) => a.at - b.at)) {
-      const half = RIVER[crossing.kind] / 2;
-      deep(s, crossing.at - half);
-      this.reaches.push({ from: at(crossing.at - half), to: at(crossing.at + half), kind: crossing.kind });
-      s = crossing.at + half;
+    for (const middle of [...bridges].sort((a, b) => a - b)) {
+      const half = RIVER.bridge / 2;
+      deep(s, middle - half);
+      this.reaches.push({ from: at(middle - half), to: at(middle + half), kind: 'bridge' });
+      s = middle + half;
     }
     deep(s, RIVER_END);
   }
   private deepWater(): Block[] { return this.reaches.filter((reach) => reach.kind === 'deep').map(({ from, to }) => blockAlong(from, to, RIVER.half)); }
   /** How far `p` is from the middle of the river. */
   toRiver(p: Point): number { return this.reaches.reduce((best, reach) => Math.min(best, distanceToLine(p, reach.from, reach.to)), Infinity); }
-  private crossingAt(p: Point, kind: 'bridge' | 'ford', reach: number) { return this.reaches.some((r) => r.kind === kind && distanceToLine(p, r.from, r.to) < reach); }
   /** Ground that slows men down. */
-  footing(p: Point): 'ford' | 'marsh' | null {
-    if (this.reaches.length && this.crossingAt(p, 'ford', RIVER.half)) return 'ford';
-    return this.marshDepth(p) < 1 ? 'marsh' : null;
-  }
+  footing(p: Point): 'marsh' | null { return this.marshDepth(p) < 1 ? 'marsh' : null; }
   /** Below 1 in a marsh. */
   marshDepth(p: Point) { return this.spec.marshes.reduce((best, marsh) => Math.min(best, depthOutside(marsh, p, 0.06)), Infinity); }
 
@@ -687,8 +683,7 @@ export class Ground {
     if (!this.reaches.length) return rise + rolling * this.spec.relief;
     // The land flattens out toward the river, which has cut a bed into it.
     const away = this.toRiver(p);
-    const ford = this.reaches.reduce((most, r) => (r.kind === 'ford' ? Math.max(most, 1 - smooth((distance(p, midpoint(r.from, r.to)) - RIVER.ford / 2) / 3.5)) : most), 0);
-    return (rise + rolling * this.spec.relief) * smooth((away - RIVER.half - 1) / 13) - (1 - smooth(away / (RIVER.half + 2.4))) * (DEEP + (SHALLOW - DEEP) * ford);
+    return (rise + rolling * this.spec.relief) * smooth((away - RIVER.half - 1) / 13) - (1 - smooth(away / (RIVER.half + 2.4))) * DEEP;
   }
 }
 
