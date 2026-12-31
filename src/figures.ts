@@ -1222,12 +1222,14 @@ export function sculptGun(nation: Nation, mortar = false): THREE.BufferGeometry 
     turned([[0.001, -0.98], [0.055, -0.96], [0.06, -0.9], [0.045, -0.87], [0.16, -0.82], [0.172, -0.78], [0.16, -0.74], [0.15, -0.2], [0.162, -0.16], [0.15, -0.12], [0.125, 0.75], [0.14, 0.8], [0.155, 0.9], [0.13, 0.95], [0.075, 0.95], [0.07, 0.7]], BRONZE, { sides: 22 }),
     limb([[-0.27, -0.1, 0], [0.27, -0.1, 0]], [0.045, 0.045], BRONZE, { rings: 3 }),
   ].map((g) => g.rotateX(Math.PI / 2 - 0.05).translate(0, 1.0, 0.25));
-  return merge([
-    ...barrel,
+  // Its only other pose is right after a shot: the barrel has slid back along its own line, while the carriage stays where it is.
+  const [up, forward, slides] = mortar ? [Math.cos(Math.PI / 2 - 0.85), Math.sin(Math.PI / 2 - 0.85), 0.16] : [Math.cos(Math.PI / 2 - 0.05), Math.sin(Math.PI / 2 - 0.05), 0.42];
+  const carriage = [
     limb([[-0.6, 0.7, 0], [0.6, 0.7, 0]], [0.055, 0.055], IRON, { rings: 3 }),
     ...[-1, 1].map((s) => limb([[s * 0.21, 0.9, 0.35], [s * 0.2, 0.84, -0.2], [s * 0.14, 0.5, -1.0], [s * 0.09, 0.14, -1.85]], [0.07, 0.1, 0.085, 0.07], paintwork, { rings: 12, flatten: 0.6 })),
     limb([[-0.13, 0.42, -1.2], [0.13, 0.42, -1.2]], [0.04, 0.04], IRON, { rings: 2 }),
     hoop([0, 0.16, -1.95], 0.08, 0.02, IRON),
     limb([[-0.54, 0.27, -1.72], [0.54, 0.27, -1.72]], [0.024, 0.024], WOOD, { sides: 8, rings: 3 }), // the bar that lifts the trail
-  ]);
+  ];
+  return posable([0, slides].map((back) => merge([...barrel.map((g) => g.clone().translate(0, -up * back, -forward * back)), ...carriage.map((g) => g.clone())])));
 }
