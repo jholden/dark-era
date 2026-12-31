@@ -10,7 +10,7 @@ import { POSES, type Nation, type Pose, type Recruit, type Sighting } from './pr
 import { withDetail } from './shapes';
 import { simplified } from './simplify';
 import { Torches } from './torches';
-import { GUN_WORK, MUSICIANS, SLOT_TYPES, isMounted, isMusketeer, type Side, type UnitType, type Work } from './sim';
+import { GUN_WORK, MUSICIANS, SLOT_TYPES, STATS, isMounted, isMusketeer, type Side, type UnitType, type Work } from './sim';
 
 const CAPACITY = 210; // men who share one look
 const FEW = 110;
@@ -60,7 +60,15 @@ const HALFWAY = 0.2;
 /** Crewmen at work borrow poses of the musket drill, which they never do themselves. See RAMMER in figures.ts. */
 const CREW_WORK: Partial<Record<Pose, number>> = { haul: READY, lift: AIM, wheel: BITE, trail: KICK };
 const HANDS_ON_GUN: Partial<Record<Pose, Work['task']>> = { wheel: 'wheel', trail: 'trail', haul: 'haul', lift: 'lift', reload: 'ram' };
-const POUR_AT = 0.75, RAM_AT = 1.4, RAM_STROKE = 0.62;
+/** Three ways of loading a musket, and every man keeps his own: seconds until he pours the powder and until he rams it down, how long one stroke of the rod takes, and how far he bends to look down the barrel and to push. */
+const LOADS = [
+  { pour: 0.75, ram: 1.4, stroke: 0.62, peer: 0, push: 0.02 }, // by the book
+  { pour: 1.05, ram: 1.95, stroke: 0.88, peer: 0.1, push: 0.09 }, // careful, with a few hard strokes
+  { pour: 0.48, ram: 0.95, stroke: 0.4, peer: 0.03, push: 0.035 }, // hurried, with many short ones
+];
+/** Someone who loads faster than an infantryman does every part of it faster. Gunners all ram alike. */
+const OWN_LOADS = new Map((['infantry', 'riflemen', 'mercenaries'] as UnitType[]).map((type) => [type, LOADS.map(({ pour, ram, stroke, peer, push }) => { const share = STATS[type].reload / STATS.infantry.reload; return { pour: pour * share, ram: ram * share, stroke: stroke * Math.min(1.15, share), peer, push }; })]));
+const loadOf = ({ id, role, type }: Recruit) => (role === 'crew' ? LOADS : OWN_LOADS.get(type) ?? LOADS)[role === 'crew' ? 0 : Math.floor(((id * 0.414) % 1) * LOADS.length)];
 const HAIR_COLORS = [0x1c1512, 0x3a2416, 0x5a3a20, 0x8a5a2c, 0xa8803f, 0x8c3f1c, 0x77706a].map((c) => new THREE.Color(c));
 const SKIN_TONES = [1.06, 1, 0.97, 0.9, 0.82, 1.03, 0.62];
 
@@ -183,7 +191,18 @@ function byWayOfReady(f: Figure, wanted: number): number {
 }
 const AT_REST: Pose[] = ['march', 'ready', 'empty'];
 const TRAIL_UP = 0.2; // how far a gun tips when its crew lifts the trail
-const loadingStep = (f: Figure) => (f.recruit.role === 'crew' || f.loading > RAM_AT ? RAM_UP : f.loading > POUR_AT ? POUR : BITE);
+function loadingStep(f: Figure): number {
+  const { pour, ram } = loadOf(f.recruit);
+  return f.recruit.role === 'crew' || f.loading > ram ? RAM_UP : f.loading > pour ? POUR : BITE;
+}
+/** Where the ramrod is while he rams: 1 with it drawn up, 0 with it all the way down. */
+const rodUp = (f: Figure) => { const { ram, stroke } = loadOf(f.recruit); return 0.5 + 0.5 * Math.cos(((f.loading - ram) / stroke) * Math.PI * 2); };
+/** How far a man bends over his musket while he loads it. */
+function loadingBow(f: Figure): number {
+  if (f.pose !== 'reload' || f.kick > 0 || f.recruit.role === 'crew' || f.flag) return 0;
+  const { peer, push } = loadOf(f.recruit), step = loadingStep(f);
+  return step === POUR ? peer : step === RAM_UP ? push * (1 - rodUp(f)) : 0;
+}
 /** The beaten army throws itself toward its own edge of the map. */
 function runHome(f: Figure, dt: number) {
   const home = f.recruit.side === 'west' ? -1 : 1;
@@ -583,7 +602,7 @@ export class Army {
     f.kick = Math.max(0, f.kick - dt);
     f.parry = Math.max(0, f.parry - dt);
     f.ducking = Math.max(0, f.ducking - dt);
-    f.bow += ((f.pose === 'stumble' ? TRIPPED_BOW : f.ducking > 0 ? FLINCH.bow : 0) - f.bow) * (1 - Math.exp(-dt * 11));
+    f.bow += ((f.pose === 'stumble' ? TRIPPED_BOW : f.ducking > 0 ? FLINCH.bow : loadingBow(f)) - f.bow) * (1 - Math.exp(-dt * 11));
     if (f.recruit.role === 'gun') f.lifted += ((f.speed > 0.4 ? 1 : 0) - f.lifted) * (1 - Math.exp(-dt * 5));
 
     this.idle(f, dt);
@@ -600,7 +619,7 @@ export class Army {
     const wanted = f.parry > 0 && f.pose !== 'strike' && !f.kneeling ? READY : CREW_WORK[f.pose] ?? (f.kneeling && (f.kick > 0 || f.pose === 'aim') ? KNEEL_AIM : f.kneeling && AT_REST.includes(f.pose) ? KNEEL : f.covering && AT_REST.includes(f.pose) ? AIM
       : f.kick > 0 ? AIM : f.pose === 'empty' ? READY : f.pose === 'reload' ? loadingStep(f) : poseSlot(f.pose as FigurePose));
     const musketeer = isMusketeer(f.recruit.type) && !f.flag, pose = musketeer && f.kick === 0 ? byWayOfReady(f, wanted) : wanted;
-    const ramming = pose === RAM_UP ? 0.5 + 0.5 * Math.cos(((f.loading - RAM_AT) / RAM_STROKE) * Math.PI * 2) : 0; // 1 with the rod drawn up
+    const ramming = pose === RAM_UP ? rodUp(f) : 0; // 1 with the rod drawn up
     const kicked = f.deadFor === null && f.kick > 0 ? Math.sin(Math.min(1, (KICK_SECONDS - f.kick) / 0.1) * Math.PI / 2) * (f.kick / KICK_SECONDS) : 0;
     // At a wall he bends his knees until his musket lies on top of it.
     const low = !f.leaning || f.deadFor !== null || f.speed > 0.4 ? 0 : LEAN[pose] ?? 0, lowered = pose === AIM ? KNEEL_AIM : KNEEL;
