@@ -203,6 +203,8 @@ export class Army {
   readonly figures = new Map<number, Figure>();
   /** Leaves out the small movements of men who stand around. */
   stiff = false;
+  /** Which of his side's generals the player is. */
+  seat = 0;
   /** By night some of the men carry torches. */
   night = false;
   readonly torches: Torches;
@@ -227,6 +229,8 @@ export class Army {
     const wanted = [...kinds].flatMap((kind) => Array.from({ length: kind === 'gun' ? 2 : LOOKS[kind] }, (_, look): [Nation, Kind, number] => [nation, kind, look]));
     this.unmade.unshift(...wanted.filter((model) => !this.squads.has(model.join(' '))));
   }
+  /** Forgets whatever still waits to be sculpted, like the armies of nations someone only looked at. */
+  forgetUnmade() { this.unmade.length = 0; }
   /** Sculpting takes a moment, so it happens one figure at a time. Returns whether there was one to make. */
   sculptOne(): boolean {
     for (let next = this.unmade.shift(); next; next = this.unmade.shift()) {
@@ -268,11 +272,11 @@ export class Army {
     this.squads.set([nation, kind, look, ...(made ? [made.part] : [])].join(' '), squad);
     return squad;
   }
-  /** The figures these nations need at these levels of detail, to be sent to the graphics card before a battle. Everyone else's make room for them. */
-  *toLoad(nations: Nation[], own: { nation: Nation; types: UnitType[] }, details: Detail[]): Generator<THREE.BufferGeometry> {
-    const cast = new Set<Kind>(own.types.flatMap((type) => CASTS[type]));
+  /** The figures these armies need at these levels of detail, to be sent to the graphics card before a battle. Everyone else's make room for them. */
+  *toLoad(armies: { nation: Nation; types: UnitType[] }[], details: Detail[]): Generator<THREE.BufferGeometry> {
+    const casts = new Map(armies.map(({ nation, types }) => [nation, new Set<Kind>(types.flatMap((type) => CASTS[type]))]));
     for (const [key, squad] of this.squads) {
-      const [nation, kind] = key.split(' ') as [Nation, Kind], comes = nations.includes(nation) && (nation !== own.nation || cast.has(kind));
+      const [nation, kind] = key.split(' ') as [Nation, Kind], comes = casts.get(nation)?.has(kind);
       for (const model of [squad, squad.horse, squad.wheels]) if (model) for (const detail of ['near', 'far', 'lowNear', 'lowFar'] as const) {
         // A figure's levels of detail share some of their data, so they can only be thrown out together.
         if (!comes) model[detail].dispose(); else if (details.includes(detail)) yield model[detail];
@@ -337,8 +341,8 @@ export class Army {
     return this.squads.get(key)!;
   }
 
-  enlist(recruit: Recruit, nations: Record<Side, Nation>, taken: Figure['flag'] = null, dressed?: Squad) {
-    const nation = nations[recruit.side], kind = kindOf(recruit);
+  enlist(recruit: Recruit, nations: Record<Side, Nation[]>, taken: Figure['flag'] = null, dressed?: Squad) {
+    const nation = nations[recruit.side][recruit.seat], kind = kindOf(recruit);
     // Mix the looks unevenly, so no pattern shows along a line.
     const mix = Math.imul(recruit.id + 11, 2654435761) >>> 8;
     const look = lookOf(kind, mix, recruit.type), squad = dressed ?? this.squads.get([nation, kind, look].join(' ')) ?? this.muster(nation, kind, look);
@@ -360,21 +364,21 @@ export class Army {
   }
 
   /** A soldier takes the flag from the ground where its bearer fell, and carries it in his own uniform. */
-  raiseFlag(by: number, from: number, nations: Record<Side, Nation>) {
+  raiseFlag(by: number, from: number, nations: Record<Side, Nation[]>) {
     const man = this.figures.get(by), fallen = this.figures.get(from);
     if (!man || man.deadFor !== null || man.recruit.role === 'flag') return;
     this.reassign(man, { ...man.recruit, role: 'flag' }, 'bearer', nations, fallen?.flag);
     if (fallen) fallen.flag = null;
   }
   /** A foot soldier on his way to a cannon that has lost its crew, or already there. */
-  joinCrew(recruit: Recruit, nations: Record<Side, Nation>) {
+  joinCrew(recruit: Recruit, nations: Record<Side, Nation[]>) {
     const man = this.figures.get(recruit.id);
     if (!man || man.deadFor !== null || man.recruit.role === 'crew') return;
     if (recruit.role === 'crew') this.reassign(man, recruit, 'crewman', nations);
     else this.begin(man, 'crewman');
   }
   /** Gives a man a new job without moving him. */
-  private reassign(man: Figure, recruit: Recruit, part: Part, nations: Record<Side, Nation>, flag?: Figure['flag']) {
+  private reassign(man: Figure, recruit: Recruit, part: Part, nations: Record<Side, Nation[]>, flag?: Figure['flag']) {
     this.enlist(recruit, nations, flag, this.dressedAs(man, part));
     const { x, y, z, heading, toX, toZ, toHeading, stride, speed } = man;
     Object.assign(this.figures.get(recruit.id)!, { x, y, z, heading, toX, toZ, toHeading, stride, speed });
@@ -500,7 +504,7 @@ export class Army {
         const big = f.recruit.role === 'gun' ? 1.5 : mounted ? 0.95 : 0.42;
         this.contact.setMatrixAt(shaded++, matrix.compose(position.set(f.x, f.y + 0.05, f.z), turn, scale.set(big, 1, mounted ? big * 1.7 : big)));
       }
-      const you = f.recruit.role === 'leader' && f.recruit.side === side;
+      const you = f.recruit.role === 'leader' && f.recruit.side === side && f.recruit.seat === this.seat;
       if ((you || selected.has(f.recruit.id)) && rings < 400) {
         const size = you ? 3 : f.recruit.role === 'gun' ? 2.6 : mounted ? 2 : 0.95;
         matrix.compose(position.set(f.x, f.y + 0.05, f.z), turn.identity(), scale.set(size, 1, size));

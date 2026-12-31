@@ -3,7 +3,7 @@ import type { Formation } from './formation';
 import type { Plan } from './battlefields';
 import { MAP, clampToMap, distance, type Point } from './map';
 import {
-  CORNER, STATS, atTruce, closest, crewOf, giveOrder, hasGun, armyMorale, isBattery, isMounted, isMusketeer, isRouting, middle,
+  CORNER, PAIR_SLOTS, SLOTS, STATS, commandedBy, atTruce, closest, crewOf, giveOrder, hasGun, armyMorale, isBattery, isMounted, isMusketeer, isRouting, middle,
   type Battle, type Command, type Loadout, type Side, type Soldier, type UnitType,
 } from './sim';
 
@@ -37,15 +37,15 @@ const SKILLS: Record<Exclude<Difficulty, 'idle'>, Skill> = {
 };
 
 const MORE: Loadout = ['infantry', 'riflemen', 'mercenaries', 'sabers', 'lancers']; // what a computer adds in the testing setting
-export function pickArmy(difficulty: Difficulty, testing = false): Loadout {
-  const usual = AI_LOADOUTS[Math.floor(Math.random() * AI_LOADOUTS.length)], army = testing ? [...usual, ...MORE] : usual;
+const HALVES: Loadout[] = [['infantry', 'infantry', 'sabers', 'artillery'], ['infantry', 'riflemen', 'lancers', 'band'], ['infantry', 'mercenaries', 'sabers', 'riflemen']]; // for one of a pair
+export function pickArmy(difficulty: Difficulty, slots = SLOTS): Loadout {
+  const pick = (from: Loadout[]) => from[Math.floor(Math.random() * from.length)], army = slots <= PAIR_SLOTS ? pick(HALVES) : [...pick(AI_LOADOUTS), ...MORE].slice(0, slots);
   const { legions } = SKILLS[difficulty === 'idle' ? 'medium' : difficulty];
-  return army.map((slot, i) => (i < (legions * army.length) / usual.length ? slot : null));
+  return army.map((slot, i) => (i < Math.ceil((legions * army.length) / SLOTS) ? slot : null));
 }
 /** What the computer holds back to call in when the battle turns against it. */
-export function pickReserves(difficulty: Difficulty): Loadout {
-  if (difficulty === 'idle') return [null];
-  return [Math.random() < 0.5 ? 'infantry' : 'sabers'];
+export function pickReserves(difficulty: Difficulty, slots = 1): Loadout {
+  return Array.from({ length: slots }, () => (difficulty === 'idle' ? null : Math.random() < 0.5 ? 'infantry' : 'sabers'));
 }
 /** Whether a computer of this difficulty makes a decision on this tick. */
 export function thinksNow(difficulty: Difficulty, tick: number, tickSeconds: number): boolean {
@@ -67,19 +67,22 @@ function remember(battle: Battle, side: Side, enemies: Group[], army: Group[]) {
   else if (known[side] && army.some((g) => distance(g.at, known[side]!) < 14)) delete known[side];
 }
 
-export function commandArmy(battle: Battle, side: Side, difficulty: Difficulty = 'medium') {
+/** With a `partner`, a human who shares his side, it leaves truces to him. */
+export function commandArmy(battle: Battle, side: Side, difficulty: Difficulty = 'medium', seat = 0, partner = false) {
   if (difficulty === 'idle') return;
+  const seats = commandedBy(battle, side, seat);
+  if (!seats.length) return;
   const skill = SKILLS[difficulty], { offer, next } = battle.truce, spirit = armyMorale(battle, side);
   if (atTruce(battle)) return; // its men rest
-  if (offer && offer.side !== side) giveOrder(battle, side, [], { kind: spirit < TRUCE_BELOW.agrees ? 'truce' : 'refuse' });
+  if (partner) { /* his friend decides */ } else if (offer && offer.side !== side) giveOrder(battle, side, [], { kind: spirit < TRUCE_BELOW.agrees ? 'truce' : 'refuse' });
   else if (spirit < TRUCE_BELOW.asks && !offer && battle.time >= next) giveOrder(battle, side, [], { kind: 'truce' });
-  if (battle.reserves[side].length && spirit < CALLS_RESERVES_BELOW) giveOrder(battle, side, [], { kind: 'reinforce' });
+  if (battle.reserves[side].some((legion) => seats.includes(legion.seat)) && spirit < CALLS_RESERVES_BELOW) giveOrder(battle, side, [], { kind: 'reinforce' }, seats);
   const enemies = groups(battle, (s) => s.side !== side && battle.seen[side].has(s.id));
-  const all = groups(battle, (s) => s.side === side);
+  const all = groups(battle, (s) => s.side === side && seats.includes(s.seat));
   const army = all.filter((g) => g.type !== 'general' && g.type !== 'band');
   remember(battle, side, enemies, army.length ? army : all);
   const infantry = army.filter((g) => isMusketeer(g.type));
-  const order = (group: Group, what: Command) => giveOrder(battle, side, group.men.map((s) => s.id), what);
+  const order = (group: Group, what: Command) => giveOrder(battle, side, group.men.map((s) => s.id), what, seats);
 
   for (const group of army) {
     const give = (what: Command) => order(group, what);
@@ -120,7 +123,7 @@ export function commandArmy(battle: Battle, side: Side, difficulty: Difficulty =
   }
 
   // Foot soldiers take over cannons that stand without a crew, if nobody is about to overrun them.
-  for (const gun of battle.soldiers.filter((s) => s.side === side && s.role === 'gun')) {
+  for (const gun of battle.soldiers.filter((s) => s.side === side && seats.includes(s.seat) && s.role === 'gun')) {
     if (crewOf(battle, gun).length >= 2 || enemies.some((e) => distance(e.at, gun) < NEW_CREW.safe)) continue;
     const helpers = nearest(gun, infantry.filter((g) => g.men.length >= NEW_CREW.spare));
     if (helpers && distance(helpers.at, gun) < NEW_CREW.reach) order(helpers, { kind: 'crew', gun: gun.id });
@@ -135,7 +138,7 @@ export function commandArmy(battle: Battle, side: Side, difficulty: Difficulty =
     if (distance(band.at, post) > 7 && !band.men.some((s) => s.goal)) order(band, { kind: 'move', ...post });
   }
 
-  const general = all.find((g) => g.type === 'general');
+  const general = all.find((g) => isLed(g));
   // A general whose army holds its ground stays behind it, until the enemy gets close.
   const { uneven } = battle.ground.spec;
   if (general && uneven?.plan) { if (uneven.plan.holder === side && army.length && battle.time < uneven.plan.until && !enemies.some((e) => distance(e.at, general.at) < DANGER)) return; }
@@ -255,9 +258,11 @@ function commandGeneral(battle: Battle, general: Group, army: Group[], infantry:
 /** Whether enough of these men can shoot at the target without a building in the way. */
 const hasClearShot = (battle: Battle, guns: Soldier[], target: Group) => guns.filter((s) => !battle.ground.isBlocked(s, target.at)).length >= guns.length / 3;
 
+/** Whether a general rides with these men, and not just the guards of one who fell. */
+const isLed = (group: Group) => group.men.some((s) => s.role === 'leader');
 function pickTarget(battle: Battle, skill: Skill, group: Group, enemies: Group[], infantry: Group[]): Group | null {
   if (!isMounted(group.type)) return nearest(group.at, enemies);
-  const general = battle.time > skill.huntsAfter || infantry.length === 0 ? enemies.find((e) => e.type === 'general') : undefined;
+  const general = battle.time > skill.huntsAfter || infantry.length === 0 ? enemies.find(isLed) : undefined;
   if (general && distance(general.at, group.at) < PRIZE_DISTANCE) return general;
   const reloading = (e: Group) => e.men.filter((s) => s.reloadLeft > 1).length > e.men.length / 2;
   // Cavalry leaves squares and strong infantry alone.

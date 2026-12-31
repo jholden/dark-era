@@ -46,7 +46,7 @@ async function startMatch() {
   const b = connect();
   await b.until('lobby');
   a.send({ type: 'ready', nation: 'france', loadout: army, reserves: [null] });
-  await b.until('lobby', (m) => m.opponentNation === 'france');
+  await b.until('lobby', (m) => m.seats.some((s) => s.who === 'human' && s.ready));
   b.send({ type: 'ready', nation: 'britain', loadout: army, reserves: [null] });
   await Promise.all([a.until('start'), b.until('start')]);
   for (const player of [a, b]) player.send({ type: 'loaded' });
@@ -69,7 +69,7 @@ it('plays a match: orders obeyed, enemy orders refused, leaving forfeits, rematc
   b.socket.close();
   await a.until('state', (m) => m.view.winner === 'west');
   a.send({ type: 'rematch' });
-  await a.until('lobby', (m) => !m.ready && m.opponent === 'none');
+  await a.until('lobby', (m) => !m.ready && m.seats.some((s) => s.who === 'empty'));
 });
 
 it('turns away a third player, bad armies, duplicate nations and garbage', async () => {
@@ -84,7 +84,7 @@ it('turns away a third player, bad armies, duplicate nations and garbage', async
   a.send({ type: 'ready', nation: 'france', loadout: ['general', null, null, null, null, null, null, null] as never, reserves: [null] });
   await a.until('error', (m) => m.message.includes('not allowed'));
   a.send({ type: 'ready', nation: 'france', loadout: army, reserves: [null] });
-  await b.until('lobby', (m) => m.opponentNation === 'france');
+  await b.until('lobby', (m) => m.seats.some((s) => s.who === 'human' && s.ready));
   b.send({ type: 'ready', nation: 'france', loadout: army, reserves: [null] });
   await b.until('error', (m) => m.message.includes('already chose'));
 });
@@ -94,12 +94,12 @@ it('plays a match against the computer', async () => {
   await a.until('lobby');
   a.send({ type: 'chooseMap', map: 'lake' });
   a.send({ type: 'addComputer', difficulty: 'medium' });
-  await a.until('lobby', (m) => m.opponent === 'computer' && m.map === 'lake');
+  await a.until('lobby', (m) => m.seats.some((s) => s.who === 'computer') && m.map === 'lake');
   a.send({ type: 'ready', nation: 'britain', loadout: army, reserves: [null] });
   const start = await a.until('start');
   a.send({ type: 'loaded' });
   if (start.map !== 'lake') throw new Error('wrong map');
-  if (start.nations.east === 'britain') throw new Error('computer took the wrong nation');
+  if (start.armies.some((a) => a.side === 'east' && a.nation === 'britain')) throw new Error('computer took the wrong nation');
   // The computer advances, so its men come into view after a minute or so.
   await a.until('state', (m) => m.view.recruits.some((r) => r.side === 'east'));
 }, 130000);

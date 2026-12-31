@@ -43,9 +43,12 @@
 
   <section id="lobby" class="panel" hidden>
     <h2>Prepare for battle</h2>
-    <p>You ride with your army. Kill the enemy general to win. If you die, the battle is lost.</p>
+    <p>You ride with your army. Kill the enemy general to win. If you die, your teammate takes over your army. Without one, the battle is lost.</p>
     <div class="columns">
       <div>
+        <h3>Players</h3>
+        <div id="modes" class="choices"></div>
+        <div id="teams"></div>
         <h3>Nation</h3>
         <div id="nations"></div>
         <h3>Battlefield</h3>
@@ -56,12 +59,12 @@
         <div id="weather" class="choices"></div>
         <h3>Time</h3>
         <div id="hours" class="choices"></div>
-        <h3>Computer opponent</h3>
-        <div id="computer" class="choices" role="group" aria-label="Play against the computer"></div>
+        <h3>Computer players</h3>
+        <div id="computer" class="choices" role="group" aria-label="Fill the empty places with computers"></div>
         <div id="friend">
-          <h3>Play with a friend</h3>
+          <h3>Play with friends</h3>
           <button id="create-party" type="button">Create a party</button>
-          <p id="party-made" hidden>Your party code is <strong id="party-code"></strong> Tell it to your friend, and keep the game open.</p>
+          <p id="party-made" hidden>Your party code is <strong id="party-code"></strong> Tell it to your friends, and keep the game open.</p>
           <form id="party"><input id="code" maxlength="8" autocomplete="off" spellcheck="false" placeholder="Code" aria-label="Your friend's party code"><button>Join party</button></form>
           <details>
             <summary>No internet? Use the same Wi-Fi</summary>

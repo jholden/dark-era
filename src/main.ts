@@ -13,9 +13,9 @@ import { WALL_SHELTER } from './map';
 import { namesFor } from './names';
 import { paintBattle } from './painting';
 import { portraits, standingGeneral } from './portraits';
-import { NATIONS, type BattleView, type ClientMessage, type Nation, type Recruit, type ServerMessage } from './protocol';
+import { MODES, NATIONS, type BattleView, type ClientMessage, type Mode, type Muster, type Nation, type Recruit, type ServerMessage } from './protocol';
 import {
-  TEST_SLOTS, hasEnoughFlags, hasFlagLeft, isBattery, RESERVE_SLOTS, SLOTS, SLOT_TYPES, isMounted, isMusketeer, isValidLoadout, middle, type Command, type Loadout, type Side, type SlotType,
+  TEST_SLOTS, otherSide, hasEnoughFlags, hasFlagLeft, isBattery, RESERVE_SLOTS, SLOTS, SLOT_TYPES, isMounted, isMusketeer, isValidLoadout, middle, type Command, type Loadout, type Side, type SlotType,
 } from './sim';
 import { chartPicture } from './chart';
 import { LegionCards, WarMap } from './panels';
@@ -53,7 +53,7 @@ const selected = new Set<number>();
 const warMap = new WarMap($<HTMLCanvasElement>('war-map'), (p) => field.lookAt(p), (p) => {
   if (!battle || battle.winner || !selected.size) return;
   orderSelected({ kind: 'move', ...p });
-  field.sound.order('march', nations[side]);
+  field.sound.order('march', ownNation());
 });
 const ofLegion = (regiment: number) => field.mine(side).filter((f) => f.recruit.regiment === regiment);
 const legionCards = new LegionCards($('legions'), (regiment, add) => {
@@ -68,7 +68,10 @@ const legionCards = new LegionCards($('legions'), (regiment, add) => {
 const wearColors = (nation: Nation) => document.documentElement.style.setProperty('--nation', NATIONS[nation].color);
 let side: Side = 'west';
 let battle: BattleView | null = null; // the latest news, or null outside battle
-let nations: Record<Side, Nation> = { west: 'france', east: 'britain' };
+let seat = 0; // which of your side's generals you are
+let armies: Muster[] = [];
+let nations: Record<Side, Nation[]> = { west: ['france'], east: ['britain'] };
+const ownNation = () => nations[side][seat];
 const groups = new Map<string, number[]>(); // Ctrl+number selections
 /** Your own men this battle, living and dead. */
 let nameOf = namesFor(0);
@@ -89,7 +92,11 @@ function receive(text: string) {
     leaving = lobbyWaits = false;
     battleMap = message.map;
     side = message.side;
-    nations = message.nations;
+    seat = message.seat;
+    armies = message.armies;
+    const nationsOf = (of: Side) => armies.filter((a) => a.side === of).sort((a, b) => a.seat - b.seat).map((a) => a.nation);
+    nations = { west: nationsOf('west'), east: nationsOf('east') };
+    commanded = null;
     groups.clear();
     selected.clear();
     nameOf = namesFor(message.mapSeed);
@@ -101,21 +108,22 @@ function receive(text: string) {
     field.setMap(message.map, message.mapSeed, message.night);
     lastTruce = { left: 0, offer: null, ready: false };
     void loadBattle();
-    $<HTMLImageElement>('flag').src = flagPicture(nations[side]);
+    $<HTMLImageElement>('flag').src = flagPicture(ownNation());
     justStarted = true;
     lastBeat = 0;
     storming = false;
     warMap.setGround(field.ground);
     legionCards.clear();
-    wearColors(nations[side]);
-    $('role').textContent = NATIONS[nations[side]].name;
+    wearColors(ownNation());
+    $('role').textContent = NATIONS[ownNation()].name;
     goTo('battle');
   } else if (message.type === 'state') {
     battle = message.view;
     $('loading').hidden = true;
-    field.show(battle, side, nations);
+    field.show(battle, side, nations, seat);
+    showTeam(battle);
     keepRoll(battle);
-    const lost = field.flagsAmong(battle.deaths, side), raised = field.flagsAmong(battle.flags.map(({ by }) => by), side);
+    const lost = field.flagsAmong(battle.deaths, side).filter((r) => field.obeys(r)), raised = field.flagsAmong(battle.flags.map(({ by }) => by), side).filter((r) => field.obeys(r));
     if (lost.length && !battle.winner) announce(lost.length > 1 ? `You have lost ${lost.length} flag bearers` : 'You have lost a flag bearer', 'bad', lost);
     else if (raised.length && !battle.winner) announce('Your flag is flying again', 'good', raised);
     const you = field.leader(side);
@@ -128,7 +136,7 @@ function receive(text: string) {
     showCountdown(battle);
     showHud(battle);
     warMap.addMarks(battle.marks);
-    legionCards.show(field.living().filter((f) => f.recruit.side === side), selected, new Map(battle.legions), portraits(nations[side]), KINDS);
+    legionCards.show(field.living().filter((f) => field.obeys(f.recruit)), selected, new Map(battle.legions), (f) => portraits(f.nation)[f.recruit.type as SlotType], KINDS);
     showSelection();
   } else {
     $('status').textContent = message.message;
@@ -200,7 +208,7 @@ const reserves: Loadout = ['infantry'];
 let nation: Nation = 'france';
 let map: MapId = 'forest';
 let ready = false;
-let taken: Nation | null = null; // the nation of the other player
+let taken: Nation[] = []; // the nations of the other players
 
 const choice = (parent: string, label: string, pick: () => void) => {
   const button = Object.assign(document.createElement('button'), { type: 'button', textContent: label });
@@ -228,20 +236,19 @@ async function drawMaps() {
 const FORECAST_NAMES: Record<Forecast, string> = { surprise: 'Surprise me', clear: 'Clear', stormy: 'Stormy' };
 const forecastButtons = FORECASTS.map((id) => [id, choice('weather', FORECAST_NAMES[id], () => send({ type: 'chooseWeather', forecast: id }))] as const);
 const hourButtons = [false, true].map((night) => [night, choice('hours', night ? 'Night' : 'Day', () => send({ type: 'chooseNight', night }))] as const);
-const sizeButtons = [false, true].map((big) => [big, choice('sizes', big ? `Testing: ${TEST_SLOTS} legions` : `Normal: ${SLOTS} legions`, () => send({ type: 'chooseTesting', testing: big }))] as const);
+const sizeButtons = [false, true].map((big) => [big, choice('sizes', big ? 'Testing: large armies' : 'Normal', () => send({ type: 'chooseTesting', testing: big }))] as const);
+const modeButtons = (Object.keys(MODES) as Mode[]).map((id) => [id, choice('modes', MODES[id], () => send({ type: 'chooseMode', mode: id }))] as const);
 const roleButtons = (['attack', 'defend'] as const).map((role) => [role, choice('roles', { attack: 'Attack', defend: 'Defend' }[role], () => send({ type: 'chooseRole', role }))] as const);
 const DIFFICULTY_NAMES: Record<Difficulty, string> = { easy: 'Easy', medium: 'Medium', hard: 'Hard', idle: 'Does nothing' };
 const difficultyButtons = DIFFICULTIES.map((id) => [id, choice('computer', DIFFICULTY_NAMES[id], () => send({ type: 'addComputer', difficulty: id }))] as const);
 
-let testing = false;
 /** Makes room for more legions, or sends away those that no longer fit. */
-function setTesting(on: boolean) {
-  testing = on;
-  while (loadout.length < TEST_SLOTS && on) loadout.push(null);
-  if (!on) loadout.length = SLOTS;
+function resize(army: Loadout, slots: number) {
+  while (army.length < slots) army.push(null);
+  army.length = slots;
 }
-const slotButtons = [['slots', loadout, TEST_SLOTS], ['reserve-slots', reserves, RESERVE_SLOTS]].flatMap(([row, army, most]) =>
-  Array.from({ length: most as number }, (_, i) => [army as Loadout, i, choice(row as string, '', () => { (army as Loadout)[i] = null; showSlots(); })] as const));
+const slotButtons = ([['slots', loadout, TEST_SLOTS], ['reserve-slots', reserves, RESERVE_SLOTS * 2]] as const).flatMap(([row, army, most]) =>
+  Array.from({ length: most }, (_, i) => [army, i, choice(row, '', () => { army[i] = null; showSlots(); })] as const));
 /** New legions join the army until it is full, then the reinforcements. */
 const filling = () => (loadout.includes(null) ? loadout : reserves);
 const kindButtons = SLOT_TYPES.map((type) => {
@@ -271,10 +278,10 @@ function showSlots() {
     button.disabled = ready || !army.includes(null) || !hasFlagLeft([...loadout, ...reserves], type);
     button.title = hasFlagLeft([...loadout, ...reserves], type) ? '' : 'No flags left for more of these';
   }
-  for (const [id, button] of nationButtons) { button.setAttribute('aria-pressed', String(id === nation)); button.disabled = ready || id === taken; button.title = id === taken ? 'Your opponent has this nation' : ''; }
+  for (const [id, button] of nationButtons) { button.setAttribute('aria-pressed', String(id === nation)); button.disabled = ready || taken.includes(id as Nation); button.title = taken.includes(id as Nation) ? 'Another player has this nation' : ''; }
   const used = count(army, (slot) => slot !== null);
-  $('slot-hint').textContent = army === loadout ? `Army: ${used} of ${loadout.length} legions. Pick more below.` : used < RESERVE_SLOTS ? 'Your army is full. Now pick one legion as your reinforcements.' : 'Everything is full. Click a legion to remove it.';
-  $<HTMLButtonElement>('ready').disabled = !ready && !(isValidLoadout(loadout, testing) && hasEnoughFlags([...loadout, ...reserves]));
+  $('slot-hint').textContent = army === loadout ? `Army: ${used} of ${loadout.length} legions. Pick more below.` : used < reserves.length ? `Your army is full. Now pick ${reserves.length > 1 ? 'your reinforcements' : 'one legion as your reinforcements'}.` : 'Everything is full. Click a legion to remove it.';
+  $<HTMLButtonElement>('ready').disabled = !ready && !(isValidLoadout(loadout, loadout.length) && hasEnoughFlags([...loadout, ...reserves]));
   $('ready').textContent = ready ? 'Not ready' : 'To battle';
 }
 
@@ -334,9 +341,9 @@ function returnToLobby() {
 /** The winner's reward: the best moment of the battle in oil, with the general who won it standing beside. */
 function showGallery(moment: HTMLCanvasElement) {
   paintBattle(moment, $<HTMLCanvasElement>('painting'));
-  $<HTMLImageElement>('victor').src = standingGeneral(nations[side]);
+  $<HTMLImageElement>('victor').src = standingGeneral(ownNation());
   $('plaque').querySelector('h2')!.textContent = battleMap === 'random' ? 'A nameless field' : mapInfo(battleMap).name;
-  $('plaque').querySelector('p')!.textContent = `${NATIONS[nations[side]].name} victorious over ${NATIONS[nations[side === 'west' ? 'east' : 'west']].name}, after ${$('clock').textContent}`;
+  $('plaque').querySelector('p')!.textContent = `${nations[side].map((n) => NATIONS[n].name).join(' and ')} victorious over ${nations[otherSide(side)].map((n) => NATIONS[n].name).join(' and ')}, after ${$('clock').textContent}`;
   $('gallery').hidden = false;
 }
 $('leave').onclick = () => {
@@ -344,49 +351,72 @@ $('leave').onclick = () => {
   backToLobby();
 };
 
+/** The places on both sides. A click on a free one, or a computer's, takes it. */
+function showSeats(lobby: Extract<ServerMessage, { type: 'lobby' }>) {
+  $('teams').replaceChildren(...[lobby.side, otherSide(lobby.side)].map((of) => {
+    const team = document.createElement('div');
+    team.append(Object.assign(document.createElement('small'), { textContent: of === lobby.side ? 'Your side' : 'The enemy' }));
+    for (const { side: on, seat: at, who, nation: flag, ready: isReady } of lobby.seats) if (on === of) {
+      const button = Object.assign(document.createElement('button'), { type: 'button', textContent: { you: 'You', human: 'Player', computer: 'Computer', empty: 'Empty' }[who] + (who === 'human' && isReady ? ', ready' : '') });
+      if (flag && who !== 'computer') button.prepend(Object.assign(new Image(), { src: flagPicture(flag), alt: '' }));
+      button.disabled = who === 'you' || who === 'human' || ready;
+      button.title = button.disabled ? '' : 'Click to fight here';
+      button.setAttribute('aria-pressed', String(who === 'you'));
+      button.onclick = () => send({ type: 'takeSeat', side: on, seat: at });
+      team.append(button);
+    }
+    return team;
+  }));
+}
 function showLobby(lobby: Extract<ServerMessage, { type: 'lobby' }>) {
   ready = lobby.ready;
   map = lobby.map;
   taken = lobby.taken;
-  if (testing !== lobby.testing) setTesting(lobby.testing);
-  $('slots').classList.toggle('many', testing);
+  resize(loadout, lobby.slots);
+  resize(reserves, lobby.reserveSlots);
+  $('slots').classList.toggle('many', lobby.slots > SLOTS);
   if (nation !== lobby.nation) { nation = lobby.nation; field.prepare(nation); wearColors(nation); }
-  const uneven = map === 'random' ? undefined : MAPS[map].uneven;
+  showSeats(lobby);
+  const uneven = map === 'random' ? undefined : MAPS[map].uneven, fixed = !lobby.host || lobby.locked;
   $('role-choice').hidden = !uneven;
   for (const [role, button] of roleButtons) {
     button.setAttribute('aria-pressed', String((role === 'defend') === (lobby.side === uneven?.defender)));
-    button.disabled = !lobby.host || ready || lobby.opponentNation !== null;
+    button.disabled = fixed;
   }
   $('map-about').textContent = mapInfo(map).about;
-  for (const [button, isChosen] of [...mapButtons.map(([id, b]) => [b, id === map] as const), ...forecastButtons.map(([id, b]) => [b, id === lobby.forecast] as const), ...hourButtons.map(([night, b]) => [b, night === lobby.night] as const), ...sizeButtons.map(([big, b]) => [b, big === lobby.testing] as const)]) {
+  const pressed: [HTMLButtonElement, boolean][] = [
+    ...mapButtons.map(([id, b]): [HTMLButtonElement, boolean] => [b, id === map]), ...forecastButtons.map(([id, b]): [HTMLButtonElement, boolean] => [b, id === lobby.forecast]), ...hourButtons.map(([night, b]): [HTMLButtonElement, boolean] => [b, night === lobby.night]),
+    ...sizeButtons.map(([big, b]): [HTMLButtonElement, boolean] => [b, big === lobby.testing]), ...modeButtons.map(([id, b]): [HTMLButtonElement, boolean] => [b, id === lobby.mode]),
+  ];
+  for (const [button, isChosen] of pressed) {
     button.setAttribute('aria-pressed', String(isChosen));
-    button.disabled = !lobby.host || ready || lobby.opponentNation !== null;
+    button.disabled = fixed;
   }
+  const empty = lobby.seats.filter(({ who }) => who === 'empty').length, others = lobby.seats.filter(({ who }) => who === 'human'), computers = lobby.seats.some(({ who }) => who === 'computer');
   for (const [id, button] of difficultyButtons) {
     button.setAttribute('aria-pressed', String(id === lobby.difficulty));
-    button.disabled = ready || lobby.opponent === 'human';
+    button.disabled = ready || !(empty || computers);
   }
-  $('friend').hidden = lobby.opponent !== 'none';
-  $('status').textContent = lobby.opponent === 'none'
-    ? cameFromFailedJoin ? "Couldn't reach that game. Check the invite, and that your friend's game is open." : 'Pick a difficulty, or play with a friend.'
-    : lobby.opponent === 'computer' ? lobby.difficulty === 'idle' ? 'The enemy army will stand still. Press Ready to start.' : 'You are fighting the computer. Press Ready to start.'
-    : lobby.opponentNation ? `Your opponent is ready as ${NATIONS[lobby.opponentNation].name}.`
-    : ready ? 'Waiting for your opponent to get ready.' : `Your opponent is here.${lobby.host ? '' : ' They choose the battlefield.'}`;
+  $('friend').hidden = !(empty || computers) || (!lobby.host && others.length > 0);
+  $('status').textContent = empty
+    ? cameFromFailedJoin && !others.length ? "Couldn't reach that game. Check the invite, and that your friend's game is open." : `${empty === 1 ? 'One place is' : `${empty} places are`} still empty. Create a party for your friends, or pick a difficulty to add ${empty === 1 ? 'a computer' : 'computers'}.`
+    : ready ? 'Waiting for the others to get ready.'
+    : others.length ? `${others.every((seat) => seat.ready) ? 'Everyone else is ready.' : 'Everyone is here.'}${lobby.host ? '' : ' The host chooses the battlefield.'}`
+    : lobby.difficulty === 'idle' ? 'The enemy army will stand still. Press To battle to start.' : 'Press To battle to start.';
   if (!$('lobby').hidden) showSlots();
 }
 
 let loading = false;
 /** Loads everything the battle needs behind a curtain. The countdown waits until both players are done. */
 async function loadBattle() {
-  const enemy = nations[side === 'west' ? 'east' : 'west'], types = [...loadout, ...reserves].filter((slot) => slot !== null);
   loading = true;
   $('loading').hidden = false;
-  for (const done of field.load({ nation: nations[side], types }, enemy)) {
+  for (const done of field.load(armies)) {
     $('loading').querySelector('p')!.textContent = `Drawing up the armies: ${Math.round(done * 100)}%`;
     await new Promise((resume) => setTimeout(resume));
   }
   loading = false;
-  $('loading').querySelector('p')!.textContent = 'Waiting for your opponent';
+  $('loading').querySelector('p')!.textContent = 'Waiting for the other players';
   send({ type: 'loaded' });
 }
 
@@ -397,7 +427,7 @@ const LAUREL = `<svg class="laurel" viewBox="0 0 60 120" aria-hidden="true"><pat
   const x = u ** 3 * 56 + 3 * u * u * t * 22 + 3 * u * t * t * 8 + t ** 3 * 26, y = u ** 3 * 114 + 3 * u * u * t * 104 + 3 * u * t * t * 66 + t ** 3 * 10;
   return [-1, 1].map((side) => `<ellipse cx="0" cy="-10" rx="4.6" ry="11" transform="translate(${x.toFixed(1)} ${y.toFixed(1)}) rotate(${(-62 + t * 78 + side * 40).toFixed(0)})" />`).join('');
 }).join('')}</svg>`;
-const known = (man: Recruit) => nameOf(army.get(man.id) ?? man, nations[side]); // as he was when he joined, whatever he does now
+const known = (man: Recruit) => nameOf(army.get(man.id) ?? man, nations[side][man.seat]); // as he was when he joined, whatever he does now
 const called = (man: Recruit) => known(man).name;
 const from = (man: Recruit) => `${called(man)}, from ${known(man).town}`;
 const jobOf = ({ role, type }: Recruit) => role === 'guard' ? 'bodyguard' : role === 'flag' ? 'flag bearer' : role === 'crew' ? 'gunner'
@@ -408,7 +438,7 @@ function bravest(): Recruit | undefined {
 }
 /** Writes down who fought and who fell. */
 function keepRoll({ recruits, kills: made, deaths }: BattleView) {
-  for (const man of recruits) if (man.side === side) army.set(man.id, man);
+  for (const man of recruits) if (man.side === side && man.seat === seat) army.set(man.id, man);
   for (const id of made) kills.set(id, (kills.get(id) ?? 0) + 1);
   fallen.push(...deaths.map((id) => army.get(id)).filter((man) => man !== undefined));
 }
@@ -420,7 +450,7 @@ function showRoll() {
   $('fallen').querySelector('summary')!.textContent = `The men you lost (${fallen.length})`;
   $('fallen').querySelector('ul')!.replaceChildren(...fallen.map((man) => {
     const line = document.createElement('li'), about = document.createElement('small');
-    about.textContent = man.role === 'leader' ? ' the general' : ` ${jobOf(man)}, ${nameOf(man, nations[side]).town}`;
+    about.textContent = man.role === 'leader' ? ' the general' : ` ${jobOf(man)}, ${nameOf(man, nations[side][man.seat]).town}`;
     line.append(man.role === 'leader' ? 'You,' : called(man), about);
     return line;
   }));
@@ -430,7 +460,7 @@ function announce(text: string, news: 'good' | 'bad' | 'sky' = 'bad', bearers: R
   const notice = $('notice');
   notice.textContent = text;
   if (bearers.length) {
-    const flags = bearers.slice(0, 3).map(({ type, banner }) => `<span class="colors"><img src="${flagPicture(nations[side], type, banner)}" alt=""></span>`).join('');
+    const flags = bearers.slice(0, 3).map(({ type, banner, seat: whose }) => `<span class="colors"><img src="${flagPicture(nations[side][whose], type, banner)}" alt=""></span>`).join('');
     notice.insertAdjacentHTML('afterbegin', `<div class="trophy">${LAUREL}${flags}${LAUREL}</div>`);
   }
   notice.classList.remove('shown');
@@ -457,6 +487,15 @@ function showCountdown(b: BattleView) {
     big.hidden = true;
     field.sound.horn();
   }
+}
+let commanded: number[] | null = null;
+/** Says so when a teammate's army becomes yours, or yours his. */
+function showTeam({ commands, winner }: BattleView) {
+  const before = commanded;
+  commanded = commands;
+  if (!before || winner || commands.length === before.length) return;
+  if (!commands.length) { selected.clear(); announce('You no longer lead your army. Your teammate commands it now', 'bad'); }
+  else announce('Your teammate is out of the fight. His army is yours now', 'bad');
 }
 let lastTruce: BattleView['truce'] = { left: 0, offer: null, ready: false };
 /** Keeps the truce button up to date, and tells you what the enemy answered. */
@@ -493,7 +532,7 @@ function showHud(b: BattleView) {
   $('morale').classList.toggle('low', b.morale < 0.35);
   showTruce(b);
   if (b.surrendered && !surrender.disabled) announce(b.surrendered === side ? 'You have surrendered' : 'The enemy surrenders!', b.surrendered === side ? 'bad' : 'good');
-  surrender.disabled = b.surrendered !== null;
+  surrender.disabled = b.surrendered !== null || !b.commands.length;
   reinforce.hidden = b.reserves === 0;
   reinforce.disabled = b.countdown > 0;
   reinforce.title = 'A fresh legion marches in out of the mist, behind your starting corner';
@@ -606,8 +645,8 @@ function perform(action: Action) {
   else if (action === 'stop' || action === 'ready' || action === 'aim' || action === 'fire' || action === 'reload' || action === 'charge') orderSelected({ kind: action });
   // The men's own guns answer the rest of the drill.
   const canCharge = () => field.seesEnemies(side) && chosen().some((f) => !isBattery(f.recruit.type) && f.recruit.type !== 'band');
-  if (action === 'fire' || (action === 'charge' && canCharge())) field.sound.order(action, nations[side]);
-  else if (isFormation(action) || action === 'stop') field.sound.order('roll', nations[side]);
+  if (action === 'fire' || (action === 'charge' && canCharge())) field.sound.order(action, ownNation());
+  else if (isFormation(action) || action === 'stop') field.sound.order('roll', ownNation());
 }
 
 /** Lists who is selected and lights up the next step of the drill. */
@@ -675,10 +714,10 @@ canvas.addEventListener('pointerdown', (event) => {
     const target = field.figureAt(event.clientX, event.clientY);
     if (target && target.recruit.side !== side) {
       orderSelected({ kind: 'attack', regiment: target.recruit.regiment });
-      field.sound.order(chosen().some((f) => isMounted(f.recruit.type) || f.recruit.type === 'mercenaries') ? 'charge' : 'march', nations[side]);
-    } else if (target && field.needsCrew(target) && chosen().some(canCrew)) {
+      field.sound.order(chosen().some((f) => isMounted(f.recruit.type) || f.recruit.type === 'mercenaries') ? 'charge' : 'march', ownNation());
+    } else if (target && field.obeys(target.recruit) && field.needsCrew(target) && chosen().some(canCrew)) {
       orderSelected({ kind: 'crew', gun: target.recruit.id });
-      field.sound.order('march', nations[side]);
+      field.sound.order('march', ownNation());
     } else {
       const destination = field.groundAt(event.clientX, event.clientY);
       if (!destination) return;
@@ -687,16 +726,16 @@ canvas.addEventListener('pointerdown', (event) => {
       // Mortars shell any place you point at, even one nobody can see.
       if (event.shiftKey && chosen().some((f) => f.recruit.type === 'mortars')) {
         orderSelected({ kind: 'bombard', ...destination });
-        field.sound.order('fire', nations[side]);
+        field.sound.order('fire', ownNation());
         return;
       }
       if (ground.spec.siege && ground.spec.uneven!.defender !== side && ground.toRampart(destination) < 5 && chosen().some((f) => f.recruit.type === 'artillery')) {
         orderSelected({ kind: 'bombard', ...destination });
-        field.sound.order('march', nations[side]);
+        field.sound.order('march', ownNation());
         return;
       }
       orderSelected({ kind: 'move', ...destination });
-      field.sound.order('march', nations[side]);
+      field.sound.order('march', ownNation());
     }
   }
 });
@@ -715,7 +754,7 @@ addEventListener('pointerup', (event) => {
     men = field.inBox(side, r.left, r.top, r.right, r.bottom);
   } else {
     const man = field.figureAt(event.clientX, event.clientY);
-    const own = man && man.recruit.side === side && !man.routing ? man : null;
+    const own = man && field.obeys(man.recruit) && !man.routing ? man : null;
     // A flag stands for its legion, so clicking it selects everyone.
     men = own?.recruit.role === 'flag' ? field.mine(side).filter((f) => f.recruit.regiment === own.recruit.regiment) : own ? [own] : [];
   }
@@ -771,12 +810,12 @@ function frame(now: number) {
   const over = battle && !battle.winner ? field.overLeader(side) : null;
   $('you').hidden = !over;
   if (battle && !battle.winner) {
-    warMap.draw(field.living(), side, selected, field.viewCorners());
+    warMap.draw(field.living(), side, seat, selected, field.viewCorners());
     if (now > nextLook) { // crossed swords over an enemy you could attack
       nextLook = now + 120;
       const under = selected.size && mouse.inside && !dragStart ? field.figureAt(mouse.x, mouse.y) : null;
       canvas.classList.toggle('attacking', !!under && under.recruit.side !== side);
-      canvas.classList.toggle('crewing', !!under && under.recruit.side === side && field.needsCrew(under) && chosen().some(canCrew));
+      canvas.classList.toggle('crewing', !!under && field.obeys(under.recruit) && field.needsCrew(under) && chosen().some(canCrew));
     }
   }
   if (over) $('you').style.transform = `translate(${over.x}px, ${over.y}px) translate(-50%, -100%)`;

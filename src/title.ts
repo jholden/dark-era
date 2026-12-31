@@ -6,11 +6,11 @@ import { poseOf, POSES, type Nation } from './protocol';
 import { TICK, addRegiment, giveOrder, emptyBattle, isRouting, squareDuty, step, type Battle, type Events, type Side, type Soldier, type UnitType } from './sim';
 
 type Plan = 'hold' | 'fire' | 'charge';
-interface Scene { map: MapId; nations: Record<Side, Nation>; warmUp: number; cast: [Side, UnitType, number, number, Formation, Plan][]; shot: ScenicShot }
+interface Scene { map: MapId; nations: Record<Side, Nation[]>; warmUp: number; cast: [Side, UnitType, number, number, Formation, Plan][]; shot: ScenicShot }
 
 const SCENES: Scene[] = [
   { // Two lines trade volleys across a hilltop at dawn
-    map: 'forest', nations: { west: 'france', east: 'austria' }, warmUp: 4,
+    map: 'forest', nations: { west: ['france'], east: ['austria'] }, warmUp: 4,
     cast: [
       ['west', 'infantry', -10, -13, 'line', 'fire'], ['west', 'infantry', -10, 13, 'line', 'fire'], ['west', 'general', -21, 2, 'line', 'hold'],
       ['east', 'infantry', 9, -13, 'line', 'fire'], ['east', 'infantry', 9, 13, 'line', 'fire'],
@@ -18,7 +18,7 @@ const SCENES: Scene[] = [
     shot: { sky: 'dawn', from: { x: -9, z: -9 }, to: { x: -5, z: 6 }, zoom: [10, 14], turn: [-2.0, -2.7], level: [0.12, 0.2] },
   },
   { // French horsemen break against a British square, under a storm
-    map: 'forest', nations: { west: 'france', east: 'britain' }, warmUp: 1.5,
+    map: 'forest', nations: { west: ['france'], east: ['britain'] }, warmUp: 1.5,
     cast: [
       ['east', 'infantry', 20, 14, 'square', 'fire'], ['east', 'infantry', 34, 26, 'square', 'fire'],
       ['west', 'sabers', -4, 6, 'line', 'charge'], ['west', 'lancers', -8, 20, 'line', 'charge'], ['west', 'sabers', -16, 13, 'line', 'charge'],
@@ -26,7 +26,7 @@ const SCENES: Scene[] = [
     shot: { sky: 'storm', from: { x: 17, z: 15 }, to: { x: 13, z: 13 }, zoom: [18, 13], turn: [1.5, 0.5], level: [0.3, 0.16] },
   },
   { // Russian bayonets in the snow, 1812
-    map: 'snow', nations: { west: 'france', east: 'russia' }, warmUp: 2,
+    map: 'snow', nations: { west: ['france'], east: ['russia'] }, warmUp: 2,
     cast: [
       ['west', 'infantry', -10, 13, 'column', 'charge'], ['west', 'infantry', -10, 29, 'column', 'charge'], ['west', 'mercenaries', -15, 21, 'line', 'charge'],
       ['east', 'infantry', 9, 12, 'line', 'charge'], ['east', 'infantry', 9, 31, 'line', 'charge'], ['east', 'lancers', 22, 21, 'line', 'charge'],
@@ -34,7 +34,7 @@ const SCENES: Scene[] = [
     shot: { sky: 'dusk', from: { x: -1, z: 14 }, to: { x: 1, z: 26 }, zoom: [15, 10], turn: [0.3, 1.1], level: [0.26, 0.13] },
   },
   { // A Prussian battery fires on an advance
-    map: 'forest', nations: { west: 'prussia', east: 'france' }, warmUp: 3,
+    map: 'forest', nations: { west: ['prussia'], east: ['france'] }, warmUp: 3,
     cast: [
       ['west', 'artillery', -24, 14, 'line', 'fire'], ['west', 'artillery', -24, 1, 'line', 'fire'], ['west', 'infantry', -28, -16, 'line', 'fire'], ['west', 'general', -35, 8, 'line', 'hold'],
       ['east', 'infantry', 8, 12, 'column', 'charge'], ['east', 'infantry', 10, 2, 'column', 'charge'], ['east', 'infantry', 8, -9, 'column', 'charge'],
@@ -42,7 +42,7 @@ const SCENES: Scene[] = [
     shot: { sky: 'dawn', from: { x: -23, z: 16 }, to: { x: -21, z: 3 }, zoom: [9, 13], turn: [-1.0, -1.9], level: [0.1, 0.22] },
   },
   { // Cavalry against cavalry on the frozen lake
-    map: 'lake', nations: { west: 'austria', east: 'russia' }, warmUp: 1.2,
+    map: 'lake', nations: { west: ['austria'], east: ['russia'] }, warmUp: 1.2,
     cast: [
       ['west', 'lancers', -13, -8, 'line', 'charge'], ['west', 'sabers', -13, 10, 'line', 'charge'], ['west', 'sabers', -26, 0, 'line', 'charge'],
       ['east', 'sabers', 13, -9, 'line', 'charge'], ['east', 'lancers', 13, 9, 'line', 'charge'], ['east', 'sabers', 26, 2, 'line', 'charge'],
@@ -100,7 +100,7 @@ export class TitleShow {
     if (!this.picture.src.endsWith(url)) this.picture.src = url;
   }
   private sculptCast(scene: Scene) {
-    for (const [side, type] of scene.cast) this.field.prepare(scene.nations[side], [type]);
+    for (const [side, type] of scene.cast) this.field.prepare(scene.nations[side][0], [type]);
   }
 
   end() {
@@ -142,7 +142,8 @@ export class TitleShow {
 
   private show(battle: Battle, scene: Scene, events: Events) {
     this.field.show({
-      recruits: this.introduced ? [] : battle.soldiers.map(({ id, side, type, role, regiment, banner, height }) => ({ id, side, type, role, regiment, banner, height })),
+      recruits: this.introduced ? [] : battle.soldiers.map(({ id, side, type, role, regiment, seat, banner, height }) => ({ id, side, type, role, regiment, seat, banner, height })),
+      commands: [0],
       men: battle.soldiers.map((s) => [s.id, s.x, s.z, s.heading + s.glance, POSES.indexOf(poseOf(s)), isRouting(battle, s) ? 1 : 0, 0, squareDuty(s)]),
       ...events, kills: [], crews: [], wind: battle.wind.bearing, truce: { left: 0, offer: null, ready: false }, surrendered: null, countdown: 0, time: battle.time, storm: 0, health: 1, morale: 1, legions: [], casualties: { yours: 0, theirs: null }, reserves: 0, winner: 'west', reason: '',
     }, 'west', scene.nations);

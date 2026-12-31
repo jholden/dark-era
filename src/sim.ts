@@ -22,6 +22,7 @@ export interface Soldier extends Point {
   type: UnitType;
   role: Role;
   regiment: number;
+  seat: number; // which general of his side he belongs to: 0, or 1 for the second of a pair
   banner: number; // which of his army's flags his regiment follows
   height: number; // 1 is average
   pace: number; // 1 is average
@@ -59,7 +60,7 @@ export interface Soldier extends Point {
   heard: { at: number; changes: Partial<Soldier> } | null; // an order that he is about to act on
 }
 
-export interface Regiment { id: number; side: Side; type: UnitType; size: number; morale: number; routing: boolean; calmFor: number; lostFlag: boolean; steady: boolean }
+export interface Regiment { id: number; side: Side; seat: number; type: UnitType; size: number; morale: number; routing: boolean; calmFor: number; lostFlag: boolean; steady: boolean }
 
 /** Orders that carry no details. */
 export const PLAIN_ORDERS = ['stop', 'ready', 'aim', 'fire', 'reload', 'charge', 'reinforce', 'truce', 'refuse'] as const; // `truce` offers one, or accepts the enemy's
@@ -76,6 +77,8 @@ export interface Shot { from: number; kind: 'musket' | 'cannon' | 'canister' | '
 export interface Events { shots: Shot[]; deaths: number[]; clashes: Point[]; flags: { by: number; from: number }[]; marks: Mark[]; kills: { by: number; of: number }[]; parries: number[]; crews: number[]; blasts: Point[] } // flags: who took one up, and which fallen man had it
 
 export interface Truce { offer: { side: Side; until: number } | null; until: number; next: number } // `until` is when the fighting starts again, `next` when one may be offered
+/** A legion on its way into battle, and the seat of its general. */
+export interface Posted { type: SlotType; seat: number }
 export interface Battle {
   weather: Weather;
   night: boolean;
@@ -94,17 +97,19 @@ export interface Battle {
   seen: Record<Side, Set<number>>;
   ground: Ground;
   /** Legions each side has still to call in. */
-  reserves: Record<Side, SlotType[]>;
+  reserves: Record<Side, Posted[]>;
   countdown: number; // seconds until the horn sounds and the armies may move
   time: number; // seconds fought
-  leaders: Partial<Record<Side, Soldier>>;
+  leaders: Record<Side, Soldier[]>; // one for each general, by his seat
+  absent: Record<Side, boolean[]>; // generals who gave up or left, though their teammate fights on
   winner: Side | null;
   reason: string;
   random: () => number;
 }
 
 export const SLOTS = 8;
-export const TEST_SLOTS = 13; // in the testing setting
+export const PAIR_SLOTS = 4; // for each of two generals who share a side
+export const TEST_SLOTS = 13, TEST_PAIR_SLOTS = 7; // in the testing setting
 /** Every nation has at least this many different flags of each kind, and no two legions may ever carry the same. */
 export const FLAGS_OF_A_KIND = 9;
 export const RESERVE_SLOTS = 1; // legions that can be called in later
@@ -216,13 +221,13 @@ export const hasGun = (s: Soldier) => s.role === 'gun' || (isMusketeer(s.type) &
 
 const fitsSlots = (value: unknown, slots: number): value is Loadout =>
   Array.isArray(value) && value.length === slots && value.every((slot) => slot === null || SLOT_TYPES.includes(slot));
-export const isValidLoadout = (value: unknown, testing = false): value is Loadout => fitsSlots(value, testing ? TEST_SLOTS : SLOTS) && value.some((slot) => slot !== null);
+export const isValidLoadout = (value: unknown, slots = SLOTS): value is Loadout => fitsSlots(value, slots) && value.some((slot) => slot !== null);
 /** Whether another legion of this type would still get a flag of its own. */
 export const hasFlagLeft = (army: Loadout, type: SlotType) => army.filter((slot) => slot !== null && bannerKind(slot) === bannerKind(type)).length < FLAGS_OF_A_KIND;
 /** Whether every legion of an army, with its reserves, gets a flag of its own. */
 export const hasEnoughFlags = (army: Loadout) => army.every((slot, i) => slot === null || hasFlagLeft(army.slice(0, i), slot));
 /** Reserves may be left empty. */
-export const areValidReserves = (value: unknown): value is Loadout => fitsSlots(value, RESERVE_SLOTS);
+export const areValidReserves = (value: unknown, slots = RESERVE_SLOTS): value is Loadout => fitsSlots(value, slots);
 
 // --- Setting up
 
@@ -237,27 +242,31 @@ export function emptyBattle(seed = 1, map: MapId = 'forest', mapSeed?: number): 
   return {
     night: false, wind: { bearing, next: bearing, shiftsAt: 25 }, smoke: [], truce: { offer: null, until: 0, next: 0 }, surrender: null, shells: [],
     weather: CLEAR, firstBanner: seed % 997, casualties: { west: 0, east: 0 }, soldiers: [], crowd: new Grid([]), fallenFlags: [], regiments: new Map(), seen: { west: new Set(), east: new Set() }, ground: groundOf(map, mapSeed).fresh(),
-    reserves: { west: [], east: [] }, countdown: 0, time: 0, leaders: {}, winner: null, reason: '', random: randomFrom(seed),
+    reserves: { west: [], east: [] }, countdown: 0, time: 0, leaders: { west: [], east: [] }, absent: { west: [], east: [] }, winner: null, reason: '', random: randomFrom(seed),
   };
 }
 
-export function createBattle(loadouts: Record<Side, Loadout>, seed = 1, map: MapId = 'forest', reserves?: Record<Side, Loadout>, mapSeed?: number): Battle {
+const post = (armies: Loadout[]): Posted[] => armies.flatMap((slots, seat) => slots.flatMap((type) => (type ? [{ type, seat }] : [])));
+/** Each side has the army of one general, or of two. */
+export function createBattle(loadouts: Record<Side, Loadout[]>, seed = 1, map: MapId = 'forest', reserves?: Record<Side, Loadout[]>, mapSeed?: number): Battle {
   const battle = emptyBattle(seed, map, mapSeed);
   battle.countdown = COUNTDOWN_SECONDS;
   battle.ground.chart(Object.values(ELBOW_ROOM));
   for (const side of ['west', 'east'] as const) {
-    const { back, home, toCorner, edge, heading } = deploy(battle, side, loadouts[side].filter((slot) => slot !== null));
+    const { back, home, toCorner, edge, heading } = deploy(battle, side, post(loadouts[side]));
     const behind = Math.min(back + 3, edge - 9);
-    const [leader] = addRegiment(battle, side, 'general', home.x + toCorner.x * behind, home.z + toCorner.z * behind, heading);
-    battle.leaders[side] = leader;
-    if (reserves) battle.reserves[side] = reserves[side].filter((slot) => slot !== null);
+    battle.leaders[side] = loadouts[side].map((_, seat) => {
+      const aside = (seat - (loadouts[side].length - 1) / 2) * 14;
+      return addRegiment(battle, side, 'general', home.x + toCorner.x * behind + Math.cos(heading) * aside, home.z + toCorner.z * behind - Math.sin(heading) * aside, heading, 'line', seat)[0];
+    });
+    if (reserves) battle.reserves[side] = post(reserves[side]);
   }
   updateSight(battle);
   return battle;
 }
 
 /** Draws up legions in columns in their side's own corner of the forest, facing the middle of the map. */
-function deploy(battle: Battle, side: Side, slots: SlotType[]) {
+function deploy(battle: Battle, side: Side, slots: Posted[]) {
   // On an uneven map each side has a place of its own to start from. `toCorner` is then the way to its edge of the map.
   const start = battle.ground.spec.uneven?.starts[side], heading = start?.heading ?? headingTo(CORNER[side], { x: 0, z: 0 });
   const toCorner = start ? { x: -Math.sin(heading), z: -Math.cos(heading) } : { x: CORNER[side].x / CORNER_DISTANCE, z: CORNER[side].z / CORNER_DISTANCE };
@@ -268,17 +277,17 @@ function deploy(battle: Battle, side: Side, slots: SlotType[]) {
   const men: Soldier[] = [];
   while (!start && battle.ground.forestDepth({ x: toCorner.x * back, z: toCorner.z * back }) < 1.08) back++;
   if (slots.length > SLOTS) {
-    const deep = DEPLOYMENT.reduce((sum, { types, abreast, depth }) => sum + Math.ceil(slots.filter((slot) => types.includes(slot)).length / (abreast + wider)) * depth, 0);
+    const deep = DEPLOYMENT.reduce((sum, { types, abreast, depth }) => sum + Math.ceil(slots.filter(({ type }) => types.includes(type)).length / (abreast + wider)) * depth, 0);
     back = Math.min(back, edge - 14 - deep);
   }
   // Columns side by side: infantry in front, then horsemen, then guns and the band.
   for (const { types, abreast: usual, width, depth } of DEPLOYMENT) {
-    const legions = slots.filter((slot) => types.includes(slot)), abreast = usual + wider;
+    const legions = slots.filter(({ type }) => types.includes(type)), abreast = usual + wider; // in order of seat, so each general's stand together
     for (let i = 0; i < legions.length; i += abreast) {
       const row = legions.slice(i, i + abreast);
-      row.forEach((type, k) => {
+      row.forEach(({ type, seat }, k) => {
         const aside = (k - (row.length - 1) / 2) * width;
-        men.push(...addRegiment(battle, side, type, home.x + toCorner.x * back + Math.cos(heading) * aside, home.z + toCorner.z * back - Math.sin(heading) * aside, heading, 'column'));
+        men.push(...addRegiment(battle, side, type, home.x + toCorner.x * back + Math.cos(heading) * aside, home.z + toCorner.z * back - Math.sin(heading) * aside, heading, 'column', seat));
       });
       back += depth;
     }
@@ -287,7 +296,8 @@ function deploy(battle: Battle, side: Side, slots: SlotType[]) {
   return { back, home, toCorner, edge, heading, men };
 }
 /** Fresh legions come out of the mist beyond their corner and march to where an army first draws up. */
-function marchIn(battle: Battle, side: Side, slots: SlotType[]) {
+function marchIn(battle: Battle, side: Side, slots: Posted[]) {
+  if (!slots.length) return;
   const { home, toCorner, edge, men } = deploy(battle, side, slots);
   const nearest = Math.min(...men.map((s) => (s.x - home.x) * toCorner.x + (s.z - home.z) * toCorner.z));
   const away = edge + MIST_DEPTH - nearest;
@@ -305,13 +315,13 @@ export const bannerKind = (type: UnitType): BannerKind => (type === 'artillery' 
 
 export function addRegiment(
   battle: Battle, side: Side, type: UnitType, x: number, z: number, heading = side === 'west' ? Math.PI / 2 : -Math.PI / 2,
-  formation: Formation = 'line',
+  formation: Formation = 'line', seat = 0,
 ): Soldier[] {
   const id = battle.regiments.size + 1;
   const size = STATS[type].men + 1;
   // Counting on from a different flag every battle, so no two regiments ever carry the same.
-  const banner = battle.firstBanner + [...battle.regiments.values()].filter((r) => r.side === side && bannerKind(r.type) === bannerKind(type)).length;
-  battle.regiments.set(id, { id, side, type, size, morale: 100, routing: false, calmFor: 99, lostFlag: false, steady: battle.random() > MAY_BREAK.chance });
+  const banner = battle.firstBanner + [...battle.regiments.values()].filter((r) => r.side === side && r.seat === seat && bannerKind(r.type) === bannerKind(type)).length;
+  battle.regiments.set(id, { id, side, seat, type, size, morale: 100, routing: false, calmFor: 99, lostFlag: false, steady: battle.random() > MAY_BREAK.chance });
   const roles: Role[] = [
     ...Array.from({ length: isBattery(type) ? GUNS_PER_BATTERY : 0 }, (): Role => 'gun'),
     ...(type === 'general' ? ['leader' as const] : []),
@@ -320,7 +330,7 @@ export function addRegiment(
   ];
   const men = roles.map((role): Soldier => ({
     id: battle.soldiers.reduce((max, s) => Math.max(max, s.id), 0) + 1,
-    side, type, role, regiment: id, banner, x, z, heading,
+    side, type, role, regiment: id, seat, banner, x, z, heading,
     height: role === 'gun' || role === 'crew' ? 1 : // gunners all fit their gun
       0.91 + battle.random() * 0.18,
     pace: role === 'gun' ? 1 : 0.88 + battle.random() * 0.24,
@@ -352,14 +362,17 @@ export function addRegiment(
 // --- Commands
 
 /** Carries out a command at once for the listed soldiers, skipping any this side may not command. */
-export function command(battle: Battle, side: Side, ids: number[], order: Command) {
+export function command(battle: Battle, side: Side, ids: number[], order: Command, seats = ALL_SEATS) {
   if (battle.winner) return;
   if (order.kind === 'reinforce') {
-    if (battle.countdown === 0) marchIn(battle, side, battle.reserves[side].splice(0));
+    if (battle.countdown > 0) return;
+    const called = battle.reserves[side].filter(({ seat }) => seats.includes(seat));
+    battle.reserves[side] = battle.reserves[side].filter(({ seat }) => !seats.includes(seat));
+    marchIn(battle, side, called);
     return;
   }
   const wanted = new Set(ids);
-  const men = battle.soldiers.filter((s) => wanted.has(s.id) && s.side === side && !s.arriving && !isRouting(battle, s));
+  const men = battle.soldiers.filter((s) => wanted.has(s.id) && s.side === side && seats.includes(s.seat) && !s.arriving && !isRouting(battle, s));
   if (men.length === 0) return;
 
   const attackers = withoutGeneral(men);
@@ -431,15 +444,30 @@ const ORDERED = ['bombard', 'goal', 'onward', 'chase', 'attacking', 'charging', 
 const REACTION = { least: 0.05, perMeter: 0.025, farthest: 0.5, reflexes: 0.4, dozing: 0.07, dozes: 0.6 };
 
 /** Gives a command the way men really hear one: each acts on it a moment later, not all at once. */
-export function giveOrder(battle: Battle, side: Side, ids: number[], order: Command) {
+const ALL_SEATS = [0, 1];
+/** Whether this general still leads his own army. */
+const isLeading = (battle: Battle, side: Side, seat: number) => battle.leaders[side][seat]?.hp > 0 && !battle.absent[side][seat];
+/** Whose men a general commands: his own, and those of a teammate who has fallen or left. A general who has fallen commands nobody. */
+export function commandedBy(battle: Battle, side: Side, seat: number): number[] {
+  if (!isLeading(battle, side, seat)) return [];
+  return battle.leaders[side].map((_, i) => i).filter((i) => i === seat || !isLeading(battle, side, i));
+}
+/** A general gives up or leaves. Returns false if nobody on his side is left to take over his army. */
+export function leaveArmy(battle: Battle, side: Side, seat: number): boolean {
+  if (!battle.leaders[side].some((_, i) => i !== seat && isLeading(battle, side, i))) return false;
+  battle.absent[side][seat] = true;
+  return true;
+}
+/** `seats` are the generals whose men may be ordered. */
+export function giveOrder(battle: Battle, side: Side, ids: number[], order: Command, seats = ALL_SEATS) {
   if (battle.surrender) return;
   if (order.kind === 'truce' || order.kind === 'refuse') return parley(battle, side, order.kind === 'truce');
   if (atTruce(battle) && HOSTILE.has(order.kind)) return;
-  const wanted = new Set(ids), men = battle.soldiers.filter((s) => wanted.has(s.id) && s.side === side);
+  const wanted = new Set(ids), men = battle.soldiers.filter((s) => wanted.has(s.id) && s.side === side && seats.includes(s.seat));
   const before = men.map((s) => Object.fromEntries(ORDERED.map((key) => [key, s[key]])) as Partial<Soldier>);
   // A new order builds on the last one, even for those who haven't acted on that yet.
   for (const s of men) Object.assign(s, s.heard?.changes);
-  command(battle, side, ids, order);
+  command(battle, side, ids, order, seats);
   const flags = new Map(men.filter((s) => s.role === 'flag').map((s) => [s.regiment, s]));
   men.forEach((s, i) => {
     const changes = Object.fromEntries(ORDERED.filter((key) => s[key] !== before[i][key]).map((key) => [key, s[key]])) as Partial<Soldier>;
@@ -861,7 +889,7 @@ function sendForFlags(battle: Battle): Map<Soldier, Battle['fallenFlags'][number
 }
 /** The nearest of these men who carry muskets run to a cannon to fill the gaps in its crew. */
 function sendCrew(battle: Battle, men: Soldier[], id: number) {
-  const gun = battle.soldiers.find((s) => s.id === id && s.role === 'gun' && s.side === men[0].side);
+  const gun = battle.soldiers.find((s) => s.id === id && s.role === 'gun' && s.side === men[0].side && s.seat === men[0].seat);
   if (!gun) return;
   const missing = GUN_CREW - crewOf(battle, gun).length - battle.soldiers.filter((s) => s.mans === id).length;
   const able = men.filter((s) => s.role === 'soldier' && isMusketeer(s.type) && s.mans === null).sort((a, b) => distance(a, gun) - distance(b, gun)).slice(0, Math.max(0, missing));
@@ -1178,8 +1206,8 @@ function breakThrough(battle: Battle, s: Soldier, to: NonNullable<Soldier['throu
 /** Bodyguards ride at anyone who threatens their general. Returns whether this man did. */
 function guardGeneral(battle: Battle, s: Soldier, grid: Grid, dt: number): boolean {
   if (s.role !== 'guard' || s.serves === null) return false;
-  const leader = battle.leaders[s.side];
-  if (!leader) return false;
+  const leader = battle.leaders[s.side][s.seat];
+  if (!leader || leader.hp <= 0) return false;
   const threat = closest(leader, grid.within(leader, GUARD_ZONE).filter((e) => e.side !== s.side && e.role !== 'gun'));
   if (!threat) return false;
   if (distance(s, threat) > STATS.general.reach * 0.8) walk(battle, s, threat, dt, 1.6);
@@ -1501,12 +1529,13 @@ function updateSight(battle: Battle) {
 
 /** A side loses the moment its general falls. */
 function updateVictory(battle: Battle) {
-  const fallen = (side: Side) => { const leader = battle.leaders[side]; return leader !== undefined && leader.hp <= 0; };
-  const strength = (side: Side) => battle.soldiers.filter((s) => s.side === side).length;
+  // A side is beaten once it has no general left to lead it.
+  const fallen = (side: Side) => battle.leaders[side].length > 0 && battle.leaders[side].every((_, seat) => !isLeading(battle, side, seat));
+  const strength = (side: Side) => battle.soldiers.filter((s) => s.side === side).length, defeat = (side: Side) => (battle.leaders[side].length > 1 ? 'Both generals have fallen.' : 'The general has fallen.');
   if (fallen('west') && fallen('east')) {
-    finish(battle, strength('west') >= strength('east') ? 'west' : 'east', 'Both generals fell. The larger army holds the field.');
-  } else if (fallen('west')) finish(battle, 'east', 'The general has fallen.');
-  else if (fallen('east')) finish(battle, 'west', 'The general has fallen.');
+    finish(battle, strength('west') >= strength('east') ? 'west' : 'east', 'Every general fell. The larger army holds the field.');
+  } else if (fallen('west')) finish(battle, 'east', defeat('west'));
+  else if (fallen('east')) finish(battle, 'west', defeat('east'));
 }
 
 export function finish(battle: Battle, winner: Side, reason: string) {

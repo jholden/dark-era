@@ -225,15 +225,16 @@ export class Field {
   prepare(nation: Nation, types?: UnitType[]) { this.army.prepare(nation, types); }
   sculptOne(): boolean { return this.army.sculptOne(); }
   /** Gets everything ready that a battle might show, one thing at a time, so nothing has to be loaded in the middle of it. Yields how much is done, from 0 to 1. */
-  *load(own: { nation: Nation; types: UnitType[] }, enemy: Nation): Generator<number> {
+  *load(coming: { nation: Nation; types: UnitType[] }[]): Generator<number> {
     let done = 0;
     const share = (most: number) => (done += (most - done) * 0.04); // how many there are isn't known yet
-    this.army.prepare(own.nation, [...own.types, 'general']);
-    this.army.prepare(enemy);
+    const armies = coming.map(({ nation, types }) => ({ nation, types: [...types, 'general' as const] }));
+    this.army.forgetUnmade();
+    for (const { nation, types } of armies) this.army.prepare(nation, types);
     while (this.army.sculptOne()) yield share(0.6);
     const { simple, potato } = QUALITY[this.quality], details: Detail[] = simple ? ['lowNear', 'lowFar'] : potato ? ['lowFar'] : ['near', 'far'];
-    for (const geometry of this.army.toLoad([own.nation, enemy], { ...own, types: [...own.types, 'general'] }, details)) { upload(this.renderer, geometry); yield share(0.9); }
-    for (const nation of [own.nation, enemy]) for (const flag of this.army.paintFlags(nation)) { this.renderer.initTexture(flag); yield share(0.98); }
+    for (const geometry of this.army.toLoad(armies, details)) { upload(this.renderer, geometry); yield share(0.9); }
+    for (const { nation } of armies) for (const flag of this.army.paintFlags(nation)) { this.renderer.initTexture(flag); yield share(0.98); }
     this.renderer.compile(this.scene, this.camera);
     yield 1;
   }
@@ -257,7 +258,8 @@ export class Field {
   celebrate(winner: Side, side: Side) {
     this.finale = { seconds: 0, nextShot: SALUTE.from, winner };
     this.army.victor = winner;
-    const general = [...this.army.figures.values()].find((f) => f.recruit.side === side && f.recruit.role === 'leader');
+    const generals = [...this.army.figures.values()].filter((f) => f.recruit.side === side && f.recruit.role === 'leader').sort((a, b) => Number(b.recruit.seat === this.army.seat) - Number(a.recruit.seat === this.army.seat));
+    const general = generals.find((f) => f.deadFor === null) ?? generals[0];
     if (general) this.focus = { x: general.x, z: general.z };
     if (winner === side && general && !this.sketch.canvas) this.drawSketch(general); // won almost without a fight: paint the general among his men
     this.zoomGoal = 17;
@@ -343,8 +345,10 @@ export class Field {
   }
 
   /** Takes in the latest news from the server. */
-  show(view: BattleView, side: Side, nations: Record<Side, Nation>) {
+  show(view: BattleView, side: Side, nations: Record<Side, Nation[]>, seat = 0) {
     this.side = side;
+    this.army.seat = seat;
+    this.commands = view.commands;
     for (const recruit of view.recruits) this.army.enlist(recruit, nations);
     for (const { by, from } of view.flags) this.army.raiseFlag(by, from, nations);
     for (const recruit of view.crews) this.army.joinCrew(recruit, nations);
@@ -417,8 +421,11 @@ export class Field {
 
   living(): Figure[] { return [...this.army.figures.values()].filter((f) => f.visible && f.deadFor === null); }
   /** The men you can command now. */
-  leader(side: Side): Figure | undefined { return this.living().find((f) => f.recruit.side === side && f.recruit.role === 'leader'); }
-  mine(side: Side): Figure[] { return this.living().filter((f) => f.recruit.side === side && !f.routing); }
+  leader(side: Side): Figure | undefined { return this.living().find((f) => f.recruit.side === side && f.recruit.role === 'leader' && (side !== this.side || f.recruit.seat === this.army.seat)); }
+  private commands: number[] = [0]; // the seats on the player's side whose men he may order
+  /** Whether a man is under the player's command, even if he is running away. */
+  obeys({ side, seat }: Recruit): boolean { return side === this.side && this.commands.includes(seat); }
+  mine(side: Side): Figure[] { return this.living().filter((f) => f.recruit.side === side && this.commands.includes(f.recruit.seat) && !f.routing); }
 
   render(dt: number, time: number, selected: Set<number>, pan: Point, spin = 0) {
     this.keepSmooth(dt);

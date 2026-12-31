@@ -19,7 +19,7 @@ export function createGameServer(clientDir: string) {
     let room = rooms.get(name);
     if (!room) rooms.set(name, (room = new Room()));
     if (!room.join(socket)) {
-      socket.send(JSON.stringify({ type: 'error', message: 'This battle already has two commanders.', fatal: true }));
+      socket.send(JSON.stringify({ type: 'error', message: 'This battle is full, or has already begun.', fatal: true }));
       return socket.close();
     }
     socket.on('close', () => {

@@ -11,16 +11,25 @@ export const NATIONS = {
 export type Nation = keyof typeof NATIONS;
 
 /** What never changes about a man. Sent once, the first time a player sees him. */
-export interface Recruit { id: number; side: Side; type: UnitType; role: Role; regiment: number; banner: number; height: number }
+export interface Recruit { id: number; side: Side; type: UnitType; role: Role; regiment: number; seat: number; banner: number; height: number }
 
 export const POSES = ['march', 'ready', 'aim', 'reload', 'empty', 'strike', 'charge', 'haul', 'lift', 'wheel', 'trail', 'stumble'] as const;
 export type Pose = (typeof POSES)[number];
 /** id, x, z, heading, index into POSES, 1 if running away, 1 if firing at will, his duty in a square (see squareDuty) */
 export type Sighting = [number, number, number, number, number, number, number, number];
 
+/** How many generals fight on each side. In a 2 v 1 the pair may be on either. */
+export const MODES = { '1v1': '1 v 1', '2v1': '2 v 1', '2v2': '2 v 2' };
+export type Mode = keyof typeof MODES;
+/** A place in the lobby, and who has taken it. */
+export interface Seat { side: Side; seat: number; who: 'you' | 'human' | 'computer' | 'empty'; nation: Nation | null; ready: boolean }
+/** An army that is about to fight, and what kinds of troops it has, so they can be loaded. */
+export interface Muster { side: Side; seat: number; nation: Nation; types: UnitType[] }
+
 export interface BattleView {
   recruits: Recruit[];
-  men: Sighting[]; // your own men, and the enemies they can see
+  commands: number[]; // the seats on your side whose men you may order: yours, and those of a teammate who has fallen or left
+  men: Sighting[]; // your side's men, and the enemies they can see
   shots: Shot[];
   deaths: number[];
   kills: number[]; // your men who took down an enemy they could see, once for each
@@ -50,6 +59,8 @@ export type ClientMessage =
   | { type: 'chooseWeather'; forecast: Forecast }
   | { type: 'chooseNight'; night: boolean }
   | { type: 'chooseTesting'; testing: boolean }
+  | { type: 'chooseMode'; mode: Mode }
+  | { type: 'takeSeat'; side: Side; seat: number }
   | { type: 'chooseNation'; nation: Nation }
   | { type: 'chooseRole'; role: 'attack' | 'defend' } // on maps with a city to storm
   | { type: 'unready' }
@@ -61,8 +72,11 @@ export type ClientMessage =
   | { type: 'rematch' };
 
 export type ServerMessage =
-  | { type: 'lobby'; side: Side; ready: boolean; nation: Nation; taken: Nation | null; opponent: 'none' | 'human' | 'computer'; opponentNation: Nation | null; difficulty: Difficulty | null; map: MapId; forecast: Forecast; night: boolean; testing: boolean; host: boolean }
-  | { type: 'start'; side: Side; nations: Record<Side, Nation>; map: MapId; mapSeed: number; night: boolean }
+  | {
+    type: 'lobby'; side: Side; ready: boolean; nation: Nation; taken: Nation[]; mode: Mode; seats: Seat[]; slots: number; reserveSlots: number;
+    difficulty: Difficulty | null; map: MapId; forecast: Forecast; night: boolean; testing: boolean; host: boolean; locked: boolean; // `locked` once someone is ready
+  }
+  | { type: 'start'; side: Side; seat: number; armies: Muster[]; map: MapId; mapSeed: number; night: boolean }
   | { type: 'state'; view: BattleView }
   | { type: 'error'; message: string; fatal: boolean };
 

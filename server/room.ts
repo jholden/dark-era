@@ -2,9 +2,9 @@ import type { WebSocket } from 'ws';
 import { DIFFICULTIES, commandArmy, pickArmy, pickReserves, thinksNow, type Difficulty } from '../src/ai';
 import { FORMATIONS } from '../src/formation';
 import { MAPS, MAP_IDS, type MapId } from '../src/battlefields';
-import { NATIONS, POSES, poseOf, type BattleView, type ClientMessage, type Nation, type ServerMessage } from '../src/protocol';
+import { MODES, NATIONS, POSES, poseOf, type BattleView, type ClientMessage, type Mode, type Muster, type Nation, type Seat, type ServerMessage } from '../src/protocol';
 import {
-  LEADER_HP, PLAIN_ORDERS, TICK, areValidReserves, armyMorale, hasEnoughFlags, giveOrder, createBattle, finish, surrender, isRouting, isValidLoadout, otherSide, squareDuty, step, stormNow,
+  LEADER_HP, PAIR_SLOTS, PLAIN_ORDERS, RESERVE_SLOTS, SLOTS, TEST_PAIR_SLOTS, TEST_SLOTS, TICK, commandedBy, leaveArmy, areValidReserves, armyMorale, hasEnoughFlags, giveOrder, createBattle, finish, surrender, isRouting, isValidLoadout, otherSide, squareDuty, step, stormNow,
   type Battle, type Command, type Events, type Loadout, type Side,
 } from '../src/sim';
 import { FORECASTS, forecastWeather, type Forecast } from '../src/weather';
@@ -15,30 +15,61 @@ const QUIET: Events = { shots: [], deaths: [], clashes: [], flags: [], marks: []
 interface Player {
   socket: WebSocket | null; // null for the computer
   side: Side;
+  seat: number; // 0, or 1 for the second general of a pair
   nation: Nation; // his from the moment he picks it, so nobody else can
-  choice: { nation: Nation; loadout: Loadout; reserves: Loadout } | null; // null until ready
+  choice: { loadout: Loadout; reserves: Loadout } | null; // null until ready
   introduced: Set<number>; // men this player has been told about
 }
 
 export class Room {
-  private players: Player[] = [];
+  private players: Player[] = []; // the first one is the host
   private battle: Battle | null = null;
   private timer: NodeJS.Timeout | undefined;
   private loading = new Set<Player>(); // who the battle still waits for
   private ticks = 0;
+  private mode: Mode = '1v1';
+  private pair: Side = 'west'; // where the two of a 2 v 1 are
   private map: MapId = 'forest';
   private forecast: Forecast = 'surprise';
   private night = false;
-  private testing = false; // armies of 13 legions
-  private difficulty: Difficulty = 'medium'; // of the computer, if one is playing
+  private testing = false; // larger armies
+  private difficulty: Difficulty = 'medium'; // of the computers, if any are playing
 
   get isEmpty() { return !this.players.some((p) => p.socket); }
 
-  join(socket: WebSocket): boolean {
-    if (this.players.length >= 2 || this.battle) return false;
-    const side = this.players[0] ? otherSide(this.players[0].side) : 'west';
-    const player: Player = { socket, side, nation: this.players[0]?.nation === 'france' ? 'britain' : 'france', choice: null, introduced: new Set() };
+  // --- Seats
+
+  private generalsOn(side: Side) { return this.mode === '2v2' || (this.mode === '2v1' && side === this.pair) ? 2 : 1; }
+  /** Every place on the field, one side after the other. */
+  private places(): { side: Side; seat: number }[] {
+    return (['west', 'east'] as const).flatMap((side) => Array.from({ length: this.generalsOn(side) }, (_, seat) => ({ side, seat })));
+  }
+  private at({ side, seat }: { side: Side; seat: number }) { return this.players.find((p) => p.side === side && p.seat === seat); }
+  /** A free place, first against the others, or one that a computer can give up. */
+  private freePlace() {
+    const count = (side: Side) => this.players.filter((p) => p.side === side && p.socket).length;
+    const open = this.places().filter((place) => !this.at(place)?.socket).sort((a, b) => count(a.side) - count(b.side));
+    return open.find((place) => !this.at(place)) ?? open[0];
+  }
+  private freeNation(): Nation {
+    const free = (Object.keys(NATIONS) as Nation[]).filter((nation) => !this.players.some((p) => p.nation === nation));
+    return free[Math.floor(Math.random() * free.length)];
+  }
+  private sit(place: { side: Side; seat: number }, socket: WebSocket | null, nation: Nation): Player {
+    this.players = this.players.filter((p) => p !== this.at(place)); // a computer makes room
+    const player: Player = { ...place, socket, nation, choice: null, introduced: new Set() };
     this.players.push(player);
+    return player;
+  }
+  private slotsOf({ side }: Player) { return this.generalsOn(side) === 2 ? (this.testing ? TEST_PAIR_SLOTS : PAIR_SLOTS) : this.testing ? TEST_SLOTS : SLOTS; }
+  /** One against two gets as many reinforcements as they do together. */
+  private reservesOf({ side }: Player) { return this.generalsOn(otherSide(side)) > this.generalsOn(side) ? RESERVE_SLOTS * 2 : RESERVE_SLOTS; }
+  private partnerOf(player: Player) { return this.players.find((p) => p !== player && p.side === player.side); }
+
+  join(socket: WebSocket): boolean {
+    const place = this.freePlace();
+    if (!place || this.battle) return false;
+    const player = this.sit(place, socket, this.players.some((p) => p.nation === 'france') ? this.freeNation() : 'france');
     socket.on('message', (raw) => {
       const message = parse(raw.toString());
       if (message) this.handle(player, message);
@@ -51,7 +82,12 @@ export class Room {
     const leaver = this.players.find((p) => p.socket === socket);
     if (!leaver) return;
     this.players = this.players.filter((p) => p !== leaver);
+    if (this.isEmpty) { clearInterval(this.timer); return; } // only computers are left, and nobody is watching
     if (this.battle && !this.battle.winner) {
+      if (!this.battle.surrender && leaveArmy(this.battle, leaver.side, leaver.seat)) { // his teammate fights on
+        if (this.loading.delete(leaver) && !this.loading.size) this.begin();
+        return;
+      }
       const { surrender: given } = this.battle; // an army that has already surrendered stays beaten
       finish(this.battle, otherSide(given?.side ?? leaver.side), given?.reason ?? 'The enemy commander left the field.');
       this.endBattle(QUIET);
@@ -62,9 +98,8 @@ export class Room {
 
   private handle(player: Player, message: ClientMessage) {
     if (message.type === 'command') {
-      if (this.battle && Array.isArray(message.ids) && isValidCommand(message.command)) {
-        giveOrder(this.battle, player.side, message.ids, message.command);
-      }
+      const seats = this.battle && commandedBy(this.battle, player.side, player.seat);
+      if (seats?.length && Array.isArray(message.ids) && isValidCommand(message.command)) giveOrder(this.battle!, player.side, message.ids, message.command, seats);
       return;
     }
     if (message.type === 'loaded') {
@@ -72,8 +107,9 @@ export class Room {
       return;
     }
     if (message.type === 'surrender') {
-      if (!this.battle || this.battle.winner) return;
-      surrender(this.battle, player.side, `${NATIONS[player.choice!.nation].name} has surrendered.`);
+      if (!this.battle || this.battle.winner || !commandedBy(this.battle, player.side, player.seat).length) return;
+      if (leaveArmy(this.battle, player.side, player.seat)) return; // his teammate takes over
+      surrender(this.battle, player.side, `${NATIONS[player.nation].name} has surrendered.`);
       if (this.battle.winner) this.endBattle(QUIET);
       return;
     }
@@ -87,75 +123,84 @@ export class Room {
     if (this.battle) return;
 
     if (message.type === 'addComputer') {
-      const opponent = this.opponentOf(player);
-      if (opponent?.socket || player.choice || !DIFFICULTIES.includes(message.difficulty)) return;
+      if (player.choice || !DIFFICULTIES.includes(message.difficulty)) return;
       this.difficulty = message.difficulty; // choosing again changes it
-      if (!opponent) this.players.push({ socket: null, side: otherSide(player.side), nation: pickEnemy(player.nation), choice: null, introduced: new Set() });
-      this.sendLobby();
+      for (const place of this.places()) if (!this.at(place)) this.sit(place, null, this.freeNation());
     } else if (message.type === 'chooseMap') {
       if (!this.mayChooseField(player) || !MAP_IDS.includes(message.map)) return;
       this.map = message.map;
-      this.sendLobby();
+    } else if (message.type === 'chooseMode') {
+      if (!this.mayChooseField(player) || !Object.hasOwn(MODES, message.mode)) return;
+      const humans = this.players.filter((p) => p.socket), before = this.mode, computers = this.players.length > humans.length;
+      this.mode = message.mode;
+      if (humans.length > this.places().length) { this.mode = before; return; }
+      // Everyone who can keeps his place, and the others find a new one.
+      this.pair = player.side;
+      const kept = humans.filter((p) => this.places().some((place) => place.side === p.side && place.seat === p.seat));
+      this.players = kept;
+      for (const p of humans) if (!kept.includes(p)) { Object.assign(p, this.freePlace()); this.players.push(p); }
+      this.players.sort((a, b) => humans.indexOf(a) - humans.indexOf(b)); // the host stays the host
+      if (computers) for (const place of this.places()) if (!this.at(place)) this.sit(place, null, this.freeNation());
+    } else if (message.type === 'takeSeat') {
+      const place = this.places().find(({ side, seat }) => side === message.side && seat === message.seat), there = place && this.at(place);
+      if (!place || player.choice || there?.socket) return;
+      if (there) { there.side = player.side; there.seat = player.seat; } // they swap
+      player.side = place.side;
+      player.seat = place.seat;
     } else if (message.type === 'chooseNation') {
       if (player.choice || !Object.hasOwn(NATIONS, message.nation)) return;
-      const opponent = this.opponentOf(player);
-      if (!opponent?.socket || opponent.nation !== message.nation) player.nation = message.nation;
-      this.sendLobby(); // also puts a refused pick back
+      const other = this.players.find((p) => p !== player && p.nation === message.nation);
+      if (!other?.socket) {
+        player.nation = message.nation;
+        if (other) other.nation = this.freeNation(); // a computer picks another
+      } // the lobby also puts a refused pick back
     } else if (message.type === 'chooseRole') {
       const uneven = this.map === 'random' ? undefined : MAPS[this.map].uneven;
       if (!this.mayChooseField(player) || !uneven || (player.side === uneven.defender) === (message.role === 'defend')) return;
       for (const p of this.players) p.side = otherSide(p.side);
-      this.sendLobby();
+      this.pair = otherSide(this.pair);
     } else if (message.type === 'unready') {
       player.choice = null;
-      this.sendLobby();
     } else if (message.type === 'chooseWeather') {
       if (!this.mayChooseField(player) || !FORECASTS.includes(message.forecast)) return;
       this.forecast = message.forecast;
-      this.sendLobby();
     } else if (message.type === 'chooseNight') {
       if (!this.mayChooseField(player)) return;
       this.night = message.night === true;
-      this.sendLobby();
     } else if (message.type === 'chooseTesting') {
       if (!this.mayChooseField(player)) return;
       this.testing = message.testing === true;
-      this.sendLobby();
     } else if (message.type === 'ready') {
-      if (!Object.hasOwn(NATIONS, message.nation) || !isValidLoadout(message.loadout, this.testing) || !areValidReserves(message.reserves) || !hasEnoughFlags([...message.loadout, ...message.reserves])) {
+      if (!Object.hasOwn(NATIONS, message.nation) || !isValidLoadout(message.loadout, this.slotsOf(player)) || !areValidReserves(message.reserves, this.reservesOf(player)) || !hasEnoughFlags([...message.loadout, ...message.reserves])) {
         return send(player, { type: 'error', message: 'That army is not allowed.', fatal: false });
       }
-      if (this.opponentOf(player)?.socket && this.opponentOf(player)!.nation === message.nation) {
-        return send(player, { type: 'error', message: 'Your opponent already chose that nation.', fatal: false });
+      if (this.players.some((p) => p !== player && p.nation === message.nation)) {
+        return send(player, { type: 'error', message: 'Someone already chose that nation.', fatal: false });
       }
       player.nation = message.nation;
-      player.choice = { nation: message.nation, loadout: message.loadout, reserves: message.reserves };
-      const opponent = this.opponentOf(player);
-      if (opponent && !opponent.socket) {
-        opponent.choice = {
-          nation: pickEnemy(message.nation),
-          loadout: pickArmy(this.difficulty, this.testing), reserves: pickReserves(this.difficulty),
-        };
-      }
-      this.sendLobby();
-      this.startIfReady();
-    }
+      player.choice = { loadout: message.loadout, reserves: message.reserves };
+    } else return;
+    this.sendLobby();
+    if (message.type === 'ready') this.startIfReady();
   }
 
   /** The host picks the map and the weather, until someone has chosen an army for them. */
   private mayChooseField(player: Player) { return player === this.players[0] && !this.players.some((p) => p.choice); }
 
   private startIfReady() {
-    const west = this.players.find((p) => p.side === 'west')?.choice;
-    const east = this.players.find((p) => p.side === 'east')?.choice;
-    if (!west || !east) return;
+    if (this.players.length < this.places().length || this.players.some((p) => p.socket && !p.choice)) return;
+    for (const p of this.players) p.choice ??= { loadout: pickArmy(this.difficulty, this.slotsOf(p)), reserves: pickReserves(this.difficulty, this.reservesOf(p)) };
     const seed = Math.floor(Math.random() * 2 ** 31), mapSeed = Math.floor(Math.random() * 2 ** 31);
-    this.battle = createBattle({ west: west.loadout, east: east.loadout }, seed, this.map, { west: west.reserves, east: east.reserves }, mapSeed);
+    const of = (part: 'loadout' | 'reserves') => {
+      const on = (side: Side) => this.players.filter((p) => p.side === side).sort((a, b) => a.seat - b.seat).map((p) => p.choice![part]);
+      return { west: on('west'), east: on('east') };
+    };
+    this.battle = createBattle(of('loadout'), seed, this.map, of('reserves'), mapSeed);
     this.battle.night = this.night;
     this.battle.weather = forecastWeather(this.forecast, Math.random);
     for (const p of this.players) p.introduced.clear();
-    const nations = { west: west.nation, east: east.nation };
-    for (const p of this.players) send(p, { type: 'start', side: p.side, nations, map: this.map, mapSeed, night: this.night });
+    const armies = this.players.map(({ side, seat, nation, choice }): Muster => ({ side, seat, nation, types: [...new Set([...choice!.loadout, ...choice!.reserves].filter((slot) => slot !== null))] }));
+    for (const p of this.players) send(p, { type: 'start', side: p.side, seat: p.seat, armies, map: this.map, mapSeed, night: this.night });
     this.loading = new Set(this.players.filter((p) => p.socket));
     this.timer = setTimeout(() => this.begin(), PATIENCE * 1000);
   }
@@ -167,7 +212,7 @@ export class Room {
 
   private tick() {
     if (this.battle!.countdown === 0 && thinksNow(this.difficulty, this.ticks++, TICK)) {
-      for (const p of this.players) if (!p.socket) commandArmy(this.battle!, p.side, this.difficulty);
+      for (const p of this.players) if (!p.socket) commandArmy(this.battle!, p.side, this.difficulty, p.seat, !!this.partnerOf(p)?.socket);
     }
     const events = step(this.battle!, TICK);
     if (this.battle!.winner) this.endBattle(events);
@@ -185,27 +230,24 @@ export class Room {
   }
 
   private sendLobby() {
+    const locked = this.players.some((p) => p.choice);
     for (const p of this.players) {
-      const opponent = this.opponentOf(p);
+      const seats = this.places().map((place): Seat => {
+        const there = this.at(place);
+        return { ...place, who: !there ? 'empty' : there === p ? 'you' : there.socket ? 'human' : 'computer', nation: there?.nation ?? null, ready: !!there && (!there.socket || there.choice !== null) };
+      });
       send(p, {
-        type: 'lobby', side: p.side, ready: p.choice !== null, nation: p.nation, taken: opponent?.socket ? opponent.nation : null,
-        opponent: !opponent ? 'none' : opponent.socket ? 'human' : 'computer', opponentNation: opponent?.choice?.nation ?? null,
-        difficulty: opponent && !opponent.socket ? this.difficulty : null, map: this.map, forecast: this.forecast, night: this.night, testing: this.testing, host: p === this.players[0],
+        type: 'lobby', side: p.side, ready: p.choice !== null, nation: p.nation, taken: this.players.filter((other) => other !== p && other.socket).map((other) => other.nation),
+        mode: this.mode, seats, slots: this.slotsOf(p), reserveSlots: this.reservesOf(p), difficulty: this.players.some((other) => !other.socket) ? this.difficulty : null,
+        map: this.map, forecast: this.forecast, night: this.night, testing: this.testing, host: p === this.players[0], locked,
       });
     }
   }
-
-  private opponentOf(player: Player) { return this.players.find((p) => p !== player); }
 }
 
 function send(player: Player, message: ServerMessage) {
   const { socket } = player;
   if (socket && socket.readyState === socket.OPEN) socket.send(JSON.stringify(message));
-}
-
-function pickEnemy(mine: Nation): Nation {
-  const others = (Object.keys(NATIONS) as Nation[]).filter((n) => n !== mine);
-  return others[Math.floor(Math.random() * others.length)];
 }
 
 function parse(raw: string): ClientMessage | null {
@@ -223,9 +265,10 @@ function viewFor(battle: Battle, player: Player, events: Events): BattleView {
   const recruits = visible.filter((s) => !player.introduced.has(s.id));
   for (const s of recruits) player.introduced.add(s.id);
   const ids = new Set(visible.map((s) => s.id)), own = new Set(visible.filter((s) => s.side === player.side).map((s) => s.id));
-  const round = (n: number) => Math.round(n * 100) / 100;
+  const round = (n: number) => Math.round(n * 100) / 100, commands = commandedBy(battle, player.side, player.seat);
   return {
-    recruits: recruits.map(({ id, side, type, role, regiment, banner, height }) => ({ id, side, type, role, regiment, banner, height: round(height) })),
+    recruits: recruits.map(({ id, side, type, role, regiment, seat, banner, height }) => ({ id, side, type, role, regiment, seat, banner, height: round(height) })),
+    commands,
     men: visible.map((s) => [
       s.id, round(s.x), round(s.z), round(s.heading + s.glance), POSES.indexOf(poseOf(s)), isRouting(battle, s) ? 1 : 0, s.atWill ? 1 : 0, squareDuty(s),
     ]),
@@ -234,15 +277,15 @@ function viewFor(battle: Battle, player: Player, events: Events): BattleView {
     deaths: events.deaths.filter((id) => player.introduced.has(id)),
     kills: events.kills.filter(({ by, of }) => own.has(by) && player.introduced.has(of)).map(({ by }) => by),
     blasts: events.blasts,
-    crews: visible.filter((s) => events.crews.includes(s.id)).map(({ id, side, type, role, regiment, banner, height }) => ({ id, side, type, role, regiment, banner, height })),
+    crews: visible.filter((s) => events.crews.includes(s.id)).map(({ id, side, type, role, regiment, seat, banner, height }) => ({ id, side, type, role, regiment, seat, banner, height })),
     parries: events.parries.filter((id) => ids.has(id)),
     clashes: events.clashes.slice(0, 6),
     flags: events.flags.filter(({ by }) => player.introduced.has(by)),
     marks: events.marks,
-    countdown: battle.countdown, time: battle.time, storm: Math.round(stormNow(battle) * 100) / 100, health: Math.max(0, battle.leaders[player.side]!.hp) / LEADER_HP,
+    countdown: battle.countdown, time: battle.time, storm: Math.round(stormNow(battle) * 100) / 100, health: Math.max(0, battle.leaders[player.side][player.seat].hp) / LEADER_HP,
     surrendered: battle.surrender?.side ?? null, wind: round(battle.wind.bearing), truce: { left: Math.max(0, battle.truce.until - battle.time), offer: !battle.truce.offer ? null : battle.truce.offer.side === player.side ? 'yours' : 'theirs', ready: battle.time >= battle.truce.next },
     morale: armyMorale(battle, player.side),
-    legions: [...battle.regiments.values()].filter((r) => r.side === player.side && r.type !== 'general').map((r) => [r.id, Math.round(Math.max(0, r.morale))]), reserves: battle.reserves[player.side].length, casualties: { yours: battle.casualties[player.side], theirs: battle.winner ? battle.casualties[otherSide(player.side)] : null }, winner: battle.winner, reason: battle.reason,
+    legions: [...battle.regiments.values()].filter((r) => r.side === player.side && commands.includes(r.seat) && r.type !== 'general').map((r) => [r.id, Math.round(Math.max(0, r.morale))]), reserves: battle.reserves[player.side].filter(({ seat }) => commands.includes(seat)).length, casualties: { yours: battle.casualties[player.side], theirs: battle.winner ? battle.casualties[otherSide(player.side)] : null }, winner: battle.winner, reason: battle.reason,
   };
 }
 

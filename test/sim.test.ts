@@ -35,14 +35,14 @@ describe('armies', () => {
     expect(isValidLoadout(null)).toBe(false);
     // The testing setting has 13 slots, but no two legions may carry the same flag.
     const many = (...types: string[]) => Array.from({ length: 13 }, (_, i) => types[i % types.length]) as Loadout;
-    expect(isValidLoadout(many('artillery', 'sabers'), true)).toBe(true);
+    expect(isValidLoadout(many('artillery', 'sabers'), 13)).toBe(true);
     expect(isValidLoadout(many('infantry', 'sabers'))).toBe(false);
     expect(hasEnoughFlags(many('artillery', 'sabers'))).toBe(true);
     expect(hasEnoughFlags(many('infantry', 'artillery'))).toBe(false);
   });
   it('starts each army with a general, his guards, and one flag to a regiment', () => {
     for (const map of MAP_IDS) for (const type of ['infantry', 'lancers'] as const) {
-      const battle = createBattle({ west: Array(8).fill(type), east: slots('artillery', 'artillery', 'sabers') as never }, 3, map);
+      const battle = createBattle({ west: [Array(8).fill(type)], east: [slots('artillery', 'artillery', 'sabers')] as never }, 3, map);
       expect(battle.regiments.size).toBe(13);
       for (const id of battle.regiments.keys()) expect(battle.soldiers.filter((s) => s.regiment === id && s.role === 'flag')).toHaveLength(1);
       for (const side of ['west', 'east'] as const) {
@@ -50,14 +50,14 @@ describe('armies', () => {
         expect(battle.soldiers.filter((s) => s.side === side && s.role === 'guard')).toHaveLength(8);
       }
       expect(new Set(battle.soldiers.map((s) => s.id)).size).toBe(battle.soldiers.length);
-      expect(battle.leaders.west!.x * battle.leaders.east!.x).toBeLessThan(0);
+      expect(battle.leaders.west[0].x * battle.leaders.east[0].x).toBeLessThan(0);
       if (battle.ground.spec.uneven) continue; // there each side has a place of its own
-      for (const leader of Object.values(battle.leaders)) expect(battle.ground.inWoods(leader)).toBe(true);
-      expect(battle.leaders.west!.z * battle.leaders.east!.z).toBeLessThan(0);
+      for (const leader of Object.values(battle.leaders).flat()) expect(battle.ground.inWoods(leader)).toBe(true);
+      expect(battle.leaders.west[0].z * battle.leaders.east[0].z).toBeLessThan(0);
     }
   });
   it('waits for the countdown before anyone moves', () => {
-    const battle = createBattle({ west: slots('infantry') as never, east: slots('infantry') as never });
+    const battle = createBattle({ west: [slots('infantry')] as never, east: [slots('infantry')] as never });
     const [man] = battle.soldiers;
     const x = man.x;
     order(battle, 'west', [man], { kind: 'move', x: 0, z: 0 });
@@ -264,7 +264,7 @@ describe('charging', () => {
 describe('the general', () => {
   function duel() {
     const { battle, men } = setup(['west', 'general', -20, 0], ['east', 'general', 20, 0], ['west', 'sabers', -30, 0]);
-    battle.leaders = { west: men[0][0], east: men[1][0] };
+    battle.leaders = { west: [men[0][0]], east: [men[1][0]] };
     return { battle, men, leader: men[0][0], guards: men[0].filter((s) => s.role === 'guard') };
   }
   it('is followed by his bodyguard', () => {

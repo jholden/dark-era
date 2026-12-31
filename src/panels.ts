@@ -39,15 +39,15 @@ export class WarMap {
   }
   private place(x: number, z: number): [number, number] { return [(x / MAP.halfWidth / 2 + 0.5) * this.canvas.width, (z / MAP.halfDepth / 2 + 0.5) * this.canvas.height]; }
 
-  draw(men: Figure[], side: Side, selected: Set<number>, view: Point[]) {
+  draw(men: Figure[], side: Side, seat: number, selected: Set<number>, view: Point[]) {
     const { pen } = this;
     if (!this.chart) return;
     pen.drawImage(this.chart, 0, 0);
     let you: Figure | undefined;
     for (const f of men) {
       const own = f.recruit.side === side, size = f.recruit.role === 'gun' ? 8 : isMounted(f.recruit.type) ? 7 : 5, [x, y] = this.place(f.x, f.z);
-      if (own && f.recruit.role === 'leader') you = f;
-      pen.fillStyle = own ? (selected.has(f.recruit.id) ? '#fff6d8' : f.routing ? '#8b93a0' : '#1d3f7d') : '#a11d1a';
+      if (own && f.recruit.role === 'leader' && f.recruit.seat === seat) you = f;
+      pen.fillStyle = own ? (selected.has(f.recruit.id) ? '#fff6d8' : f.routing ? '#8b93a0' : f.recruit.seat === seat ? '#1d3f7d' : '#4d8fcf') : '#a11d1a';
       pen.fillRect(x - size / 2, y - size / 2, size, size);
     }
     if (you) {
@@ -79,13 +79,13 @@ export class LegionCards {
   clear() { this.cards.clear(); this.box.replaceChildren(); }
 
   /** `morale` is from 0 to 100 for each regiment. */
-  show(men: Figure[], selected: Set<number>, morale: Map<number, number>, pictures: Record<SlotType, string>, names: Record<SlotType, { name: string }>) {
+  show(men: Figure[], selected: Set<number>, morale: Map<number, number>, picture: (man: Figure) => string, names: Record<SlotType, { name: string }>) {
     const legions = new Map<number, Figure[]>();
     for (const f of men) if (f.recruit.type !== 'general') legions.set(f.recruit.regiment, [...(legions.get(f.recruit.regiment) ?? []), f]);
     for (const [id, own] of legions) if (!this.cards.has(id)) {
       const type = own[0].recruit.type as SlotType, button = Object.assign(document.createElement('button'), { type: 'button', className: 'legion', title: `${names[type].name}. Click to select, double-click to go there` });
       button.innerHTML = '<em></em><b></b><i class="men"><u></u></i><i class="morale"><u></u></i>';
-      button.style.backgroundImage = pictures[type];
+      button.style.backgroundImage = picture(own[0]);
       button.onclick = (event) => { this.pick(id, event.shiftKey); button.blur(); };
       button.ondblclick = () => this.visit(id);
       this.box.append(button);
