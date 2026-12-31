@@ -616,6 +616,7 @@ const ACTIONS: { action: Action; key: string; label: string; hint: string }[] = 
   { action: 'column', key: 'C', label: 'Column', hint: 'Marches faster, but few can fire and cannon hurt more' },
   { action: 'square', key: 'Z', label: 'Square', hint: 'Stops cavalry. Slow to move' },
   { action: 'skirmish', key: 'K', label: 'Skirmish', hint: 'Spread out: much harder to shoot, but cavalry cuts them down' },
+  { action: 'face', key: 'N', label: 'Face enemy', hint: 'Turn toward the nearest enemy you can see, in the same formation' },
   { action: 'stop', key: 'X', label: 'Stop', hint: 'Halt and shoulder arms' },
   { action: 'general', key: 'Space', label: 'You', hint: 'Find and select yourself' },
 ];
@@ -652,11 +653,11 @@ function perform(action: Action) {
   if (!selected.size) return;
   if (isFormation(action)) orderSelected({ kind: 'form', formation: action });
   else if (action === 'atWill') orderSelected({ kind: 'atWill', on: !allAtWill(chosen().filter(armed)) });
-  else if (action === 'stop' || action === 'ready' || action === 'aim' || action === 'fire' || action === 'reload' || action === 'charge') orderSelected({ kind: action });
+  else if (action === 'stop' || action === 'face' || action === 'ready' || action === 'aim' || action === 'fire' || action === 'reload' || action === 'charge') orderSelected({ kind: action });
   // The men's own guns answer the rest of the drill.
   const canCharge = () => field.seesEnemies(side) && chosen().some((f) => !isBattery(f.recruit.type) && f.recruit.type !== 'band');
   if (action === 'fire' || (action === 'charge' && canCharge())) field.sound.order(action, ownNation());
-  else if (isFormation(action) || action === 'stop') field.sound.order('roll', ownNation());
+  else if (isFormation(action) || action === 'stop' || action === 'face') field.sound.order('roll', ownNation());
 }
 
 /** Lists who is selected and lights up the next step of the drill. */

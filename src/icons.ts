@@ -12,6 +12,7 @@ export const ICONS: Record<string, string> = {
   column: icon(men([[9, 5], [15, 5], [9, 10], [15, 10], [9, 15], [15, 15], [9, 20], [15, 20]])),
   square: icon(men([[5, 5], [12, 5], [19, 5], [5, 12], [19, 12], [5, 19], [12, 19], [19, 19]])),
   skirmish: icon(men([[3, 8], [12, 8], [21, 8], [7.5, 16], [16.5, 16]])),
+  face: icon('<path d="M5 21V13a6 6 0 0 1 6-6h9M16 3l4 4-4 4M2 21h6"/>'),
   stop: icon('<path d="M8 3h8l5 5v8l-5 5H8l-5-5V8zM8 12h8"/>'),
   general: icon('<path d="M2 15c3-7 7-9 10-9s7 2 10 9c-6-3-14-3-20 0zM12 6v5M6 18h12"/>'),
   reinforce: icon('<path d="M5 21V3h11l-2 4 2 4H5M18 14v7M14.5 17.5h7"/>'),

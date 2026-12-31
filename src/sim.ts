@@ -63,7 +63,7 @@ export interface Soldier extends Point {
 export interface Regiment { id: number; side: Side; seat: number; type: UnitType; size: number; morale: number; routing: boolean; calmFor: number; lostFlag: boolean; steady: boolean }
 
 /** Orders that carry no details. */
-export const PLAIN_ORDERS = ['stop', 'ready', 'aim', 'fire', 'reload', 'charge', 'reinforce', 'truce', 'refuse'] as const; // `truce` offers one, or accepts the enemy's
+export const PLAIN_ORDERS = ['stop', 'face', 'ready', 'aim', 'fire', 'reload', 'charge', 'reinforce', 'truce', 'refuse'] as const; // `truce` offers one, or accepts the enemy's
 export type Command =
   | { kind: 'move'; x: number; z: number }
   | { kind: 'attack'; regiment: number }
@@ -411,6 +411,8 @@ export function command(battle: Battle, side: Side, ids: number[], order: Comman
     chargeNearest(battle, side, attackers);
   } else if (order.kind === 'stop') {
     release(men);
+  } else if (order.kind === 'face') {
+    faceEnemy(battle, side, men);
   } else if (order.kind === 'atWill') {
     for (const s of men) if (hasGun(s)) s.atWill = order.on;
   } else if (order.kind !== 'truce' && order.kind !== 'refuse') {
@@ -563,9 +565,21 @@ function bombard(battle: Battle, men: Soldier[], at: Point) {
   }
 }
 
+/** Every legion turns where it stands toward the enemy nearest to it, in the formation it already has. */
+function faceEnemy(battle: Battle, side: Side, men: Soldier[]) {
+  for (const group of byRegiment(men)) {
+    const at = middle(group), enemy = nearestSeen(battle, side, at), willing = group.map((s) => s.atWill);
+    if (!enemy || holdsSquare(group[0])) continue; // a square faces every way already
+    release(group);
+    arrange(group, at, headingTo(at, enemy), group[0].formation);
+    group.forEach((s, i) => { s.atWill = willing[i]; });
+  }
+}
+
+const FACES_WITHIN = 45; // men who march to a spot this near an enemy they can see end up facing him, whichever way they came
 function march(battle: Battle, men: Soldier[], to: Point) {
-  const from = middle(men);
-  const turned = distance(from, to) > 3;
+  const from = middle(men), enemy = nearestSeen(battle, men[0].side, to);
+  const turned = distance(from, to) > 3, front = enemy && distance(enemy, to) < FACES_WITHIN && distance(enemy, to) > 1 ? headingTo(to, enemy) : turned ? headingTo(from, to) : null;
   const inLine = men.filter((s) => s.formation === 'line');
   const others = men.filter((s) => s.formation !== 'line');
   release(men);
@@ -576,12 +590,12 @@ function march(battle: Battle, men: Soldier[], to: Point) {
       // Defenders man the wall: they line up along the bank behind it, looking out.
       formLine(inLine, target, ground.onWall(target, 2).heading);
       for (const s of inLine) if (s.goal && ground.toRampart(s.goal) < WALL_POST + 6) s.goal = ground.onWall(s.goal, s.role === 'gun' ? 3 : 1.75 + (s.role === 'flag' ? 3 : s.rank * 1.1));
-    } else formLine(inLine, target, turned ? headingTo(from, to) : averageHeading(inLine));
+    } else formLine(inLine, target, front ?? averageHeading(inLine));
   }
   for (const group of byRegiment(others)) {
     // Squares and columns keep their places relative to each other.
     const target = clampToMap(offsetFrom(to, middle(group), from));
-    arrange(group, target, turned ? headingTo(from, to) : group[0].heading, group[0].formation);
+    arrange(group, target, front ?? group[0].heading, group[0].formation);
   }
 }
 
