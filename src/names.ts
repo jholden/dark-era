@@ -71,3 +71,26 @@ export function namesFor(seed: number): (man: Recruit, nation: Nation) => Person
     return { name: deck[id % deck.length], town: homeIn(people.towns, randomFrom(seed + id)()) };
   };
 }
+
+const PAINTINGS = [
+  'The Weight of Smoke', 'What the Drums Forgot', 'A Silence Made of Iron', 'The Hour Without Birds', 'Red Is Also a Season', 'Where the Sky Knelt',
+  'All the Clocks at Once', 'An Argument with Thunder', 'The Color of Leaving', 'Ash, Then Morning', 'Hymn for a Broken Line', 'The Long Second',
+  'Every Road Is a River', 'Gravity of Banners', 'Half of the Sun', 'The Earth Remembers Boots', 'Nocturne in Powder and Brass', 'What the Smoke Kept',
+  'A Garden of Bayonets', 'The Last Honest Light', 'Mercy, Unfinished', 'Study in Falling', 'The Quiet After Everything', 'Bells Under Water',
+  'No One Owns the Wind', 'Ten Thousand Heartbeats', 'The Hill That Dreamed', 'Fever of the Horizon', 'A Door in the Fire', 'Beneath the Louder Sky',
+  'Letters Never Sent', 'The Arithmetic of Courage', 'Storm Wearing a Crown', 'Salt and Glory', 'The Patience of Cannons', 'Tomorrow Was Here',
+  'Echo with Horses', 'The Bright Undoing', 'Winter of a Single Day', 'Anatomy of a Roar', 'The Shape of Almost', 'Gold on a Dark Tide',
+  'Where Maps End', 'The Unnamed Color', 'A Prayer in Lead', 'Dust Learning to Fly', 'The Dance of Straight Lines', 'Heaven, Slightly Burned',
+  'Still Life with Thunder', 'The Hunger of Flags', 'One Breath from Legend', 'Velvet and Ruin', 'The Moon Looked Away', 'Composition in Grief and Gold',
+  'Sleepless Kingdom', 'A Tide of Men', 'The Fire Between Words', 'Oblivion in Blue', 'Something Like Dawn', 'The Crown of Nettles',
+  'Requiem for a Straight Line', 'Embers of an Empire', 'The Edge of the Known', 'Sorrow Rides at Noon', 'The Unwritten Mile', 'Vertigo of Victory',
+  'A Theory of Lightning', 'The Silence Won', 'Rust and Resurrection', 'When the Field Exhaled', 'The Hollow Trumpet', 'Infinity, with Muskets',
+  'Shadow of a Larger Sun', 'The Day Kept Falling', 'Ghosts in Good Order', 'The Sound of White', 'Glass Horizon', 'A Cathedral of Smoke',
+  'The Beautiful Mistake',
+];
+let unused: string[] = [];
+/** A title for a painting. None comes back before all the others have been used. */
+export function nameForPainting(): string {
+  if (!unused.length) unused = [...PAINTINGS];
+  return unused.splice(Math.floor(Math.random() * unused.length), 1)[0];
+}

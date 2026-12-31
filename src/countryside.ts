@@ -2,9 +2,9 @@
 import * as THREE from 'three';
 import type { Land } from './cover';
 import type { FogOfWar } from './fog';
-import { type Foliage, RAGGED, SNOW_CAPS, box, groundHeight, inLeaf, leafMass, sway } from './landscape';
+import { type Foliage, RAGGED, SNOW_CAPS, groundHeight, inLeaf, leafMass, sway } from './landscape';
 import { MAP, RIVER, distance, randomFrom, type Ground, type Point, type Prop } from './map';
-import { limb, merge, paint, turned } from './shapes';
+import { box, limb, merge, paint, turned } from './shapes';
 
 /** One thing standing somewhere. `sink` pushes it into the ground. */
 interface Spot extends Point { turn: number; size: number; tall: number; color: THREE.Color; sink?: number }

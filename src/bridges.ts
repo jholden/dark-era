@@ -3,9 +3,8 @@ import * as THREE from 'three';
 import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { Wall } from './battlefields';
 import { RIVER, archAt, distance, type Point } from './map';
-import { limb, paint, type V3 } from './shapes';
+import { box, limb, paint, type V3 } from './shapes';
 
-const box = (at: V3, size: V3, color: number) => paint(new THREE.BoxGeometry(...size).translate(...at), color);
 const shaded = (color: number, random: () => number, spread = 0.4) => new THREE.Color(color).multiplyScalar(1 - spread / 2 + random() * spread).getHex();
 const MORTAR = 0x6f685a, STONE = 0x8f8776, WORN = 0xa29a87, WOOD = 0x6a5238, PLANK = 0x9a7c54, ROPE = 0xb59a6a;
 

@@ -90,6 +90,7 @@ export function turned(profile: [number, number][], color: number, { sides = 16,
   return paint(g.scale(1, 1, depth), color);
 }
 
+export const box = (at: V3, size: V3, color: number) => paint(new THREE.BoxGeometry(...size).translate(...at), color);
 export function ball(at: V3, size: V3, color: number, segments = 10): THREE.BufferGeometry {
   const n = fewer(segments, 4);
   return paint(new THREE.SphereGeometry(1, n + 2, n).scale(...size).translate(...at), color);

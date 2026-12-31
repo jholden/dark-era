@@ -11,7 +11,7 @@ import type { FogOfWar } from './fog';
 import { ACROSS, FORWARD, type Building, type Wall } from './battlefields';
 import { FLOOR_HEIGHT, MAP, RAMPART, RIVER, distance, groundOf, randomFrom, type Ground, type Opening, type Point, type Mark } from './map';
 import { simplified } from './simplify';
-import { hoop, limb, merge, paint, turned, type V3 } from './shapes';
+import { box, hoop, limb, merge, paint, turned, type V3 } from './shapes';
 
 const GRASS_TUFTS = 20000;
 const DESERT_TUFTS = 900;
@@ -579,7 +579,6 @@ function buildRocks(fog: FogOfWar, ground: Ground, land: Land): THREE.InstancedM
   return mesh;
 }
 
-export const box = (at: V3, size: V3, color: number) => paint(new THREE.BoxGeometry(...size).translate(...at), color);
 /** Two sloping sides that meet along the length of the building, and the wall's triangular ends below them. */
 function roof(length: number, half: number, eaves: number, height: number, color: number, ends: number): THREE.BufferGeometry[] {
   const over = 0.45, slope = Math.atan2(height, half), side = Math.hypot(half, height) + over;

@@ -10,9 +10,10 @@ import { ICONS } from './icons';
 import { MAPS, MAP_IDS, RANDOM_MAP, type MapId } from './battlefields';
 import { FORECASTS, type Forecast } from './weather';
 import { WALL_SHELTER } from './map';
-import { namesFor } from './names';
+import { nameForPainting, namesFor } from './names';
 import { paintBattle } from './painting';
-import { portraits, standingGeneral } from './portraits';
+import { openGallery } from './gallery';
+import { portraits } from './portraits';
 import { MODES, NATIONS, type BattleView, type ClientMessage, type Mode, type Muster, type Nation, type Recruit, type ServerMessage } from './protocol';
 import {
   TEST_SLOTS, otherSide, dealFlags, hasEnoughFlags, hasFlagLeft, isBattery, RESERVE_SLOTS, SLOTS, SLOT_TYPES, isMounted, isMusketeer, isValidLoadout, middle, type Command, type Loadout, type Side, type SlotType,
@@ -344,15 +345,16 @@ function returnToLobby() {
   void title.begin();
   goTo('lobby');
 }
+let closeGallery = () => {};
 /** The winner's reward: the best moment of the battle in oil, with the general who won it standing beside. */
 function showGallery(moment: HTMLCanvasElement) {
-  paintBattle(moment, $<HTMLCanvasElement>('painting'));
-  $<HTMLImageElement>('victor').src = standingGeneral(ownNation());
-  $('plaque').querySelector('h2')!.textContent = battleMap === 'random' ? 'A nameless field' : mapInfo(battleMap).name;
-  $('plaque').querySelector('p')!.textContent = `${nations[side].map((n) => NATIONS[n].name).join(' and ')} victorious over ${nations[otherSide(side)].map((n) => NATIONS[n].name).join(' and ')}, after ${$('clock').textContent}`;
+  const painting = document.createElement('canvas'), names = (of: Side) => nations[of].map((n) => NATIONS[n].name).join(' and ');
+  paintBattle(moment, painting);
   $('gallery').hidden = false;
+  closeGallery = openGallery($<HTMLCanvasElement>('room'), painting, ownNation(), nameForPainting(), `${names(side)} victorious over ${names(otherSide(side))}${battleMap === 'random' ? '' : `, ${mapInfo(battleMap).name}`}, after ${$('clock').textContent}`);
 }
 $('leave').onclick = () => {
+  closeGallery();
   $('gallery').hidden = true;
   backToLobby();
 };
