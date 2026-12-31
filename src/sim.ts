@@ -714,12 +714,12 @@ function labor(battle: Battle, s: Soldier, job: Labor, dt: number, events: Event
 }
 
 /** A house gives good cover, but only a few men fit in, and cannons and crowds at the door drive them out. `force` is how many seconds one man would need to break in. */
-const HOUSE = { holds: 12, reach: 26, cover: 0.32, sideways: 1.35, force: 85, sapper: 4, crowd: 1.8, lingers: 0.7, turns: 0.45, ruined: 6, splinters: 0.5, driven: 12 };
-/** The nearest men with muskets go in by the front door, as many as there is room for. Flag bearers and generals stay outside. */
+const HOUSE = { reach: 26, cover: 0.32, sideways: 1.35, force: 85, sapper: 4, crowd: 1.8, lingers: 0.7, turns: 0.45, ruined: 6, splinters: 0.5, driven: 12 };
+/** The nearest men with muskets go in by the front door, one for each window. Flag bearers and generals stay outside. */
 function enterHouse(battle: Battle, side: Side, men: Soldier[], at: Point) {
   const { ground } = battle, house = ground.houseNear(at, HOUSE.reach);
   if (house === null || (battle.houses.get(house)?.hits ?? 0) >= HOUSE.ruined || battle.soldiers.some((s) => s.within === house && s.side !== side)) return;
-  const door = ground.doorOf(ground.buildings[house]), room = HOUSE.holds - battle.soldiers.filter((s) => s.house === house && !men.includes(s)).length;
+  const door = ground.doorOf(ground.buildings[house]), room = ground.openingsOf(ground.buildings[house]).length - battle.soldiers.filter((s) => s.house === house && !men.includes(s)).length;
   const going = men.filter((s) => s.role === 'soldier' && isMusketeer(s.type)).sort((a, b) => distance(a, door) - distance(b, door)).slice(0, Math.max(0, room));
   const staying = going.filter((s) => s.within === house);
   release(going.filter((s) => !staying.includes(s)));

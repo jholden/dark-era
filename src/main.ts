@@ -625,7 +625,7 @@ const ACTIONS: { action: Action; key: string; label: string; hint: string }[] = 
   { action: 'skirmish', key: 'K', label: 'Skirmish', hint: 'Spread out: much harder to shoot, but cavalry cuts them down' },
   { action: 'face', key: 'N', label: 'Face enemy', hint: 'Turn toward the nearest enemy you can see, in the same formation' },
   { action: 'wall', key: 'J', label: 'Man the wall', hint: 'Line up along the nearest low walls and rest muskets on top. Better aim, and good cover' },
-  { action: 'enter', key: 'U', label: 'Enter house', hint: 'Up to 12 men go into the nearest house and shoot from its windows. The flag bearer stays outside. You can also right-click a house' },
+  { action: 'enter', key: 'U', label: 'Enter house', hint: 'Men go into the nearest house, one for each window, and shoot from there. The flag bearer stays outside. You can also right-click a house' },
   { action: 'dig', key: 'O', label: 'Dig in', hint: 'Sappers throw up an earth wall in front of them, facing the enemy, with a ditch before it. It takes a full legion about 20 seconds' },
   { action: 'bridge', key: 'I', label: 'Bridge', hint: 'Sappers lay a narrow bridge over the nearest deep water. It takes a full legion about 30 seconds, and two cannonballs bring it down' },
   { action: 'break', key: 'P', label: 'Break wall', hint: 'Sappers hack a hole in the nearest wall. A city wall takes much longer' },
