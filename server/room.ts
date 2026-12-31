@@ -147,8 +147,8 @@ export class Room {
       if (computers) for (const place of this.places()) if (!this.at(place)) this.sit(place, null, this.freeNation());
     } else if (message.type === 'takeSeat') {
       const place = this.places().find(({ side, seat }) => side === message.side && seat === message.seat), there = place && this.at(place);
-      if (!place || player.choice || there?.socket) return;
-      if (there) { there.side = player.side; there.seat = player.seat; } // they swap
+      if (!place || there === player || player.choice || there?.choice) return; // nobody is moved once he is ready
+      if (there) { there.side = player.side; there.seat = player.seat; } // they swap, whether he is a computer or a friend
       player.side = place.side;
       player.seat = place.seat;
     } else if (message.type === 'chooseNation') {

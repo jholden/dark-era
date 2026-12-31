@@ -351,7 +351,7 @@ $('leave').onclick = () => {
   backToLobby();
 };
 
-/** The places on both sides. A click on a free one, or a computer's, takes it. */
+/** The places on both sides. You move by clicking another one or dragging your name onto it, and trade places with whoever is there. */
 function showSeats(lobby: Extract<ServerMessage, { type: 'lobby' }>) {
   $('teams').replaceChildren(...[lobby.side, otherSide(lobby.side)].map((of) => {
     const team = document.createElement('div');
@@ -359,14 +359,24 @@ function showSeats(lobby: Extract<ServerMessage, { type: 'lobby' }>) {
     for (const { side: on, seat: at, who, nation: flag, ready: isReady } of lobby.seats) if (on === of) {
       const button = Object.assign(document.createElement('button'), { type: 'button', textContent: { you: 'You', human: 'Player', computer: 'Computer', empty: 'Empty' }[who] + (who === 'human' && isReady ? ', ready' : '') });
       if (flag && who !== 'computer') button.prepend(Object.assign(new Image(), { src: flagPicture(flag), alt: '' }));
-      button.disabled = who === 'you' || who === 'human' || ready;
-      button.title = button.disabled ? '' : 'Click to fight here';
+      const fixed = ready || (who === 'human' && isReady), move = () => send({ type: 'takeSeat', side: on, seat: at });
+      button.disabled = fixed;
+      if (who === 'you') {
+        button.draggable = !fixed;
+        button.title = fixed ? '' : 'Drag your name to another place, or click that place';
+      } else {
+        button.title = fixed ? '' : who === 'empty' ? 'Click to move here' : 'Click to trade places';
+        button.onclick = move;
+        if (!fixed) button.ondragover = (event) => { event.preventDefault(); button.classList.add('over'); };
+        button.ondragleave = () => button.classList.remove('over');
+        button.ondrop = (event) => { event.preventDefault(); move(); };
+      }
       button.setAttribute('aria-pressed', String(who === 'you'));
-      button.onclick = () => send({ type: 'takeSeat', side: on, seat: at });
       team.append(button);
     }
     return team;
   }));
+  $('move-hint').hidden = ready;
 }
 function showLobby(lobby: Extract<ServerMessage, { type: 'lobby' }>) {
   ready = lobby.ready;
