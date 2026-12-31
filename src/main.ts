@@ -21,6 +21,7 @@ import { chartPicture } from './chart';
 import { LegionCards, WarMap } from './panels';
 import { joinParty, openParty, readCode, type Line } from './party';
 import { FIRST_MAP, TitleShow } from './title';
+import { showUpdates } from './updates';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -158,6 +159,7 @@ $('back').onclick = () => goTo('menu');
 $('open-settings').onclick = () => goTo('settings');
 $('close-settings').onclick = () => goTo('menu');
 $('quit').onclick = () => window.close();
+showUpdates($<HTMLButtonElement>('update'));
 $('quit').hidden = !navigator.userAgent.includes('Electron'); // a browser tab can't close itself
 
 // --- Settings, kept between games where the browser allows it

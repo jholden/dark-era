@@ -49,7 +49,7 @@ Losing a flag bearer costs his legion a lot of morale, and every other legion a 
 
 ## Release a new version
 
-On GitHub, open Actions, choose "Release" and press "Run workflow". When it is done, the installers for Linux, Mac and Windows are on the Releases page. Installed copies on Linux and Windows fetch the new version the next time they are opened and install it when they are closed. On a Mac the game says that there is a new version and opens the download page.
+On GitHub, open Actions, choose "Release" and press "Run workflow". When it is done, the installers for Linux, Mac and Windows are on the Releases page. Installed copies on Linux and Windows fetch the new version by themselves, and the menu then has a button to restart and update. On a Mac that button opens the download page. This only works while the repository is public.
 
 `npm run package` builds one for the computer you are on, into `release/`.
 

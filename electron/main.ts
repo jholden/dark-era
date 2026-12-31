@@ -3,9 +3,10 @@ import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { networkInterfaces } from 'node:os';
 import { join } from 'node:path';
-import { BrowserWindow, Menu, app, dialog, session, shell } from 'electron';
+import { BrowserWindow, Menu, app, ipcMain, session, shell } from 'electron';
 import { autoUpdater } from 'electron-updater';
 import { createGameServer } from '../server/server';
+import type { UpdateState } from '../src/updates';
 
 const PREFERRED_PORT = 3000;
 
@@ -32,17 +33,28 @@ app.commandLine.appendSwitch('ignore-gpu-blocklist');
 app.commandLine.appendSwitch('force_high_performance_gpu');
 
 const DOWNLOADS = 'https://github.com/jholden/dark-era/releases/latest';
-/** Fetches a new version in the background, and installs it when the game is closed. Without an internet connection nothing happens. */
-function keepUpToDate() {
+/** Fetches new versions in the background, and tells the menu about it. A new one is installed when the player asks for it, or else when he closes the game. */
+function keepUpToDate(window: BrowserWindow, home: string) {
   if (!app.isPackaged) return;
-  // A Mac only lets an app replace itself if it is signed with a paid certificate, so there the player downloads it himself.
-  autoUpdater.autoDownload = process.platform !== 'darwin';
-  if (process.platform === 'darwin') autoUpdater.on('update-available', async ({ version }) => {
-    const { response } = await dialog.showMessageBox({ message: `Dark Era ${version} is out.`, buttons: ['Download', 'Later'], defaultId: 0, cancelId: 1 });
-    if (response === 0) void shell.openExternal(DOWNLOADS);
+  const version = app.getVersion(), mac = process.platform === 'darwin'; // a Mac only lets an app replace itself if it is signed with a paid certificate, so there the player downloads it himself
+  let state: UpdateState = { step: 'checking', version };
+  const isHome = () => window.webContents.getURL().startsWith(home); // a friend's page has no say in this
+  const tell = (next: UpdateState) => { state = next; if (!window.isDestroyed() && isHome()) window.webContents.send('update', state); };
+  const check = () => { tell({ step: 'checking', version }); autoUpdater.checkForUpdates().catch(() => {}); }; // the error handler has already told why
+  autoUpdater.autoDownload = !mac;
+  autoUpdater.on('update-not-available', () => tell({ step: 'latest', version }));
+  autoUpdater.on('update-available', (info) => tell(mac ? { step: 'download', version, next: info.version } : { step: 'downloading', version, percent: 0 }));
+  autoUpdater.on('download-progress', ({ percent }) => tell({ step: 'downloading', version, percent: Math.round(percent) }));
+  autoUpdater.on('update-downloaded', (info) => tell({ step: 'ready', version, next: info.version }));
+  autoUpdater.on('error', (error) => { console.error('No update:', error.message); tell({ step: 'failed', version }); });
+  ipcMain.on('update-watch', () => tell(state));
+  ipcMain.on('update-act', () => {
+    if (!isHome()) return;
+    if (state.step === 'ready') autoUpdater.quitAndInstall();
+    else if (state.step === 'download') void shell.openExternal(DOWNLOADS);
+    else if (state.step === 'latest' || state.step === 'failed') check();
   });
-  autoUpdater.on('error', (error) => console.error('No update:', error.message));
-  autoUpdater.checkForUpdates().catch(() => {}); // the error handler has already told why
+  check();
 }
 
 app.whenReady().then(async () => {
@@ -56,7 +68,7 @@ app.whenReady().then(async () => {
   const window = new BrowserWindow({
     width: 1280, height: 800, minWidth: 900, minHeight: 640, show: false,
     title: 'Dark Era', icon: join(__dirname, '../dist/icon.png'), backgroundColor: '#14181a', autoHideMenuBar: true,
-    webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true, autoplayPolicy: 'no-user-gesture-required' },
+    webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true, preload: join(__dirname, 'preload.cjs'), autoplayPolicy: 'no-user-gesture-required' },
   });
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   window.webContents.on('will-navigate', (event) => {
@@ -81,8 +93,8 @@ app.whenReady().then(async () => {
     const ABORTED = -3;
     if (isMainFrame && code !== ABORTED && !failedUrl.startsWith(home)) void window.loadURL(`${home}?unreachable`);
   });
+  keepUpToDate(window, home);
   await window.loadURL(home);
-  keepUpToDate();
 });
 
 app.on('window-all-closed', () => app.quit());
