@@ -1,5 +1,5 @@
 // A truce is offered in a letter, and the answer is stamped across it.
-import { NATIONS, type Nation } from './protocol';
+import { NAME_LENGTH, NATIONS, type Nation } from './protocol';
 
 export interface Writer { name: string; nation: Nation } // `name` is '' if he gave none
 const TEXTS = [
@@ -25,6 +25,7 @@ export class Letter {
     const part = <K extends keyof HTMLElementTagNameMap>(tag: K, className: string, textContent = '') => Object.assign(document.createElement(tag), { className, textContent });
     const sheet = part('article', `letter${isYours ? ' yours' : ''}`), seal = part('span', 'seal', NATIONS[from.nation].name[0]);
     seal.style.setProperty('--wax', NATIONS[from.nation].color);
+    sheet.classList.toggle('cramped', Math.max(from.name.length, to.name.length) > NAME_LENGTH); // two generals
     sheet.append(part('small', '', `On the field of battle, ${time}`), part('p', 'greeting', `To ${titled(to)},`), part('p', '', TEXTS[this.last]), part('p', 'farewell', 'Your honorable enemy,'), part('p', 'signature', from.name || `General of ${NATIONS[from.nation].name}`), seal);
     if (isYours) sheet.append(part('p', 'waiting', 'Your messenger is on his way…'));
     else {
