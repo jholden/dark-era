@@ -49,23 +49,29 @@ export function stoneBridge(from: Point, to: Point, random: () => number): THREE
   side.lineTo(arch.half, -2.4);
   for (let i = 0; i <= steps; i++) { const d = arch.half * Math.cos((Math.PI * i) / steps); side.lineTo(d, under(d)); }
   side.lineTo(-arch.half, -2.4);
-  parts.push(paint(new THREE.ExtrudeGeometry(side, { depth: half * 2 - 0.1, bevelEnabled: false }).translate(0, 0, -half + 0.05).rotateY(-Math.PI / 2), MORTAR));
+  parts.push(paint(new THREE.ExtrudeGeometry(side, { depth: half * 2 + 0.12, bevelEnabled: false }).translate(0, 0, -half - 0.06).rotateY(-Math.PI / 2), MORTAR));
   for (const s of [-1, 1]) {
     // Wedge stones around the arch, and courses of blocks between it and the roadway.
-    for (let i = 0; i < 21; i++) {
-      const a = (Math.PI * (i + 0.5)) / 21, d = arch.half * Math.cos(a) * 1.045, y = arch.foot + (arch.crown - arch.foot) * Math.sin(a) + 0.12, tilt = Math.atan2(Math.cos(a) / arch.half, Math.sin(a) / (arch.crown - arch.foot));
-      parts.push(fieldstone([0.26, 0.46, 0.5], shaded(WORN, random), random).rotateX(tilt).translate(s * (half - 0.02), y, d));
+    for (let i = 0; i < 25; i++) {
+      const a = (Math.PI * (i + 0.5)) / 25, d = arch.half * Math.cos(a) * 1.045, y = arch.foot + (arch.crown - arch.foot) * Math.sin(a) + 0.12, tilt = Math.atan2(Math.cos(a) / arch.half, Math.sin(a) / (arch.crown - arch.foot));
+      parts.push(fieldstone([0.3, 0.6, 0.52], shaded(WORN, random), random).rotateX(tilt).translate(s * (half - 0.02), y, d));
     }
     for (let y = -1.9; y < 0.9; y += 0.27) for (let d = -span + (random() * 0.3); d < span; ) {
       const long = 0.42 + random() * 0.4, at = d + long / 2;
       d += long;
       if (y + 0.16 > archAt(at) || (Math.abs(at) < arch.half + 0.35 && y < under(at) + 0.42)) continue;
-      parts.push(fieldstone([0.16, 0.27, long * 0.98], shaded(STONE, random), random).translate(s * half, y, at));
+      parts.push(fieldstone([0.2, 0.32, long * 1.1], shaded(STONE, random), random).translate(s * half, y, at));
     }
+    // Mortar fills the low wall, from inside the bridge up to the flat stones on top.
+    const core = new THREE.Shape();
+    core.moveTo(-span + 0.1, archAt(-span + 0.1) - 0.3);
+    for (let i = 0; i <= steps; i++) { const d = (span - 0.1) * ((2 * i) / steps - 1); core.lineTo(d, archAt(d) + 0.7); }
+    for (let i = steps; i >= 0; i--) { const d = (span - 0.1) * ((2 * i) / steps - 1); core.lineTo(d, archAt(d) - 0.3); }
+    parts.push(paint(new THREE.ExtrudeGeometry(core, { depth: 0.24, bevelEnabled: false }).translate(0, 0, -0.12).rotateY(-Math.PI / 2).translate(s * (half + 0.04), 0, 0), MORTAR));
     // The low wall: two courses that follow the rise, flat stones on top, and a post at either end.
-    for (const [up, high, thick] of [[0.2, 0.42, 0.36], [0.56, 0.36, 0.33]]) for (let d = -span + 0.25; d < span - 0.3; ) {
+    for (const [up, high, thick] of [[0.17, 0.5, 0.4], [0.56, 0.42, 0.37]]) for (let d = -span + 0.25; d < span - 0.3; ) {
       const long = 0.45 + random() * 0.35, at = Math.min(span - 0.3, d + long / 2), slope = Math.atan2(archAt(at + 0.1) - archAt(at - 0.1), 0.2);
-      parts.push(fieldstone([thick, high, long], shaded(STONE, random), random).rotateX(-slope).translate(s * (half + 0.04), archAt(at) + up, at));
+      parts.push(fieldstone([thick, high, long * 1.08], shaded(STONE, random), random).rotateX(-slope).translate(s * (half + 0.04), archAt(at) + up, at));
       d += long;
     }
     for (let i = 0; i < 14; i++) { const d = (i / 13 - 0.5) * (span * 2 - 0.7), slope = Math.atan2(archAt(d + 0.1) - archAt(d - 0.1), 0.2); parts.push(fieldstone([0.52, 0.15, 0.74], shaded(WORN, random, 0.3), random).rotateX(-slope).translate(s * (half + 0.04), archAt(d) + 0.8, d)); }

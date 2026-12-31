@@ -43,6 +43,7 @@ To play with a friend anywhere, one player creates a party in the lobby and the 
 - **Farms:** nobody can walk through a house, a barn or a stone wall, so the way in is by the four gates. Buildings stop bullets, and men close behind a wall are much harder to hit.
 - **Houses:** infantry can shoot from the windows, one man at each. A few cannonballs drive them out, and sappers break in quickly.
 - **Sappers:** each legion can build four times, earth walls or bridges.
+- **Cavalry:** horsemen charge in a curve and come in from the side, unless they start close or something is in the way.
 - **Canister:** cannon fire a spread of small shot at anyone who comes close.
 
 ## Morale

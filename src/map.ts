@@ -516,7 +516,7 @@ export class Ground {
   }
   /** Works out the ways around everything ahead of time, so the first order of a battle doesn't have to wait for it. */
   chart(rooms: number[]) { for (const room of rooms) this.cornersFor(room); }
-  private isClear(a: Point, c: Point, room: number) { return !this.blocks.some((b) => this.crosses(b, a, c, room - 0.05)); }
+  isClear(a: Point, c: Point, room: number) { return !this.blocks.some((b) => this.crosses(b, a, c, room - 0.05)); }
   /** Where to head first on the way from `from` to `to`: `to` itself, or a corner to turn at if something is in the way. */
   wayAround(from: Point, to: Point, room: number): Point {
     if (this.isClear(from, to, room)) return to;

@@ -35,6 +35,7 @@ export interface Soldier extends Point {
   chase: number | null; // regiment being charged
   attacking: boolean; // on foot, advancing to attack: he takes on enemies he meets on the way
   charging: boolean; // running at the enemy with bayonet, lance or sword
+  sweep: number; // how sharply a horseman's charge curves, and to which side: positive when he swings out to his right, 0 when he goes straight
   route: { to: Point; next: Point; until: number } | null; // the way he is taking around something, so he needn't look again at every step
   arriving: boolean; // still marching in out of the mist, from beyond the edge of the map
   through: (Point & { until: number }) | null; // a horseman breaking through the enemy: the spot behind them where he pulls up and turns
@@ -367,7 +368,7 @@ export function addRegiment(
     height: role === 'gun' || role === 'crew' ? 1 : // gunners all fit their gun
       0.91 + battle.random() * 0.18,
     pace: role === 'gun' ? 1 : 0.88 + battle.random() * 0.24,
-    hp: role === 'leader' ? LEADER_HP : STATS[type].hp, formation: 'line', rank: 0, house: null, within: null, window: null, bombard: null, digs: null, goal: null, onward: null, chase: null, attacking: false, charging: false, route: null, arriving: false, through: null, momentum: 0, mans: null, serves: null, task: null,
+    hp: role === 'leader' ? LEADER_HP : STATS[type].hp, formation: 'line', rank: 0, house: null, within: null, window: null, bombard: null, digs: null, goal: null, onward: null, chase: null, attacking: false, charging: false, sweep: 0, route: null, arriving: false, through: null, momentum: 0, mans: null, serves: null, task: null,
     drill: 'march', wanted: 'march', stageLeft: 0, fireIn: null, atWill: false,
     loaded: true, reloadLeft: 0, strikeLeft: 0, striking: 0, post: null, glance: 0, stumble: 0, fatigue: 0, firedAt: -Infinity, heard: null,
   }));
@@ -412,7 +413,7 @@ export function command(battle: Battle, side: Side, ids: number[], order: Comman
   const attackers = withoutGeneral(men);
   if (order.kind === 'attack') {
     const target = battle.soldiers.filter((s) => s.regiment === order.regiment && battle.seen[side].has(s.id));
-    if (target.length) attack(attackers, order.regiment, middle(target));
+    if (target.length) attack(battle, attackers, order.regiment, middle(target));
   } else if (order.kind === 'crew') {
     sendCrew(battle, men, order.gun);
   } else if (order.kind === 'bombard') {
@@ -487,7 +488,7 @@ function marchOn(battle: Battle) {
 }
 
 /** What an order can change about a man. */
-const ORDERED = ['house', 'bombard', 'digs', 'goal', 'onward', 'chase', 'attacking', 'charging', 'through', 'momentum', 'mans', 'serves', 'heading', 'formation', 'rank', 'drill', 'wanted', 'fireIn', 'atWill', 'reloadLeft'] as const;
+const ORDERED = ['house', 'bombard', 'digs', 'goal', 'onward', 'chase', 'attacking', 'charging', 'sweep', 'through', 'momentum', 'mans', 'serves', 'heading', 'formation', 'rank', 'drill', 'wanted', 'fireIn', 'atWill', 'reloadLeft'] as const;
 /** Seconds until men act on an order: it spreads outward from the flag, everyone has his own reflexes, and a few are half asleep. */
 const REACTION = { least: 0.05, perMeter: 0.025, farthest: 0.5, reflexes: 0.4, dozing: 0.07, dozes: 0.6 };
 
@@ -580,7 +581,7 @@ const offsetFrom = (target: Point, s: Point, center: Point) => ({ x: target.x + 
 
 function release(men: Soldier[]) {
   for (const s of men) {
-    s.goal = null; s.onward = null; s.house = null; s.bombard = null; s.digs = null; s.chase = null; s.attacking = false; s.charging = false; s.through = null; s.momentum = 0; s.mans = null; s.wanted = 'march'; s.drill = 'march'; s.fireIn = null;
+    s.goal = null; s.onward = null; s.house = null; s.bombard = null; s.digs = null; s.chase = null; s.attacking = false; s.charging = false; s.sweep = 0; s.through = null; s.momentum = 0; s.mans = null; s.wanted = 'march'; s.drill = 'march'; s.fireIn = null;
   }
 }
 
@@ -836,9 +837,9 @@ function march(battle: Battle, men: Soldier[], to: Point) {
   }
 }
 
-function attack(everyone: Soldier[], regiment: number, target: Point) {
+function attack(battle: Battle, everyone: Soldier[], regiment: number, target: Point) {
   const men = everyone.filter((s) => !carriesFlag(s) || everyone.some((m) => m.regiment === s.regiment && m !== s)); // no flag goes in alone
-  startCharge(men.filter((s) => isMounted(s.type) || s.type === 'mercenaries' || s.type === 'sappers'), regiment); // with the sword, the lance or the bayonet
+  startCharge(battle, men.filter((s) => isMounted(s.type) || s.type === 'mercenaries' || s.type === 'sappers'), regiment); // with the sword, the lance or the bayonet
   for (const type of ['infantry', 'riflemen', 'artillery', 'mortars'] as const) {
     const group = men.filter((s) => s.type === type);
     if (!group.length) continue;
@@ -858,17 +859,42 @@ function attack(everyone: Soldier[], regiment: number, target: Point) {
 function chargeNearest(battle: Battle, side: Side, men: Soldier[]) {
   for (const group of byRegiment(men.filter((s) => !isBattery(s.type) && s.type !== 'band'))) {
     const enemy = nearestSeen(battle, side, middle(group));
-    if (enemy) startCharge(group, enemy.regiment);
+    if (enemy) startCharge(battle, group, enemy.regiment);
   }
 }
-function startCharge(men: Soldier[], regiment: number) {
+function startCharge(battle: Battle, men: Soldier[], regiment: number) {
   release(men);
+  for (const riders of byRegiment(men.filter((s) => isMounted(s.type)))) { const sweep = sweepOf(battle, riders, regiment); for (const s of riders) s.sweep = sweep; }
   for (const s of men) {
     s.chase = regiment;
     s.charging = true;
     // A general who charges takes his own guards with him, but not a fallen teammate's; guards sent alone leave him.
     if (s.role === 'guard' || (s.role === 'flag' && s.type === 'general')) s.serves = men.find((m) => m.role === 'leader' && m.regiment === s.regiment)?.id ?? null;
   }
+}
+
+/** Horsemen don't ride straight at the muskets. They swing out toward the nearer flank and come in from the side. */
+const SWEEP = { from: 20, angle: 0.85, look: 7 }; // how far off the enemy has to be, how far they swing out in radians, and how far ahead a rider looks for a clear way
+/** How far a rider swings out while the enemy is this far away. It shrinks as he comes closer, which makes his way a part of a circle. */
+const swing = (sweep: number, away: number) => Math.sign(sweep) * Math.asin(Math.min(Math.sin(SWEEP.angle), Math.abs(sweep) * away));
+function sweepOf(battle: Battle, riders: Soldier[], regiment: number): number {
+  const { ground } = battle, foes = battle.soldiers.filter((s) => s.regiment === regiment && s.role !== 'gun' && battle.seen[riders[0].side].has(s.id));
+  if (!foes.length) return 0;
+  const start = middle(riders), end = middle(foes), away = distance(start, end), off = headingTo(end, start) - averageHeading(foes);
+  if (away < SWEEP.from || Math.cos(off) < 0) return 0; // too close, or already behind them
+  const isOpen = (sweep: number) => {
+    for (let at = start, i = 0; i < 40; i++) {
+      const left = distance(at, end);
+      if (left < SWEEP.look) return true;
+      const heading = headingTo(at, end) + swing(sweep, left), next = { x: at.x + Math.sin(heading) * 4, z: at.z + Math.cos(heading) * 4 };
+      if (distance(next, clampToMap(next)) > 0.1 || !ground.isClear(at, next, 1) || ground.inWoods(next)) return false;
+      at = next;
+    }
+    return false;
+  };
+  if (!ground.isClear(start, end, 1)) return 0;
+  const sharp = Math.sin(SWEEP.angle) / away, nearer = Math.sin(off) > 0 ? -sharp : sharp;
+  return [nearer, -nearer].find(isOpen) ?? 0;
 }
 
 function averageHeading(men: Soldier[]): number {
@@ -1449,11 +1475,17 @@ function runAt(battle: Battle, s: Soldier, target: Soldier, dt: number) {
   if (mounted && away < SHOCK.from && !holdsSquare(target) && !isRouting(battle, target)) {
     const past = (SHOCK.beyond + battle.random() * SHOCK.spread) / (away || 1);
     s.through = { ...clampToMap({ x: target.x + (target.x - s.x) * past, z: target.z + (target.z - s.z) * past }), until: battle.time + 4 };
+    s.sweep = 0; // he comes back the straight way
     return breakThrough(battle, s, s.through, null, dt);
   }
   if (away <= STATS[s.type].reach * 0.8) return;
   s.momentum += dt;
-  walk(battle, s, target, dt, (mounted ? CHARGE_SPEED.horse * gallop(s) : CHARGE_SPEED.foot) * (1 - SHAKEN.charge * fearOf(battle, s)));
+  walk(battle, s, s.sweep ? alongSweep(battle, s, target, away) : target, dt, (mounted ? CHARGE_SPEED.horse * gallop(s) : CHARGE_SPEED.foot) * (1 - SHAKEN.charge * fearOf(battle, s)));
+}
+/** The next stretch of a curved charge, or straight at the enemy if something is in the way. */
+function alongSweep(battle: Battle, s: Soldier, target: Soldier, away: number): Point {
+  const heading = headingTo(s, target) + swing(s.sweep, away), next = clampToMap({ x: s.x + Math.sin(heading) * SWEEP.look, z: s.z + Math.cos(heading) * SWEEP.look });
+  return away > SWEEP.look && battle.ground.isClear(s, next, 1) ? next : target;
 }
 /** A horse takes a moment to get up to speed. */
 const gallop = (s: Soldier) => SHOCK.slowest + (1 - SHOCK.slowest) * Math.min(1, s.momentum / FULL_TILT);
