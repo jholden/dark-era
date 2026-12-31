@@ -61,6 +61,10 @@ export class Room {
     this.players.push(player);
     return player;
   }
+  /** Teammates may share a nation, but enemies may not. Whoever came later picks another. */
+  private keepNationsApart() {
+    this.players.forEach((p, i) => { if (this.players.slice(0, i).some((other) => other.side !== p.side && other.nation === p.nation)) p.nation = this.freeNation(); });
+  }
   private slotsOf({ side }: Player) { return this.generalsOn(side) === 2 ? (this.testing ? TEST_PAIR_SLOTS : PAIR_SLOTS) : this.testing ? TEST_SLOTS : SLOTS; }
   /** One against two gets as many reinforcements as they do together. */
   private reservesOf({ side }: Player) { return this.generalsOn(otherSide(side)) > this.generalsOn(side) ? RESERVE_SLOTS * 2 : RESERVE_SLOTS; }
@@ -149,10 +153,10 @@ export class Room {
       player.seat = place.seat;
     } else if (message.type === 'chooseNation') {
       if (player.choice || !Object.hasOwn(NATIONS, message.nation)) return;
-      const other = this.players.find((p) => p !== player && p.nation === message.nation);
-      if (!other?.socket) {
+      const same = this.players.filter((p) => p !== player && p.nation === message.nation);
+      if (!same.some((p) => p.socket && p.side !== player.side)) {
         player.nation = message.nation;
-        if (other) other.nation = this.freeNation(); // a computer picks another
+        for (const p of same) if (!p.socket) p.nation = this.freeNation(); // a computer picks another
       } // the lobby also puts a refused pick back
     } else if (message.type === 'chooseRole') {
       const uneven = this.map === 'random' ? undefined : MAPS[this.map].uneven;
@@ -174,12 +178,17 @@ export class Room {
       if (!Object.hasOwn(NATIONS, message.nation) || !isValidLoadout(message.loadout, this.slotsOf(player)) || !areValidReserves(message.reserves, this.reservesOf(player)) || !hasEnoughFlags([...message.loadout, ...message.reserves])) {
         return send(player, { type: 'error', message: 'That army is not allowed.', fatal: false });
       }
-      if (this.players.some((p) => p !== player && p.nation === message.nation)) {
-        return send(player, { type: 'error', message: 'Someone already chose that nation.', fatal: false });
+      if (this.players.some((p) => p.side !== player.side && p.nation === message.nation)) {
+        return send(player, { type: 'error', message: 'An enemy already chose that nation.', fatal: false });
+      }
+      const partner = this.partnerOf(player);
+      if (partner?.choice && partner.nation === message.nation && !hasEnoughFlags([...partner.choice.loadout, ...partner.choice.reserves, ...message.loadout, ...message.reserves])) {
+        return send(player, { type: 'error', message: `You and your teammate have too many legions of one kind for the flags of ${NATIONS[message.nation].name}. Change a legion, or pick another nation.`, fatal: false });
       }
       player.nation = message.nation;
       player.choice = { loadout: message.loadout, reserves: message.reserves };
     } else return;
+    this.keepNationsApart(); // someone may have changed sides
     this.sendLobby();
     if (message.type === 'ready') this.startIfReady();
   }
@@ -195,7 +204,8 @@ export class Room {
       const on = (side: Side) => this.players.filter((p) => p.side === side).sort((a, b) => a.seat - b.seat).map((p) => p.choice![part]);
       return { west: on('west'), east: on('east') };
     };
-    this.battle = createBattle(of('loadout'), seed, this.map, of('reserves'), mapSeed);
+    const oneNation = (side: Side) => { const [first, second] = this.players.filter((p) => p.side === side); return first.nation === second?.nation; };
+    this.battle = createBattle(of('loadout'), seed, this.map, of('reserves'), mapSeed, { west: oneNation('west'), east: oneNation('east') });
     this.battle.night = this.night;
     this.battle.weather = forecastWeather(this.forecast, Math.random);
     for (const p of this.players) p.introduced.clear();
@@ -237,7 +247,7 @@ export class Room {
         return { ...place, who: !there ? 'empty' : there === p ? 'you' : there.socket ? 'human' : 'computer', nation: there?.nation ?? null, ready: !!there && (!there.socket || there.choice !== null) };
       });
       send(p, {
-        type: 'lobby', side: p.side, ready: p.choice !== null, nation: p.nation, taken: this.players.filter((other) => other !== p && other.socket).map((other) => other.nation),
+        type: 'lobby', side: p.side, ready: p.choice !== null, nation: p.nation, taken: this.players.filter((other) => other.side !== p.side && other.socket).map((other) => other.nation),
         mode: this.mode, seats, slots: this.slotsOf(p), reserveSlots: this.reservesOf(p), difficulty: this.players.some((other) => !other.socket) ? this.difficulty : null,
         map: this.map, forecast: this.forecast, night: this.night, testing: this.testing, host: p === this.players[0], locked,
       });

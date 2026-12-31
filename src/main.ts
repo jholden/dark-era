@@ -278,7 +278,7 @@ function showSlots() {
     button.disabled = ready || !army.includes(null) || !hasFlagLeft([...loadout, ...reserves], type);
     button.title = hasFlagLeft([...loadout, ...reserves], type) ? '' : 'No flags left for more of these';
   }
-  for (const [id, button] of nationButtons) { button.setAttribute('aria-pressed', String(id === nation)); button.disabled = ready || taken.includes(id as Nation); button.title = taken.includes(id as Nation) ? 'Another player has this nation' : ''; }
+  for (const [id, button] of nationButtons) { button.setAttribute('aria-pressed', String(id === nation)); button.disabled = ready || taken.includes(id as Nation); button.title = taken.includes(id as Nation) ? 'An enemy has this nation' : ''; }
   const used = count(army, (slot) => slot !== null);
   $('slot-hint').textContent = army === loadout ? `Army: ${used} of ${loadout.length} legions. Pick more below.` : used < reserves.length ? `Your army is full. Now pick ${reserves.length > 1 ? 'your reinforcements' : 'one legion as your reinforcements'}.` : 'Everything is full. Click a legion to remove it.';
   $<HTMLButtonElement>('ready').disabled = !ready && !(isValidLoadout(loadout, loadout.length) && hasEnoughFlags([...loadout, ...reserves]));

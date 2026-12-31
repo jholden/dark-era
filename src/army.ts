@@ -274,7 +274,8 @@ export class Army {
   }
   /** The figures these armies need at these levels of detail, to be sent to the graphics card before a battle. Everyone else's make room for them. */
   *toLoad(armies: { nation: Nation; types: UnitType[] }[], details: Detail[]): Generator<THREE.BufferGeometry> {
-    const casts = new Map(armies.map(({ nation, types }) => [nation, new Set<Kind>(types.flatMap((type) => CASTS[type]))]));
+    const casts = new Map<Nation, Set<Kind>>();
+    for (const { nation, types } of armies) casts.set(nation, new Set([...(casts.get(nation) ?? []), ...types.flatMap((type) => CASTS[type])])); // teammates may share a nation
     for (const [key, squad] of this.squads) {
       const [nation, kind] = key.split(' ') as [Nation, Kind], comes = casts.get(nation)?.has(kind);
       for (const model of [squad, squad.horse, squad.wheels]) if (model) for (const detail of ['near', 'far', 'lowNear', 'lowFar'] as const) {

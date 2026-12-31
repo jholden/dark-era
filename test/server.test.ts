@@ -86,7 +86,7 @@ it('turns away a third player, bad armies, duplicate nations and garbage', async
   a.send({ type: 'ready', nation: 'france', loadout: army, reserves: [null] });
   await b.until('lobby', (m) => m.seats.some((s) => s.who === 'human' && s.ready));
   b.send({ type: 'ready', nation: 'france', loadout: army, reserves: [null] });
-  await b.until('error', (m) => m.message.includes('already chose'));
+  await b.until('error', (m) => m.message.includes('already chose that nation'));
 });
 
 it('plays a match against the computer', async () => {

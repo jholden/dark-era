@@ -101,6 +101,7 @@ export interface Battle {
   countdown: number; // seconds until the horn sounds and the armies may move
   time: number; // seconds fought
   leaders: Record<Side, Soldier[]>; // one for each general, by his seat
+  oneNation: Record<Side, boolean>; // whether both generals of a side come from the same nation, and so draw on the same flags
   absent: Record<Side, boolean[]>; // generals who gave up or left, though their teammate fights on
   winner: Side | null;
   reason: string;
@@ -242,15 +243,16 @@ export function emptyBattle(seed = 1, map: MapId = 'forest', mapSeed?: number): 
   return {
     night: false, wind: { bearing, next: bearing, shiftsAt: 25 }, smoke: [], truce: { offer: null, until: 0, next: 0 }, surrender: null, shells: [],
     weather: CLEAR, firstBanner: seed % 997, casualties: { west: 0, east: 0 }, soldiers: [], crowd: new Grid([]), fallenFlags: [], regiments: new Map(), seen: { west: new Set(), east: new Set() }, ground: groundOf(map, mapSeed).fresh(),
-    reserves: { west: [], east: [] }, countdown: 0, time: 0, leaders: { west: [], east: [] }, absent: { west: [], east: [] }, winner: null, reason: '', random: randomFrom(seed),
+    reserves: { west: [], east: [] }, countdown: 0, time: 0, leaders: { west: [], east: [] }, oneNation: { west: false, east: false }, absent: { west: [], east: [] }, winner: null, reason: '', random: randomFrom(seed),
   };
 }
 
 const post = (armies: Loadout[]): Posted[] => armies.flatMap((slots, seat) => slots.flatMap((type) => (type ? [{ type, seat }] : [])));
 /** Each side has the army of one general, or of two. */
-export function createBattle(loadouts: Record<Side, Loadout[]>, seed = 1, map: MapId = 'forest', reserves?: Record<Side, Loadout[]>, mapSeed?: number): Battle {
+export function createBattle(loadouts: Record<Side, Loadout[]>, seed = 1, map: MapId = 'forest', reserves?: Record<Side, Loadout[]>, mapSeed?: number, oneNation?: Record<Side, boolean>): Battle {
   const battle = emptyBattle(seed, map, mapSeed);
   battle.countdown = COUNTDOWN_SECONDS;
+  if (oneNation) battle.oneNation = oneNation;
   battle.ground.chart(Object.values(ELBOW_ROOM));
   for (const side of ['west', 'east'] as const) {
     const { back, home, toCorner, edge, heading } = deploy(battle, side, post(loadouts[side]));
@@ -259,6 +261,8 @@ export function createBattle(loadouts: Record<Side, Loadout[]>, seed = 1, map: M
       const aside = (seat - (loadouts[side].length - 1) / 2) * 14;
       return addRegiment(battle, side, 'general', home.x + toCorner.x * behind + Math.cos(heading) * aside, home.z + toCorner.z * behind - Math.sin(heading) * aside, heading, 'line', seat)[0];
     });
+    // A nation has only one flag for its generals, so the second of a pair rides without.
+    if (battle.oneNation[side]) battle.soldiers = battle.soldiers.filter((s) => !(s.side === side && s.seat === 1 && s.type === 'general' && s.role === 'flag'));
     if (reserves) battle.reserves[side] = post(reserves[side]);
   }
   updateSight(battle);
@@ -320,7 +324,7 @@ export function addRegiment(
   const id = battle.regiments.size + 1;
   const size = STATS[type].men + 1;
   // Counting on from a different flag every battle, so no two regiments ever carry the same.
-  const banner = battle.firstBanner + [...battle.regiments.values()].filter((r) => r.side === side && r.seat === seat && bannerKind(r.type) === bannerKind(type)).length;
+  const banner = battle.firstBanner + [...battle.regiments.values()].filter((r) => r.side === side && (battle.oneNation[side] || r.seat === seat) && bannerKind(r.type) === bannerKind(type)).length;
   battle.regiments.set(id, { id, side, seat, type, size, morale: 100, routing: false, calmFor: 99, lostFlag: false, steady: battle.random() > MAY_BREAK.chance });
   const roles: Role[] = [
     ...Array.from({ length: isBattery(type) ? GUNS_PER_BATTERY : 0 }, (): Role => 'gun'),
