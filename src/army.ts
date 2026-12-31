@@ -3,14 +3,14 @@ import * as THREE from 'three';
 import { BALL, ammunitionChest, DEATH_POSES, FIGURE_POSES, FLAG_HEIGHT, FLAG_TILT, FLAG_TOP, LOOKS, SADDLE, WHEELS, WHEEL_RADIUS, isRider, packIn, sculptFigure, sculptGun, sculptInSteps, sculptHorse, sculptWheel, type FigureKind, type FigurePose, type Part } from './figures';
 import { flagsOf, WHITE_FLAG, flagOf, makeFlagMesh, wind } from './flags';
 import type { FogOfWar } from './fog';
-import { HORSE_WEIGHTS, collapse, ride, type Motion } from './horse';
-import { dentAt, floorHeight, groundHeight, horseRoom, isOpen, selectionRing } from './landscape';
+import { HORSE_WEIGHTS, collapse, leap, ride, type Motion } from './horse';
+import { dentAt, floorHeight, groundHeight, horseRoom, isOpen, selectionRing, wallTop } from './landscape';
 import { MAP } from './map';
 import { POSES, type Nation, type Pose, type Recruit, type Sighting } from './protocol';
 import { withDetail } from './shapes';
 import { simplified } from './simplify';
 import { Torches } from './torches';
-import { GUN_WORK, MUSICIANS, SLOT_TYPES, STATS, carriesTorch, isMounted, isMusketeer, type Side, type UnitType, type Work } from './sim';
+import { GUN_WORK, JUMP, MUSICIANS, SLOT_TYPES, STATS, carriesTorch, isMounted, isMusketeer, type Side, type UnitType, type Work } from './sim';
 
 const CAPACITY = 210; // men who share one look
 const FEW = 110;
@@ -55,12 +55,21 @@ const walkOf = ({ id, role }: Recruit) => WALKS[role === 'flag' || role === 'cre
 const digBlow = ({ recruit: { id } }: Figure) => { const t = (wind.time.value * (0.62 + (id % 7) * 0.02) + id * 0.37) % 1; return t < 0.6 ? 1 - THREE.MathUtils.smoothstep(t, 0.1, 0.6) : THREE.MathUtils.smoothstep(t, 0.72, 0.84); };
 const MARCH = poseSlot('march');
 /** How far a man at a wall goes down toward his knee, in each pose. */
-const LEAN: Record<number, number> = { [MARCH]: 0.2, [READY]: 0.35, [AIM]: 0.48 };
+/** How much of that he does in each pose. */
+const LEAN: Record<number, number> = { [MARCH]: 0.4, [READY]: 0.8, [AIM]: 1 };
+const LEVEL = { barrel: 1.45, kneels: 0.44, clear: 0.035 }; // how high a man of ordinary size holds his musket when he aims, how much lower on one knee, and half its thickness
+/** How far a man has to go down on his knee for his musket to lie exactly on the wall before him. */
+function bendAtWall(x: number, z: number, heading: number, size: number): number {
+  const top = wallTop({ x, z }, heading);
+  return top === null ? 0.5 : Math.max(0, Math.min(1, (LEVEL.barrel * size - (top + LEVEL.clear - groundHeight(x, z))) / (LEVEL.kneels * size)));
+}
+const LEAP_OVER = { high: 1.1, pitch: 0.3 }; // a fence
+const DUCKS = 0.3; // under the frame of a door
 const LEVELED = [AIM, KICK, KNEEL, KNEEL_AIM, STRIKE, poseSlot('charge')];
 const HALFWAY = 0.2;
 /** Crewmen at work borrow poses of the musket drill, which they never do themselves. See RAMMER in figures.ts. */
 const CHARGING = poseSlot('charge');
-const CREW_WORK: Partial<Record<Pose, number>> = { haul: READY, lift: AIM, wheel: BITE, trail: KICK, fetch: AIM, carry: KNEEL, load: KNEEL_AIM, wait: RAM_UP, ears: CHARGING };
+const CREW_WORK: Partial<Record<Pose, number>> = { door: poseSlot('reload'), haul: READY, lift: AIM, wheel: BITE, trail: KICK, fetch: AIM, carry: KNEEL, load: KNEEL_AIM, wait: RAM_UP, ears: CHARGING };
 const HANDS_ON_GUN: Partial<Record<Pose, Work['task']>> = { wheel: 'wheel', trail: 'trail', haul: 'haul', lift: 'lift', fetch: 'fetch', load: 'load', wait: 'wait', reload: 'ram' };
 /** Three ways of loading a musket, and every man keeps his own: seconds until he pours the powder and until he rams it down, how long one stroke of the rod takes, and how far he bends to look down the barrel and to push. */
 const LOADS = [
@@ -86,7 +95,9 @@ export interface Figure {
   routing: boolean;
   atWill: boolean;
   kneeling: boolean; // in the front rank of a square
-  leaning: boolean; // on a wall, with his musket over the top
+  leaning: number; // how far he bends his knees at a wall, from 0 to 1, until his musket lies on top of it
+  fence: number | null; // how far ahead of his horse one is, below 0 behind it
+  atDoor: boolean; // going through the front door of a house, or shutting it
   floor: 0 | 1 | null; // of the house he is in
   unseen: boolean; // away from its windows
   covering: boolean; // in the rank behind it, musket leveled
@@ -417,7 +428,7 @@ export class Army {
     }
     this.figures.set(recruit.id, {
       recruit, nation, squad, slot: -1, mix, flag, x: NaN, y: 0, z: 0, heading: 0, toX: 0, toZ: 0, toHeading: 0, pose: 'march',
-      routing: false, atWill: false, kneeling: false, leaning: false, floor: null, unseen: false, covering: false, visible: false, weights: new Float32Array(BLENDED),
+      routing: false, atWill: false, kneeling: false, leaning: 0, fence: null, atDoor: false, floor: null, unseen: false, covering: false, visible: false, weights: new Float32Array(BLENDED),
       horse: squad.horse && { weights: new Float32Array(HORSE_WEIGHTS), motion: { cycle: (recruit.id * 0.37) % 1, rise: 0, pitch: 0 }, dent: 0, lean: 0 }, flagTurn: NaN, stride: recruit.id * 1.7, speed: 0,
       deadFor: null, parry: 0, struck: false, fall: null, horseAt: null, settled: false, recoil: 0, grip: 0, rolled: 0, loading: 0, lifted: 0, kick: 0, ducking: 0, ball: null, emptyHanded: false, idle: 0, glance: 0, bow: 0, runaway: null,
     });
@@ -461,7 +472,8 @@ export class Army {
     for (const [id, atX, atZ, heading, pose, routing, atWill, duty] of men) {
       const f = this.figures.get(id)!, room = f.horse ? horseRoom({ x: atX, z: atZ }, heading) : 0, x = atX + Math.sin(heading) * room, z = atZ + Math.cos(heading) * room;
       if (Number.isNaN(f.x) || Math.hypot(f.x - x, f.z - z) > 8) { f.x = x; f.z = z; f.heading = heading; }
-      Object.assign(f, { toX: x, toZ: z, toHeading: heading, pose: POSES[pose], routing: routing === 1, atWill: atWill === 1, kneeling: duty === 1, covering: duty === 2, leaning: duty === 3, floor: duty === 5 ? 1 : duty >= 4 ? 0 : null, unseen: duty === 6, visible: true });
+      if (duty === 7 && f.floor !== null) { f.x = x; f.z = z; } // nobody sees how he gets to the door
+      Object.assign(f, { toX: x, toZ: z, toHeading: heading, pose: POSES[pose], routing: routing === 1, atWill: atWill === 1, kneeling: duty === 1, covering: duty === 2, leaning: duty === 3 ? bendAtWall(x, z, heading, f.recruit.height) : 0, atDoor: duty === 7, floor: duty === 5 ? 1 : duty === 4 || duty === 6 ? 0 : null, unseen: duty === 6, visible: true });
     }
   }
 
@@ -618,7 +630,7 @@ export class Army {
       const off = f.toHeading - f.heading;
       f.heading += Math.atan2(Math.sin(off), Math.cos(off)) * (f.horse ? 1 - Math.exp(-dt * 4.5) : blend); // a horse needs a moment to come round
     }
-    f.y = f.floor === null || f.deadFor !== null ? groundHeight(f.x, f.z) : floorHeight(f, f.floor);
+    f.y = f.deadFor !== null || (f.floor === null && !f.atDoor) ? groundHeight(f.x, f.z) : floorHeight(f, f.floor ?? 0);
     if (f.horse && f.deadFor === null) {
       // A horse stands on four legs, so it bridges small holes, rides smoothly through larger ones, and at a gallop leaps over them.
       const { horse } = f, fx = Math.sin(f.heading) * 0.9, fz = Math.cos(f.heading) * 0.9, here = dentAt(f.x, f.z);
@@ -637,12 +649,12 @@ export class Army {
     f.kick = Math.max(0, f.kick - dt);
     f.parry = Math.max(0, f.parry - dt);
     f.ducking = Math.max(0, f.ducking - dt);
-    f.bow += ((f.pose === 'stumble' ? TRIPPED_BOW : f.ducking > 0 ? FLINCH.bow : loadingBow(f)) - f.bow) * (1 - Math.exp(-dt * 11));
+    f.bow += ((f.pose === 'stumble' ? TRIPPED_BOW : f.atDoor ? DUCKS : f.ducking > 0 ? FLINCH.bow : loadingBow(f)) - f.bow) * (1 - Math.exp(-dt * 11));
     if (f.recruit.role === 'gun') f.lifted += ((f.speed > 0.4 ? 1 : 0) - f.lifted) * (1 - Math.exp(-dt * 5));
 
     this.idle(f, dt);
     if (f.horse) {
-      if (f.deadFor === null) ride(f.horse.motion, f.horse.weights, f.speed, dt, wind.time.value, f.recruit.id);
+      if (f.deadFor === null) { ride(f.horse.motion, f.horse.weights, f.speed, dt, wind.time.value, f.recruit.id); if (f.fence !== null) leap(f.horse.motion, f.horse.weights, f.fence / JUMP.from, LEAP_OVER); }
       else if (f.runaway) ride(f.horse.motion, f.horse.weights, f.runaway.speed, dt, wind.time.value, f.recruit.id);
       else if (!f.settled) collapse(f.horse.weights, f.recruit.id, 1 - Math.exp(-dt * 5));
     }
@@ -657,7 +669,7 @@ export class Army {
     const ramming = pose !== RAM_UP ? 0 : f.pose === 'wait' ? 1 : rodUp(f); // 1 with the rod drawn up
     const kicked = f.deadFor === null && f.kick > 0 ? Math.sin(Math.min(1, (KICK_SECONDS - f.kick) / 0.1) * Math.PI / 2) * (f.kick / KICK_SECONDS) : 0;
     // At a wall he bends his knees until his musket lies on top of it.
-    const low = !f.leaning || f.deadFor !== null || f.speed > 0.4 ? 0 : LEAN[pose] ?? 0, lowered = pose === AIM ? KNEEL_AIM : KNEEL;
+    const low = !f.leaning || f.deadFor !== null || f.speed > 0.4 ? 0 : f.leaning * (LEAN[pose] ?? 0), lowered = pose === AIM ? KNEEL_AIM : KNEEL;
     const crouch = f.ducking > 0 && musketeer && (pose === READY || pose === AIM) && f.speed < 0.4 ? FLINCH.crouch : 0;
     const blend = f.floor === null ? 1 - Math.exp(-dt * (musketeer ? 14 : 9)) : 1, blow = f.pose === 'dig' ? digBlow(f) : 0;
     for (let i = 0; i < BLENDED; i++) {

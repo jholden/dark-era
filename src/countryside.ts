@@ -116,12 +116,9 @@ export function buildYards(ground: Ground): THREE.BufferGeometry[] {
   return ground.props.flatMap(({ kind, x, z, turn }) => make[kind]().map((part) => part.rotateY(turn).translate(x, groundHeight(x, z), z)));
 }
 
-/** One post of a fence with the rails to the next. Whoever marches through it knocks it over. */
-interface Panel extends Point { next: Point | null; first: number; count: number; fallen: number; side: number }
 /** Split rail fences all around the fields, with a gate. The rails run from post to post, so they follow the ground. */
 export function buildFences(fog: FogOfWar, ground: Ground, land: Land): THREE.Mesh[] {
-  const random = randomFrom(53), parts: THREE.BufferGeometry[] = [], panels: Panel[] = [];
-  let first = 0;
+  const random = randomFrom(53), parts: THREE.BufferGeometry[] = [];
   for (const field of land.fields) {
     const posts = land.fenceOf(field).map((p) => ({ ...p, free: ground.isRoomFor(p, 1), up: groundHeight(p.x, p.z), tall: 1.05 + random() * 0.12 }));
     posts.forEach((post, i) => {
@@ -129,40 +126,11 @@ export function buildFences(fog: FogOfWar, ground: Ground, land: Land): THREE.Me
       const own = [limb([[post.x, post.up - 0.3, post.z], [post.x + (random() - 0.5) * 0.06, post.up + post.tall, post.z + (random() - 0.5) * 0.06]], [0.075, 0.06], OLD_WOOD, { sides: 6, rings: 2 })];
       const next = posts[i + 1]?.free ? posts[i + 1] : null;
       if (next) for (const y of [0.42, 0.86]) own.push(limb([[post.x, post.up + y + (random() - 0.5) * 0.07, post.z], [next.x, next.up + y + (random() - 0.5) * 0.07, next.z]], [0.045, 0.055, 0.04], random() < 0.5 ? OLD_WOOD : WOOD, { sides: 5, rings: 2, flatten: 0.7 }));
-      const count = own.reduce((sum, part) => sum + part.attributes.position.count, 0);
-      panels.push({ x: post.x, z: post.z, next: next && { x: next.x, z: next.z }, first, count, fallen: 0, side: 1 });
-      first += count;
       parts.push(...own);
     });
   }
   if (!parts.length) return [];
   const mesh = new THREE.Mesh(merge(parts), fog.apply(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 }), { relief: ground.spec.snowy ? SNOW_CAPS : undefined, color: 'diffuseColor.rgb *= 0.6 + 0.7 * noise(vField.xz * 7.0 + vField.y * 9.0);' }));
   mesh.castShadow = mesh.receiveShadow = true;
-  mesh.userData = { panels, upright: Float32Array.from(mesh.geometry.attributes.position.array) };
   return [mesh];
-}
-const FALLS = { seconds: 0.45, reach: 0.55, flat: 1.45 };
-/** Topples the fences that men and horses march through. Returns whether any fell. */
-export function trample(fences: THREE.Mesh, men: { x: number; z: number; heading: number; speed: number }[], dt: number): boolean {
-  const { panels, upright } = fences.userData as { panels: Panel[]; upright: Float32Array }, position = fences.geometry.attributes.position as THREE.BufferAttribute, movers = men.filter((m) => m.speed > 0.3);
-  let changed = false;
-  for (const panel of panels) {
-    const { x, z, next, first, count } = panel, dx = (next?.x ?? x) - x, dz = (next?.z ?? z) - z, long = Math.hypot(dx, dz);
-    if (panel.fallen >= 1) continue;
-    if (!panel.fallen) {
-      const by = movers.find((m) => { const t = long ? Math.max(0, Math.min(1, ((m.x - x) * dx + (m.z - z) * dz) / (long * long))) : 0; return Math.abs(m.x - x) < 4 && Math.hypot(m.x - x - dx * t, m.z - z - dz * t) < FALLS.reach; });
-      if (!by) continue;
-      panel.side = Math.sin(by.heading) * -dz + Math.cos(by.heading) * dx >= 0 ? 1 : -1; // the way he is going
-    }
-    panel.fallen = Math.min(1, panel.fallen + dt / FALLS.seconds);
-    const angle = FALLS.flat * panel.fallen ** 2, sin = Math.sin(angle) * panel.side, cos = Math.cos(angle), across = long ? { x: -dz / long, z: dx / long } : { x: 1, z: 0 };
-    for (let i = first; i < first + count; i++) {
-      const px = upright[i * 3], py = upright[i * 3 + 1], pz = upright[i * 3 + 2], ground = groundHeight(px, pz), up = py - ground;
-      position.setXYZ(i, px + across.x * up * sin, groundHeight(px + across.x * up * sin, pz + across.z * up * sin) + up * cos + 0.06 * panel.fallen, pz + across.z * up * sin);
-    }
-    position.addUpdateRange(first * 3, count * 3);
-    changed = true;
-  }
-  if (changed) position.needsUpdate = true;
-  return changed;
 }

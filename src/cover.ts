@@ -20,6 +20,18 @@ export class Land {
     });
   }
 
+  /** The straight stretches of all the fences. There is none where something else is in the way. */
+  fences(): { from: Point; to: Point }[] {
+    return this.fields.flatMap((field) => {
+      const runs: { from: Point; to: Point }[] = [], posts = this.fenceOf(field), free = posts.map((p) => this.ground.isRoomFor(p, 1));
+      posts.slice(1).forEach((to, i) => {
+        if (!free[i] || !free[i + 1]) return;
+        const from = posts[i], last = runs[runs.length - 1], turned = last && (last.to.x - last.from.x) * (to.z - from.z) - (last.to.z - last.from.z) * (to.x - from.x);
+        if (last?.to === from && Math.abs(turned!) < 0.1) last.to = to; else runs.push({ from, to });
+      });
+      return runs;
+    });
+  }
   /** Where the posts of the fence around a field stand, all the way around from one side of its gate to the other. */
   fenceOf({ x, z, turn }: Field): Point[] {
     const w = FIELD.halfWidth + 0.9, d = FIELD.halfDepth + 0.9, gate = 1.6, corners = [[gate, d], [w, d], [w, -d], [-w, -d], [-w, d], [-gate, d]], posts = [corners[0]];

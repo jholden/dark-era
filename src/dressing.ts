@@ -92,7 +92,7 @@ export function dressBuildings(fog: FogOfWar, ground: Ground, relief: string | u
     const { kind, look, halfWidth: w, halfDepth: d } = b;
     base.compose(at.set(b.x, groundHeight(b.x, b.z), b.z), turn.setFromAxisAngle(UP, b.turn), size.set(1, 1, 1));
     if (kind === 'house') {
-      const { tall, steep, chimney } = houseSize(b), { stony, shutter, door } = looksOf(b), openings = ground.openingsOf(b), { half, sill, top } = WINDOW;
+      const { tall, steep, chimney } = houseSize(b), { stony, shutter } = looksOf(b), openings = ground.openingsOf(b), { half, sill, top } = WINDOW;
       const isOpen = (wall: number) => (x: number, y: number) => openings.some((o) => o.wall === wall && Math.abs(x - (wall === 1 || wall === 2 ? -o.along : o.along)) < half + (shutter ? 0.62 : 0.2) && y > o.floor * FLOOR_HEIGHT + sill - 0.2 && y < o.floor * FLOOR_HEIGHT + top + 0.2) || (wall === 0 && Math.abs(x) < 0.62 && y < 2.25);
       coverRoofs(b);
       [[w, d], [w, d], [d, w], [d, w]].forEach(([long, out], wall) => {
@@ -112,9 +112,7 @@ export function dressBuildings(fog: FogOfWar, ground: Ground, relief: string | u
         if (wall > 1 && (look + wall) % 3 === 0) ivy((random() - 0.5) * long, out + 0.02, ry, tall + steep * 0.5, isOpen(wall));
       });
       if (look % 5 === 1) ivy(-w * 0.95, d + 0.02, 0, tall, isOpen(0));
-      // A door of planks on iron straps, and a worn step in front of it.
-      for (let i = 0; i < 5; i++) add('block', [(i - 2) * 0.186, 1.05, d + 0.1], [0, 0, 0], [0.178, 2.06, 0.035], vary(door, 0.3));
-      for (const y of [0.45, 1.65]) add('block', [-0.1, y, d + 0.125], [0, 0, 0], [0.7, 0.06, 0.02], new THREE.Color(0x26241f));
+      // A worn step in front of the door.
       add('block', [0, 0.02, d + 0.4], [0, 0, 0], [1.3, 0.16, 0.55], vary(0x8f897c, 0.2));
       const c = [chimney, tall + steep * 0.81, -0.5];
       for (let row = 0; row < 25; row++) for (const [side, ry] of [[0, 0], [1, Math.PI / 2], [2, Math.PI], [3, -Math.PI / 2]]) for (let k = 0; k < 3; k++) {

@@ -1,4 +1,5 @@
 // The ground men fight on: where it rises, what is in the way, and what can be seen. Shared by the server and the drawing code.
+import { Land } from './cover';
 import { SMOKE, sightThrough, type Cloud } from './powder';
 import { ACROSS, FORWARD, MAPS, generate, type Building, type Block, type Farm, type MapId, type MapSpec, type Oval, type Wall } from './battlefields';
 
@@ -9,6 +10,8 @@ export interface Opening { wall: 0 | 1 | 2 | 3; along: number; floor: 0 | 1 }
 /** Where a man stands at a window, and which way he looks out. */
 export interface Post extends Point { heading: number; floor: 0 | 1 }
 export const FLOOR_HEIGHT = 2.25;
+/** A front door: how wide and high it is, how far behind the outside of the wall it hangs, and how far it opens. Its hinge is on the left as one sees it from inside. */
+export const DOOR = { half: 0.475, high: 2.1, deep: 0.1, opens: 1.4 };
 const AT_WINDOW = 0.42; // how far behind the outside of the wall he stands
 /** Something that stands beside a building. Nobody can walk through the ones with a size. */
 export interface Prop extends Point { kind: 'woodpile' | 'barrel' | 'well' | 'haystack' | 'cart' | 'loadedCart' | 'graves'; turn: number }
@@ -44,7 +47,8 @@ const smooth = (t: number) => { const k = Math.max(0, Math.min(1, t)); return k 
 export const MAP = { halfWidth: 90, halfDepth: 60 };
 const TRUNK_RADIUS = 0.45;
 /** How men stand at a low wall: so far behind the middle of it, and so far from each other. */
-const LEANING = { back: 0.82, apart: 0.85 };
+const LEANING = { back: 0.97, apart: 0.85 }; // far enough for his hands to stay clear of the stones
+export const WALL_CLICK = 0.9; // how close to a wall one has to point to mean it
 export const WALL_SHELTER = 1.8; // how close behind a wall a man must stand to be covered by it
 const SIGHT_OPEN = 55;
 const SIGHT_INTO_WOODS = 24;
@@ -96,6 +100,9 @@ export interface Mark extends Point { radius: number; depth: number; breach: Poi
 const CELL = 4;
 const cellKey = (x: number, z: number) => Math.floor(x / CELL) * 1000 + Math.floor(z / CELL);
 
+/** Corners men can turn at, and the shortest way from each to every other, for men who need so much room. */
+interface Corners { room: number; jumps: boolean; corners: Point[]; ways: number[][] }
+const FENCE_HALF = 0.06; // its thickness
 export class Ground {
   readonly reaches: Reach[] = [];
   readonly trees: Tree[] = [];
@@ -106,7 +113,8 @@ export class Ground {
   private readonly roads: Wall[] = []; // only for looks, but no tree stands on one
   private readonly craters = new Map<number, Mark[]>();
   private readonly blocks: Block[] = []; // everything men have to walk around
-  private corners = new Map<number, { corners: Point[]; ways: number[][] }>();
+  private corners = new Map<string, Corners>();
+  readonly fences: { from: Point; to: Point }[] = []; // around the fields. Horses jump them, and everyone else has to go around
   private hits: Point[] = []; // on city walls
   breaches: Point[] = []; // in city walls
   private readonly trunks = new Map<number, Tree[]>();
@@ -131,7 +139,7 @@ export class Ground {
       const keys = new Set([-1, 0, 1].flatMap((dx) => [-1, 0, 1].map((dz) => cellKey(tree.x + dx, tree.z + dz))));
       for (const key of keys) this.trunks.set(key, [...(this.trunks.get(key) ?? []), tree]);
     }
-    if (!spec.desert) this.furnish();
+    if (!spec.desert) { this.furnish(); this.fences.push(...new Land(this).fences()); }
     this.gatherBlocks();
   }
   /** Whether nothing else stands within `room` of this spot. */
@@ -228,7 +236,7 @@ export class Ground {
     this.gatherBlocks();
     if (city) this.openWays(ends);
   }
-  private gatherBlocks() { this.blocks.splice(0, Infinity, ...this.buildings, ...this.wallBlocks(), ...this.cliffs(), ...this.deepWater(), ...this.obstacles()); }
+  private gatherBlocks() { this.blocks.splice(0, Infinity, ...this.buildings, ...this.wallBlocks(), ...this.cliffs(), ...this.deepWater(), ...this.obstacles(), ...this.fences.map(({ from, to }) => ({ ...blockAlong(from, to, FENCE_HALF), low: true }))); }
   /** After the ground has changed so much that the old ways may no longer lead anywhere. They are worked out again when someone needs them. */
   private chartAgain() { this.gatherBlocks(); this.corners = new Map(); }
   private wallBlocks(): Block[] { return this.walls.map(({ from, to, rampart }) => blockAlong(from, to, rampart ? RAMPART.half : WALL_HALF_THICKNESS)); }
@@ -443,7 +451,9 @@ export class Ground {
     });
   }
   /** Just outside the front door. */
-  doorOf(b: Building): Point { return this.outOf(b, 0, b.halfDepth + 0.9); }
+  doorOf(b: Building): Point { return this.atDoor(b, 0.9); }
+  /** So far outside the front door, or inside if below 0, and so far to its right. */
+  atDoor(b: Building, ahead: number, aside = 0): Point { return this.outOf(b, aside, b.halfDepth + ahead); }
   /** Somewhere in the middle of a house, out of sight. */
   roomIn(b: Building, share: number): Point { return this.outOf(b, (share * 2 - 1) * Math.max(0.2, b.halfWidth - 1.6), 0); }
   toHouse(house: number, p: Point): number { return this.toBlock(this.buildings[house], p); }
@@ -470,9 +480,10 @@ export class Ground {
   isBlocked(from: Point, to: Point) {
     return this.buildings.some((b) => this.crosses(b, from, to, 0) && !(b.kind === 'tower' && (this.isOnWall(from) || this.isOnWall(to))) && this.toBlock(b, from) > 0 && this.toBlock(b, to) > 0) || (this.isWalledOff(from, to) && !this.isOnWall(from) && !this.isOnWall(to));
   }
-  /** The nearest spot to `p` outside every building and wall, and out of deep water. */
-  outside(p: Point, room: number): Point {
+  /** The nearest spot to `p` outside every building and wall, and out of deep water. A rider `jumps` fences, so they don't count for him. */
+  outside(p: Point, room: number, jumps = false): Point {
     for (const b of this.blocks) {
+      if (jumps && b.low) continue;
       const [across, along] = this.within(b, p), w = b.halfWidth + room, d = b.halfDepth + room;
       if (Math.abs(across) >= w || Math.abs(along) >= d) continue;
       const sideways = w - Math.abs(across) < d - Math.abs(along);
@@ -484,48 +495,61 @@ export class Ground {
     const cos = Math.cos(b.turn), sin = Math.sin(b.turn);
     return { x: b.x + across * cos + along * sin, z: b.z - across * sin + along * cos };
   }
-  private cornersOf(blocks: Block[], room: number): Point[] {
+  private cornersOf(blocks: Block[], room: number, jumps: boolean): Point[] {
     return blocks.flatMap((b) => {
       const w = b.halfWidth + room + 0.1, d = b.halfDepth + room + 0.1;
       return [[-w, -d], [w, -d], [w, d], [-w, d]].map(([across, along]) => this.outOf(b, across, along));
-    }).filter((c) => this.outside(c, room) === c && Math.abs(c.x) < MAP.halfWidth && Math.abs(c.z) < MAP.halfDepth);
+    }).filter((c) => this.outside(c, room, jumps) === c && Math.abs(c.x) < MAP.halfWidth && Math.abs(c.z) < MAP.halfDepth);
   }
   /** Corners a man can turn at, keeping `room` from every building and wall, with the shortest way from each to every other. */
-  private cornersFor(room: number): { corners: Point[]; ways: number[][] } {
-    const known = this.corners.get(room);
+  private cornersFor(room: number, jumps: boolean): Corners {
+    const key = `${room} ${jumps}`, known = this.corners.get(key);
     if (known) return known;
-    const corners = this.cornersOf(this.blocks, room);
-    const ways = corners.map((a) => corners.map((c) => (this.isClear(a, c, room) ? distance(a, c) : Infinity)));
+    const corners = this.cornersOf(jumps ? this.blocks.filter((b) => !b.low) : this.blocks, room, jumps);
+    const ways = corners.map((a) => corners.map((c) => (this.isClear(a, c, room, jumps) ? distance(a, c) : Infinity)));
     corners.forEach((_, via) => ways.forEach((row) => row.forEach((_, to) => { row[to] = Math.min(row[to], row[via] + ways[via][to]); })));
-    const made = { corners, ways };
-    this.corners.set(room, made);
+    const made = { room, jumps, corners, ways };
+    this.corners.set(key, made);
     return made;
   }
   /** Adds the corners beside a new hole in a city wall to the ways already known, which is much quicker than starting over. */
   private openWays(ends: Wall[]) {
     const known = [...this.corners];
     this.corners = new Map(); // the old ones belong to every battle on this map
-    for (const [room, { corners, ways }] of known) {
-      const fresh = this.cornersOf(ends.map(({ from, to }) => blockAlong(from, to, RAMPART.half)), room).filter((c) => corners.every((old) => distance(old, c) > 0.05));
-      const all = [...corners, ...fresh], old = corners.length, direct = fresh.map((c) => all.map((other) => (this.isClear(c, other, room) ? distance(c, other) : Infinity)));
+    for (const [key, { room, jumps, corners, ways }] of known) {
+      const fresh = this.cornersOf(ends.map(({ from, to }) => blockAlong(from, to, RAMPART.half)), room, jumps).filter((c) => corners.every((old) => distance(old, c) > 0.05));
+      const all = [...corners, ...fresh], old = corners.length, direct = fresh.map((c) => all.map((other) => (this.isClear(c, other, room, jumps) ? distance(c, other) : Infinity)));
       const reach = direct.map((row) => all.map((_, to) => { let best = row[to]; if (to < old) for (let via = 0; via < old; via++) best = Math.min(best, row[via] + ways[via][to]); return best; }));
       const table = all.map((_, i) => all.map((_, k) => (i < old && k < old ? ways[i][k] : i >= old ? reach[i - old][k] : reach[k - old][i])));
       for (let via = old; via < all.length; via++) for (const row of table) for (let to = 0; to < all.length; to++) row[to] = Math.min(row[to], row[via] + table[via][to]);
-      this.corners.set(room, { corners: all, ways: table });
+      this.corners.set(key, { room, jumps, corners: all, ways: table });
     }
   }
   /** Works out the ways around everything ahead of time, so the first order of a battle doesn't have to wait for it. */
-  chart(rooms: number[]) { for (const room of rooms) this.cornersFor(room); }
-  isClear(a: Point, c: Point, room: number) { return !this.blocks.some((b) => this.crosses(b, a, c, room - 0.05)); }
+  chart(kinds: [room: number, jumps: boolean][]) { for (const [room, jumps] of kinds) this.cornersFor(room, jumps); }
+  /** How far ahead of a rider a fence crosses his way, below 0 once he is over it, or null if there is none within `reach`. */
+  fenceAhead(p: Point, heading: number, reach: number): number | null {
+    const vx = Math.sin(heading), vz = Math.cos(heading);
+    let nearest: number | null = null;
+    for (const { from, to } of this.fences) {
+      if (distanceToLine(p, from, to) > reach) continue;
+      const dx = to.x - from.x, dz = to.z - from.z, long = Math.hypot(dx, dz), across = (vz * dx - vx * dz) / long;
+      if (Math.abs(across) < 0.35) continue; // he rides along it
+      const ahead = ((from.z - p.z) * dx - (from.x - p.x) * dz) / long / across, t = ((p.x + vx * ahead - from.x) * dx + (p.z + vz * ahead - from.z) * dz) / (long * long);
+      if (t > -0.02 && t < 1.02 && Math.abs(ahead) < Math.min(reach, Math.abs(nearest ?? reach))) nearest = ahead;
+    }
+    return nearest;
+  }
+  isClear(a: Point, c: Point, room: number, jumps = false) { return !this.blocks.some((b) => !(jumps && b.low) && this.crosses(b, a, c, room - 0.05)); }
   /** Where to head first on the way from `from` to `to`: `to` itself, or a corner to turn at if something is in the way. */
-  wayAround(from: Point, to: Point, room: number): Point {
-    if (this.isClear(from, to, room)) return to;
-    const { corners, ways } = this.cornersFor(room);
-    const last = corners.map((c) => (this.isClear(c, to, room) ? distance(c, to) : Infinity));
+  wayAround(from: Point, to: Point, room: number, jumps = false): Point {
+    if (this.isClear(from, to, room, jumps)) return to;
+    const { corners, ways } = this.cornersFor(room, jumps);
+    const last = corners.map((c) => (this.isClear(c, to, room, jumps) ? distance(c, to) : Infinity));
     let best = to, shortest = Infinity;
     corners.forEach((c, i) => {
       const first = distance(from, c);
-      if (first < 0.15 || !this.isClear(from, c, room)) return; // he has already reached this one
+      if (first < 0.15 || !this.isClear(from, c, room, jumps)) return; // he has already reached this one
       const length = first + Math.min(...ways[i].map((way, k) => way + last[k]));
       if (length < shortest) { shortest = length; best = c; }
     });
@@ -537,12 +561,12 @@ export class Ground {
   }
   /** Walls one can shoot over, within `reach` of `p`. */
   lowWalls(p: Point, reach: number): Wall[] { return this.walls.filter((w) => !w.rampart && distanceToLine(p, w.from, w.to) < reach); }
-  /** Places for men to lean on the low walls within `reach` of `p`, on the side away from `enemy`. City walls have a bank to stand on instead. A wall at `p` that someone has `chosen` will do whichever way it runs. */
-  wallPlaces(p: Point, reach: number, enemy: Point, chosen = false): (Point & { heading: number })[] {
+  /** Places for men to lean on the low walls within `reach` of `p`, on the side away from `enemy`. City walls have a bank to stand on instead. The wall at `p` will do whichever way it runs. */
+  wallPlaces(p: Point, reach: number, enemy: Point): (Point & { heading: number })[] {
     return this.lowWalls(p, reach).flatMap(({ from, to }) => {
       const length = distance(from, to), along = { x: (to.x - from.x) / length, z: (to.z - from.z) / length }, beyond = (enemy.x - from.x) * -along.z + (enemy.z - from.z) * along.x > 0 ? 1 : -1;
       const out = { x: -along.z * beyond, z: along.x * beyond }, off = distance(enemy, from) || 1;
-      if (((enemy.x - from.x) * out.x + (enemy.z - from.z) * out.z) / off < 0.4 && !(chosen && distanceToLine(p, from, to) < 1.5)) return []; // it runs toward him, and hides nobody
+      if (((enemy.x - from.x) * out.x + (enemy.z - from.z) * out.z) / off < 0.4 && distanceToLine(p, from, to) > 1.5) return []; // it runs toward him, and hides nobody
       return Array.from({ length: Math.floor((length - 0.4) / LEANING.apart) }, (_, i) => {
         const t = 0.4 + (i + 0.5) * LEANING.apart;
         return { x: from.x + along.x * t - out.x * LEANING.back, z: from.z + along.z * t - out.z * LEANING.back, heading: Math.atan2(out.x, out.z) };
@@ -556,15 +580,15 @@ export class Ground {
       return Math.abs(p.x) < MAP.halfWidth - 1 && Math.abs(p.z) < MAP.halfDepth - 1 && this.toBuilding(p) > 1.3 && this.toWall(p) > 0.75 && this.toRiver(p) > RIVER.half + 1 && this.iceDepth(p) > 1.05 && !this.trees.some((tree) => distance(tree, p) < 1);
     });
   }
-  /** Where sappers at `p` would bridge the deep water: the stretch of river, and the place to work from on their own bank. */
-  bridgeSite(p: Point, reach: number): { from: Point; to: Point; bank: Point } | null {
-    let best: { from: Point; to: Point; bank: Point } | null = null, nearest = reach;
+  /** Where sappers would bridge the deep water at `p`: the stretch of river, and the place to work from on the bank where the `men` are. */
+  bridgeSite(p: Point, men: Point): { from: Point; to: Point; bank: Point } | null {
+    let best: { from: Point; to: Point; bank: Point } | null = null, nearest = RIVER.half;
     for (const { from, to } of this.reaches.filter(({ kind }) => kind === 'deep')) {
       const length = distance(from, to), room = RIVER.timber / 2 + 1, dx = (to.x - from.x) / length, dz = (to.z - from.z) / length;
       if (length < room * 2) continue;
       const along = Math.max(room, Math.min(length - room, (p.x - from.x) * dx + (p.z - from.z) * dz)), at = (d: number): Point => ({ x: from.x + dx * d, z: from.z + dz * d }), middle = at(along), away = distance(middle, p);
       if (away >= nearest || Math.abs(middle.x) > MAP.halfWidth - 4 || Math.abs(middle.z) > MAP.halfDepth - 4) continue;
-      const side = (p.x - middle.x) * -dz + (p.z - middle.z) * dx > 0 ? 1 : -1, off = side * (RIVER.half + 1);
+      const side = (men.x - middle.x) * -dz + (men.z - middle.z) * dx > 0 ? 1 : -1, off = side * (RIVER.half + 1);
       nearest = away;
       best = { from: at(along - RIVER.timber / 2), to: at(along + RIVER.timber / 2), bank: { x: middle.x - dz * off, z: middle.z + dx * off } };
     }
@@ -596,7 +620,7 @@ export class Ground {
   /** Whether even a cannon can get from one army's side to the other's. */
   isPassable(): boolean {
     const start = { x: -MAP.halfWidth * 0.75, z: -MAP.halfDepth * 0.75 }, end = { x: -start.x, z: -start.z };
-    return this.isClear(start, end, 1.3) || this.wayAround(start, end, 1.3) !== end;
+    return this.isClear(start, end, 1.3, true) || this.wayAround(start, end, 1.3, true) !== end;
   }
 
   /** Below 1 in the clearing, above 1 in the forest around it. */

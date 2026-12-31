@@ -119,8 +119,8 @@ progress.low::-webkit-progress-value { background: linear-gradient(#e8685a, #8f1
 #morale { direction: rtl; }
 #crest { width: 178px; padding: 7px 10px 9px; display: flex; flex-direction: column; align-items: center; background: var(--plate); box-shadow: inset 0 0 0 1px #000, inset 0 0 0 2px var(--bronze), 0 8px 24px #000a; border-bottom: 4px solid var(--nation); }
 #crest img { width: 74px; height: 46px; object-fit: cover; box-shadow: 0 0 0 1px #000, 0 0 0 2px var(--gold); }
-#you { position: fixed; top: 0; left: 0; font: 700 19px/1 var(--display); color: var(--bright); text-shadow: 0 0 3px #000, 0 1px 3px #000, 0 0 12px #000; pointer-events: none; }
-#you::after { content: ''; display: block; width: 0; margin: 3px auto 0; border: 5px solid transparent; border-top-color: var(--gold); border-bottom: 0; }
+.mark { position: fixed; top: 0; left: 0; font: 700 19px/1 var(--display); color: var(--bright); text-shadow: 0 0 3px #000, 0 1px 3px #000, 0 0 12px #000; pointer-events: none; }
+.mark::after { content: ''; display: block; width: 0; margin: 3px auto 0; border: 5px solid transparent; border-top-color: var(--gold); border-bottom: 0; }
 #storm { font: 600 14px var(--display); color: #b9d3e6; }
 #clock { margin-top: 4px; font: 700 23px/1.1 var(--display); color: var(--bright); font-variant-numeric: tabular-nums; }
 #role { font-size: 15px; line-height: 1.1; color: var(--muted); }
@@ -157,7 +157,8 @@ progress.low::-webkit-progress-value { background: linear-gradient(#e8685a, #8f1
 #buttons { display: flex; gap: 24px; margin: 5px 0; justify-content: center; }
 #buttons h3 { margin: 0 0 4px; font-size: 12px; }
 #drill, #formations, #orders-other { display: grid; grid-template-columns: repeat(2, 118px); gap: 5px; }
-#orders-other { grid-template-columns: repeat(2, 132px); }
+#orders-other { grid-template-columns: repeat(3, 126px); }
+@media (max-width: 1000px) { #orders-other { grid-template-columns: repeat(2, 126px); } }
 #buttons button { position: relative; display: flex; align-items: center; gap: 8px; height: 46px; padding: 0 10px; font-size: 17px; line-height: 1; color: var(--paper); background: var(--raised); box-shadow: inset 0 0 0 1px #000, inset 0 0 0 2px #7a5a2677; }
 #buttons svg { flex: none; color: var(--gold); }
 #buttons .next, #buttons [aria-pressed=true] { color: var(--ink); background: var(--brass); opacity: 1; }

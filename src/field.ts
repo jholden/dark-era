@@ -5,14 +5,13 @@ import { Army, type Blow, type Detail, type Figure } from './army';
 import { blow, turnWind } from './flags';
 import { FogOfWar } from './fog';
 import { Shine } from './shine';
-import { trample } from './countryside';
-import { buildLandscape, drawTrees, groundHeight, letFall, driftFalling, scar, setGround, showWorks, addFinery, type Landscape } from './landscape';
+import { buildLandscape, drawTrees, groundHeight, letFall, driftFalling, scar, setGround, showWorks, addFinery, type Landscape, swingDoors } from './landscape';
 import { lightOf, type Light } from './light';
 import { buildMist } from './mist';
 import type { MapId } from './battlefields';
-import { MAP, groundOf, type Ground, type Mark, type Point } from './map';
+import { MAP, WALL_CLICK, groundOf, type Ground, type Mark, type Point } from './map';
 import type { BattleView, Nation, Recruit } from './protocol';
-import { GUN_CREW, SHELL, carriesTorch, isMounted, isMusketeer, type Side, type UnitType } from './sim';
+import { GUN_CREW, JUMP, SHELL, carriesTorch, isMounted, isMusketeer, type Side, type UnitType } from './sim';
 import { clarity, stormKind } from './weather';
 import { Smoke } from './smoke';
 import { Winter } from './winter';
@@ -388,6 +387,7 @@ export class Field {
 
     if (!view.winner) this.watch(view);
     showWorks(this.landscape, view.works);
+    this.openDoors = view.doors;
     const marks = new Set(view.marks);
     for (const shot of view.shots) {
       const cannon = shot.kind !== 'musket';
@@ -449,6 +449,9 @@ export class Field {
   living(): Figure[] { return [...this.army.figures.values()].filter((f) => f.visible && f.deadFor === null); }
   /** The men you can command now. */
   leader(side: Side): Figure | undefined { return this.living().find((f) => f.recruit.side === side && f.recruit.role === 'leader' && (side !== this.side || f.recruit.seat === this.army.seat)); }
+  /** The other general on the player's side, in a pair. */
+  ally(): Figure | undefined { return this.living().find((f) => f.recruit.side === this.side && f.recruit.role === 'leader' && f.recruit.seat !== this.army.seat); }
+  private openDoors: [number, number][] = [];
   private commands: number[] = [0]; // the seats on the player's side whose men he may order
   /** Whether a man is under the player's command, even if he is running away. */
   obeys({ side, seat }: Recruit): boolean { return side === this.side && this.commands.includes(seat); }
@@ -508,12 +511,13 @@ export class Field {
     }
     const detail = this.detail();
     if (detail !== this.treesDrawn) { this.treesDrawn = detail; drawTrees(this.landscape, this.foliage(detail)); }
+    for (const f of this.living()) f.fence = f.horse && f.speed > 0.3 ? this.ground.fenceAhead(f, f.heading, JUMP.from) : null;
+    swingDoors(this.landscape, this.openDoors, pace);
     this.army.animate(pace, this.scenic ? NOBODY : selected, detail, this.scenic ? null : this.side, this.view.setFromProjectionMatrix(this.sight.multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse)));
     const { falling } = this.landscape, over = new THREE.Vector3(this.focus.x, height, this.focus.z);
     driftFalling(falling, new THREE.Vector3(over.x + sin * this.zoom * 0.35, height + this.zoom * 0.25, over.z + cos * this.zoom * 0.35), over.clone().sub(this.wasOver), Math.max(16, this.zoom * 1.3), this.storm.now, pace);
     this.wasOver = over;
     falling.material.uniforms.pixels.value = this.renderer.domElement.height;
-    for (const fences of this.landscape.fences) if (trample(fences, this.living(), pace)) this.landscape.scarred = true;
     this.landscape.lawn?.follow(this.focus.x, this.focus.z);
     if (this.clock > this.nextHearth) {
       this.nextHearth = this.clock + HEARTH_EVERY;
@@ -638,16 +642,26 @@ export class Field {
     return hit ? { x: hit.point.x, z: hit.point.z } : null;
   }
 
-  /** The house under the pointer, by its middle. */
-  houseAt(screenX: number, screenY: number): Point | null {
+  /** The first thing that `find` recognizes along the line of sight, from `high` above the ground down to it. */
+  private under<T>(screenX: number, screenY: number, high: number, find: (p: Point) => T | null): T | null {
     const down = this.groundAt(screenX, screenY), from = this.camera.position;
     if (!down) return null;
-    const low = groundHeight(down.x, down.z), far = Math.hypot(down.x - from.x, down.z - from.z, low - from.y);
-    for (let back = Math.min(far, 16); back >= 0; back -= 0.4) { // from the highest a roof can be, down along the line of sight
-      const t = 1 - back / far, p = { x: from.x + (down.x - from.x) * t, z: from.z + (down.z - from.z) * t }, house = this.ground.houseNear(p, 0);
-      if (house !== null && from.y + (low - from.y) * t - low < 6) { const { x, z } = this.ground.buildings[house]; return { x, z }; }
+    const low = groundHeight(down.x, down.z), t0 = high / Math.max(high, from.y - low), far = Math.hypot(down.x - from.x, down.z - from.z);
+    for (let back = Math.min(t0 * far, 16); back >= 0; back -= 0.2) {
+      const t = 1 - back / far, found = find({ x: from.x + (down.x - from.x) * t, z: from.z + (down.z - from.z) * t });
+      if (found !== null) return found;
     }
-    return null;
+    return find(down);
+  }
+  /** The house under the pointer, by its middle. */
+  houseAt(screenX: number, screenY: number): Point | null {
+    const house = this.under(screenX, screenY, 6, (p) => this.ground.houseNear(p, 0));
+    return house === null ? null : this.ground.buildings[house];
+  }
+  /** The low wall under the pointer, or the city wall. */
+  wallAt(screenX: number, screenY: number): (Point & { rampart: boolean }) | null {
+    const wallNear = (rampart: boolean) => (p: Point) => { const wall = this.ground.nearestWall(p, WALL_CLICK); return wall?.rampart === rampart ? wall : null; };
+    return this.under(screenX, screenY, 1, wallNear(false)) ?? this.under(screenX, screenY, 4, wallNear(true));
   }
 
   private onScreen(f: Figure, up: number): { x: number; y: number } {
@@ -663,10 +677,9 @@ export class Field {
       return { x: this.camera.position.x + way.x * far, z: this.camera.position.z + way.z * far };
     });
   }
-  /** Where on the screen a name over your general's head goes, or null if he isn't in view. */
-  overLeader(side: Side): { x: number; y: number } | null {
-    const you = this.leader(side);
-    const at = you && this.onScreen(you, 3.6);
+  /** Where on the screen a word over someone's head goes, or null if he isn't in view. */
+  overHead(of: Figure | undefined): { x: number; y: number } | null {
+    const at = of && this.onScreen(of, 3.6);
     return at && at.x > 0 && at.x < innerWidth && at.y > 0 && at.y < innerHeight ? at : null;
   }
 

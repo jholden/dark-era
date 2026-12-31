@@ -13,7 +13,7 @@ export type Nation = keyof typeof NATIONS;
 /** What never changes about a man. Sent once, the first time a player sees him. */
 export interface Recruit { id: number; side: Side; type: UnitType; role: Role; regiment: number; seat: number; banner: number; height: number }
 
-export const POSES = ['march', 'ready', 'aim', 'reload', 'empty', 'strike', 'charge', 'haul', 'lift', 'wheel', 'trail', 'fetch', 'carry', 'load', 'wait', 'ears', 'stumble', 'dig'] as const;
+export const POSES = ['march', 'ready', 'aim', 'reload', 'empty', 'strike', 'charge', 'haul', 'lift', 'wheel', 'trail', 'fetch', 'carry', 'load', 'wait', 'ears', 'stumble', 'dig', 'door'] as const;
 export type Pose = (typeof POSES)[number];
 /** id, x, z, heading, index into POSES, 1 if running away, 1 if firing at will, his duty in a square, at a wall or in a house (see dutyOf) */
 export type Sighting = [number, number, number, number, number, number, number, number];
@@ -51,6 +51,7 @@ export interface BattleView {
   health: number; // your general's, from 0 to 1
   morale: number; // your army's, from 0 to 1
   works: { bridge: boolean; from: { x: number; z: number }; to: { x: number; z: number }; ditch: { x: number; z: number }; done: number }[]; // what sappers are building
+  doors: [house: number, open: number][]; // those that aren't shut, from 0 to 1
   legions: [id: number, morale: number, works: number][]; // your own, morale from 0 to 100, and how much more they can build
   reserves: number; // legions you can still call in
   casualties: { yours: number; theirs: number | null }; // theirs are only counted once the battle is over
@@ -88,6 +89,7 @@ export type ServerMessage =
 export function poseOf(s: Soldier): Pose {
   if (s.striking > 0) return 'strike';
   if (isDown(s)) return 'stumble';
+  if (s.doorway?.ahead != null || s.shutting) return 'door';
   if (s.within !== null) return 'aim'; // in any other pose his musket would go through a wall, a windowsill or the ceiling; he loads out of sight
   if (s.charging) return 'charge';
   if (s.digs && !s.goal) return 'dig';

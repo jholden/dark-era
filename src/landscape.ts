@@ -9,7 +9,7 @@ import { buildBanks, buildFences, buildUndergrowth, buildYards } from './country
 import { Land } from './cover';
 import type { FogOfWar } from './fog';
 import { ACROSS, FORWARD, type Building, type Wall } from './battlefields';
-import { FLOOR_HEIGHT, MAP, RAMPART, RIVER, distance, groundOf, randomFrom, type Ground, type Opening, type Point, type Mark } from './map';
+import { DOOR, FLOOR_HEIGHT, MAP, RAMPART, RIVER, distance, groundOf, randomFrom, type Ground, type Opening, type Point, type Mark } from './map';
 import { simplified } from './simplify';
 import { box, hoop, limb, merge, paint, turned, type V3 } from './shapes';
 
@@ -27,7 +27,7 @@ const HORSE = { tail: 1.8, nose: 1.65, thick: 0.35 }; // how far it reaches behi
 /** How far a horse has to stand forward, or back if below zero, to keep its tail and nose out of buildings and walls. */
 export function horseRoom(p: { x: number; z: number }, heading: number): number {
   const beyond = (reach: number, way: number) => {
-    for (let d = 0.3; d <= reach; d += 0.3) { const at = { x: p.x + Math.sin(heading) * d * way, z: p.z + Math.cos(heading) * d * way }; if (current.outside(at, HORSE.thick) !== at) return reach - d + 0.3; }
+    for (let d = 0.3; d <= reach; d += 0.3) { const at = { x: p.x + Math.sin(heading) * d * way, z: p.z + Math.cos(heading) * d * way }; if (current.outside(at, HORSE.thick, true) !== at) return reach - d + 0.3; }
     return 0;
   };
   return beyond(HORSE.tail, -1) - beyond(HORSE.nose, 1);
@@ -42,7 +42,7 @@ export const sway = (stiffness: string, amount: number) => `
   vec2 lean = vec2(dot(instanceMatrix[0].xz, windDirection), dot(instanceMatrix[2].xz, windDirection));
   transformed.xz += lean * bendBy;`;
 
-export interface Landscape { group: THREE.Group; surface: THREE.Mesh; grass: THREE.Object3D; falling: Falling; ground: Ground; scarred: boolean; lamps: boolean; chimneys: THREE.Vector3[]; built: THREE.Material; fences: THREE.Mesh[]; land: Land; lawn?: Lawn; dressed?: boolean; sites: Map<string, THREE.Mesh> } // `built` is for what sappers build
+export interface Landscape { group: THREE.Group; surface: THREE.Mesh; grass: THREE.Object3D; falling: Falling; ground: Ground; scarred: boolean; lamps: boolean; chimneys: THREE.Vector3[]; built: THREE.Material; land: Land; doors: Doors | null; lawn?: Lawn; dressed?: boolean; sites: Map<string, THREE.Mesh> } // `built` is for what sappers build
 export function buildLandscape(fog: FogOfWar, ground: Ground, lamps: boolean): Landscape {
   setGround(ground);
   const group = new THREE.Group();
@@ -52,10 +52,10 @@ export function buildLandscape(fog: FogOfWar, ground: Ground, lamps: boolean): L
   const { snowy, desert } = ground.spec;
   if (!snowy && !desert) grass.add(buildFlowers(fog, ground, land));
   if (!desert) grass.add(...buildUndergrowth(fog, ground, land), ...buildBanks(fog, ground));
-  const fences = desert ? [] : buildFences(fog, ground, land);
+  const doors = buildDoors(fog, ground);
   const falling = snowy ? buildFlakes(new THREE.Color(1, 1, 1), 0.75, CALM_FLAKES) : desert ? buildFlakes(new THREE.Color(0.8, 0.6, 0.36), 0.5, 0) : buildRain();
-  group.add(surface, grass, ...buildTrees(fog, ground), rocks, ...buildFarms(fog, ground, lamps), ...buildRiver(fog, ground), ...fences, falling);
-  return { land, group, surface, grass, fences, falling, ground, scarred: false, sites: new Map(), lamps, chimneys: ground.buildings.filter((b) => b.kind === 'house' && b.look % 3 !== 2 && !desert).map(chimneyTop), built: fog.apply(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 }), { color: 'diffuseColor.rgb *= 0.65 + 0.6 * noise(vField.xz * 6.0 + vField.y * 5.0);' }) };
+  group.add(surface, grass, ...buildTrees(fog, ground), rocks, ...buildFarms(fog, ground, lamps), ...buildRiver(fog, ground), ...(desert ? [] : buildFences(fog, ground, land)), ...(doors ? [doors.mesh] : []), falling);
+  return { land, doors, group, surface, grass, falling, ground, scarred: false, sites: new Map(), lamps, chimneys: ground.buildings.filter((b) => b.kind === 'house' && b.look % 3 !== 2 && !desert).map(chimneyTop), built: fog.apply(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 }), { color: 'diffuseColor.rgb *= 0.65 + 0.6 * noise(vField.xz * 6.0 + vField.y * 5.0);' }) };
 }
 
 /** What only the highest graphics show: the craft in the buildings, and grass and wheat, which don't do well in snow or sand. */
@@ -418,7 +418,7 @@ function buildGrass(fog: FogOfWar, ground: Ground, land: Land): THREE.InstancedM
   for (let i = 0; i < mesh.count;) {
     const x = (random() * 2 - 1) * MAP.halfWidth, z = (random() * 2 - 1) * MAP.halfDepth;
     const depth = ground.woodsDepth({ x, z });
-    if (ground.iceDepth({ x, z }) < 1.02 || ground.outside({ x, z }, 0.2).x !== x || ground.toRiver({ x, z }) < RIVER.half + 0.8) continue;
+    if (ground.iceDepth({ x, z }) < 1.02 || ground.outside({ x, z }, 0.2, true).x !== x || ground.toRiver({ x, z }) < RIVER.half + 0.8) continue;
     const reeds = ground.marshDepth({ x, z }) < 1, { road, field } = land.at({ x, z });
     if (road > 0.45 || field > 0.4) continue;
     // Thick in patches, thinner under the trees.
@@ -569,7 +569,7 @@ function buildRocks(fog: FogOfWar, ground: Ground, land: Land): THREE.InstancedM
     if (alone) home = { x: (random() * 2 - 1) * MAP.halfWidth, z: (random() * 2 - 1) * MAP.halfDepth };
     const x = home.x + (alone ? 0 : (random() - 0.5) * 3.4), z = home.z + (alone ? 0 : (random() - 0.5) * 3.4);
     const { road, field } = land.at({ x, z });
-    if (ground.outside({ x, z }, 1).x !== x || ground.toRiver({ x, z }) < RIVER.half + 1 || road > 0.1 || field > 0.1) continue;
+    if (ground.outside({ x, z }, 1, true).x !== x || ground.toRiver({ x, z }) < RIVER.half + 1 || road > 0.1 || field > 0.1) continue;
     matrix.compose(new THREE.Vector3(x, groundHeight(x, z), z), turn.setFromEuler(new THREE.Euler(random(), random() * 6, random())), new THREE.Vector3(s, s, s));
     mesh.setMatrixAt(i++, matrix);
   }
@@ -613,7 +613,10 @@ function hollowWalls({ halfWidth: w, halfDepth: d }: Building, openings: Opening
   const thick = 0.2, { half, sill, top } = WINDOW, frame = shutter === null ? TIMBER : 0xe6dfcc;
   const parts = ([0, 1, 2, 3] as const).flatMap((wall) => {
     const long = (wall < 2 ? w : d) - (wall < 2 ? 0 : thick), out = (wall < 2 ? d : w) - thick / 2, mine = openings.filter((o) => o.wall === wall), pieces: THREE.BufferGeometry[] = [];
-    const slab = (from: number, to: number, low: number, high: number) => { if (to - from > 0.01 && high - low > 0.01) pieces.push(box([(from + to) / 2, (low + high) / 2, out], [to - from, high - low, thick], color)); };
+    const slab = (from: number, to: number, low: number, high: number): void => {
+      if (!wall && from < DOOR.half && to > -DOOR.half && low < DOOR.high) { slab(from, -DOOR.half, low, high); slab(DOOR.half, to, low, high); slab(Math.max(from, -DOOR.half), Math.min(to, DOOR.half), DOOR.high, high); return; } // the doorway
+      if (to - from > 0.01 && high - low > 0.01) pieces.push(box([(from + to) / 2, (low + high) / 2, out], [to - from, high - low, thick], color));
+    };
     let low = -1.6;
     for (const floor of [0, 1] as const) {
       const holes = mine.filter((o) => o.floor === floor).map(({ along }) => (wall === 1 || wall === 2 ? -along : along)).sort((a, b) => a - b), up = floor * FLOOR_HEIGHT; // seen from outside, two of the walls run the other way
@@ -629,8 +632,61 @@ function hollowWalls({ halfWidth: w, halfDepth: d }: Building, openings: Opening
     slab(-long, long, low, tall);
     return pieces.map((piece) => piece.rotateY([0, Math.PI, Math.PI / 2, -Math.PI / 2][wall]));
   });
-  return [...parts, box([0, tall / 2 - 0.2, 0], [w * 2 - 2, tall, d * 2 - 2], PANE), ...(openings.some(({ floor }) => floor) ? [box([0, FLOOR_HEIGHT - 0.1, 0], [w * 2 - thick * 2, 0.14, d * 2 - thick * 2], 0x3a2a1c)] : [])];
+  return [...parts, box([0, tall / 2 - 0.2, -0.2], [w * 2 - 2, tall, d * 2 - 2.4], PANE), ...doorway(d), ...(openings.some(({ floor }) => floor) ? [box([0, FLOOR_HEIGHT - 0.1, 0], [w * 2 - thick * 2, 0.14, d * 2 - thick * 2], 0x3a2a1c)] : [])];
 }
+/** The frame of a front door. */
+const doorway = (d: number) => [...[-1, 1].map((s) => box([s * (DOOR.half + 0.05), DOOR.high / 2, d - 0.05], [0.1, DOOR.high, 0.3], TIMBER)), box([0, DOOR.high + 0.05, d - 0.05], [DOOR.half * 2 + 0.2, 0.1, 0.3], TIMBER)];
+/** What a house stands on: stones all around, open at the door, and a floor. */
+function footing(w: number, d: number, out: number, top: number, color: number): THREE.BufferGeometry[] {
+  const deep = 1.1, thick = 0.24 + out, y = (top - deep) / 2, high = top + deep, side = w + out - DOOR.half - 0.1;
+  return [
+    box([0, y, -d - out + thick / 2], [(w + out) * 2, high, thick], color), ...[-1, 1].flatMap((s) => [box([s * (w + out - thick / 2), y, 0], [thick, high, (d + out) * 2], color), box([s * (DOOR.half + 0.1 + side / 2), y, d + out - thick / 2], [side, high, thick], color)]),
+    box([0, -deep / 2, 0], [w * 2, deep + 0.03, d * 2 + out], 0x4a3626),
+  ];
+}
+/** Planks on iron straps, with the hinge at x = 0. The color is each house's own. */
+function doorLeaf(): THREE.BufferGeometry {
+  const wide = DOOR.half * 2, plank = wide / 5;
+  return merge([
+    ...Array.from({ length: 5 }, (_, i) => box([(i + 0.5) * plank, DOOR.high / 2 + 0.01, 0], [plank * 0.96, DOOR.high - 0.03, 0.055], [0xffffff, 0xdcdcdc, 0xf2f2f2, 0xd0d0d0, 0xe8e8e8][i])),
+    ...[0.45, 1.65].map((y) => box([wide * 0.42, y, 0], [wide * 0.8, 0.06, 0.08], 0x33302c)), box([wide - 0.1, 1.02, 0], [0.06, 0.06, 0.2], 0x2a2724),
+  ]);
+}
+interface Doors { mesh: THREE.InstancedMesh; houses: number[]; open: Float32Array }
+function buildDoors(fog: FogOfWar, ground: Ground): Doors | null {
+  const houses = ground.buildings.flatMap(({ kind }, i) => (kind === 'house' ? [i] : []));
+  if (!houses.length) return null;
+  const mesh = new THREE.InstancedMesh(doorLeaf(), fog.apply(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85 }), { color: 'diffuseColor.rgb *= 0.72 + 0.4 * noise(vec2(vField.x + vField.z, vField.y * 0.3) * 14.0);' }), houses.length);
+  houses.forEach((house, i) => mesh.setColorAt(i, new THREE.Color(ground.spec.desert ? 0x5b3d26 : looksOf(ground.buildings[house]).door)));
+  mesh.castShadow = mesh.receiveShadow = true;
+  const doors = { mesh, houses, open: new Float32Array(houses.length) };
+  houses.forEach((_, i) => hangDoor(ground, doors, i));
+  mesh.computeBoundingSphere();
+  return doors;
+}
+function hangDoor(ground: Ground, { mesh, houses, open }: Doors, i: number) {
+  const b = ground.buildings[houses[i]], { x, z } = ground.atDoor(b, -DOOR.deep, -DOOR.half);
+  mesh.setMatrixAt(i, new THREE.Matrix4().makeRotationY(b.turn + open[i] * DOOR.opens).setPosition(x, groundHeight(b.x, b.z), z));
+}
+const DOOR_SPEED = 2; // how much of the way it can swing in a second
+/** Swings the doors toward where they should be. */
+export function swingDoors({ ground, doors }: Landscape, open: [number, number][], dt: number) {
+  if (!doors) return;
+  const goals = new Map(open);
+  doors.houses.forEach((house, i) => {
+    const off = (goals.get(house) ?? 0) - doors.open[i];
+    if (Math.abs(off) < 0.001) return;
+    doors.open[i] += Math.sign(off) * Math.min(Math.abs(off), DOOR_SPEED * dt);
+    hangDoor(ground, doors, i);
+    doors.mesh.instanceMatrix.needsUpdate = true;
+  });
+}
+/** How high the low wall in front of `p` reaches, or null if there is none. */
+export function wallTop(p: Point, heading: number): number | null {
+  const at = { x: p.x + Math.sin(heading) * LEANS_AT, z: p.z + Math.cos(heading) * LEANS_AT }, wall = current.lowWalls(at, 0.5)[0];
+  return wall ? groundHeight(at.x, at.z) + (wall.earth ? EARTH_TOP : WALL_TOP) : null;
+}
+const LEANS_AT = 0.97, WALL_TOP = 1.04, EARTH_TOP = 1.2;
 /** How high a floor of the house at `p` is. */
 export function floorHeight(p: Point, floor: 0 | 1): number {
   const house = current.houseNear(p, 0.5);
@@ -639,12 +695,12 @@ export function floorHeight(p: Point, floor: 0 | 1): number {
 /** Every look has its own colors, height and chimney; some houses are timbered, some bare stone, and some have an upper floor. */
 function house(building: Building, openings: Opening[]): THREE.BufferGeometry[] {
   const { halfWidth: w, halfDepth: d } = building, { floors, tall, steep, chimney } = houseSize(building), beam = 0.17;
-  const { timbered, stony, walls, shutter, door } = looksOf(building);
+  const { timbered, stony, walls, shutter } = looksOf(building), besideDoor = DOOR.half + 0.1;
   const posts = [-w, -w / 3, w / 3, w].flatMap((x) => [-1, 1].map((s) => box([x, tall / 2, s * d], [beam, tall, beam], TIMBER)));
-  const rails = [0.95, ...(floors === 2 ? [2.65] : []), tall - 0.08].flatMap((y) => [-1, 1].flatMap((s) => [box([0, y, s * d], [w * 2, beam, beam], TIMBER), box([s * w, y, 0], [beam, beam, d * 2], TIMBER)]));
+  const rails = [0.95, ...(floors === 2 ? [2.65] : []), tall - 0.08].flatMap((y) => [-1, 1].flatMap((s) => [...(s > 0 && y < DOOR.high ? [-1, 1].map((k) => box([k * (w + besideDoor) / 2, y, d], [w - besideDoor, beam, beam], TIMBER)) : [box([0, y, s * d], [w * 2, beam, beam], TIMBER)]), box([s * w, y, 0], [beam, beam, d * 2], TIMBER)]));
   return [
-    ...hollowWalls(building, openings, tall, walls, shutter), box([0, -0.3, 0], [w * 2 + 0.16, 1.6, d * 2 + 0.16], STONE),
-    ...(timbered && !stony ? [...posts, ...rails] : []), box([0, 1.05, d + 0.03], [0.95, 2.1, 0.12], door), box([0.32, 1.05, d + 0.1], [0.07, 0.07, 0.06], 0x1d1a18),
+    ...hollowWalls(building, openings, tall, walls, shutter), ...footing(w, d, 0.08, 0.5, STONE),
+    ...(timbered && !stony ? [...posts, ...rails] : []),
     ...roofed(building, walls),
     box([chimney, tall + steep * 0.81, -0.5], [0.75, 2.4, 0.75], STONE), box([chimney, tall + steep * 0.81 + 1.25, -0.5], [0.92, 0.16, 0.92], 0x6f695e),
   ];
@@ -696,8 +752,8 @@ function mudHouse(building: Building, openings: Opening[]): THREE.BufferGeometry
   const beams = Array.from({ length: Math.round(w * 1.4) }, (_, i) => box([-w + ((i + 0.5) * 2 * w) / Math.round(w * 1.4), tall - 0.42, 0], [0.13, 0.13, d * 2 + 0.55], TIMBER));
   const hole = (x: number, y: number, z: number, wide: number, high: number) => box([x, y, z], [wide, high, 0.1], PANE);
   return [
-    ...hollowWalls(building, openings, tall, mud, null), box([0, tall - 0.08, 0], [w * 2, 0.16, d * 2], mud), box([0, -0.2, 0], [w * 2 + 0.22, 1.5, d * 2 + 0.22], edge), ...rim(0, tall + 0.18, 0, w, d), ...beams,
-    box([0, 1, d + 0.02], [0.95, 2, 0.12], 0x5b3d26), box([0, 2.08, d + 0.04], [1.3, 0.16, 0.16], TIMBER),
+    ...hollowWalls(building, openings, tall, mud, null), box([0, tall - 0.08, 0], [w * 2, 0.16, d * 2], mud), ...footing(w, d, 0.11, 0.55, edge), ...rim(0, tall + 0.18, 0, w, d), ...beams,
+    box([0, 2.18, d + 0.04], [1.4, 0.16, 0.16], TIMBER),
     ...(upper ? [box([ux, tall + 1.15, 0], [uw * 2, 2.3, ud * 2], mud), ...rim(ux, tall + 2.42, 0, uw, ud), hole(ux, tall + 1.3, ud + 0.01, 0.5, 0.7)] : []),
     ...(look % 4 === 1 ? [...[-1, 1].map((s) => box([s * 1.5, 1.05, d + 1.7], [0.09, 2.3, 0.09], TIMBER)), box([0, 0, 0], [3.5, 0.05, 1.9], 0xa8643c).rotateX(0.12).translate(0, 2.28, d + 0.9)] : []), // an awning
   ];
@@ -818,15 +874,21 @@ function buildFarms(fog: FogOfWar, ground: Ground, lamps: boolean): THREE.Mesh[]
       }
       continue;
     }
-    // Two courses of rough stones, following the lie of the land.
+    // Two courses of rough stones, following the lie of the land, under flat ones that a musket can lie on.
     const length = distance(from, to), turn = Math.atan2(-(to.z - from.z), to.x - from.x);
-    for (const [y, size, thick] of [[0.18, 0.75, 0.58], [0.62, 0.62, 0.48], [0.97, 0.7, 0.42]]) for (let along = 0; along < length; along += size) {
+    for (const [y, size, thick] of [[0.18, 0.75, 0.58], [0.66, 0.62, 0.48], [WALL_TOP - 0.1, 0.7, 0.46]]) for (let along = 0; along < length; along += size) {
       const t = Math.min(1, (along + size / 2) / length), x = from.x + (to.x - from.x) * t, z = from.z + (to.z - from.z) * t;
       const shade = new THREE.Color(ground.spec.desert ? 0xb8925e : STONE).multiplyScalar(0.72 + random() * 0.5).getHex();
-      const low = y < 0.3, split = 0.35 + random() * 0.3; // sometimes two stones to a length
-      const pair = (random() < 0.35 ? [split, 1 - split] : [1]).map((share, k, { length }) => fieldstone([size * share * 1.08, (low ? 0.86 : 0.45) * (0.92 + random() * 0.14), thick * (0.92 + random() * 0.24)], new THREE.Color(shade).multiplyScalar(0.88 + random() * 0.24).getHex(), random).rotateZ((random() - 0.5) * 0.14).translate(length < 2 ? 0 : ((k ? split : split - 1) * size) / 2, 0, 0));
+      const low = y < 0.3, flat = y > 0.9, split = 0.35 + random() * 0.3; // sometimes two stones to a length
+      const pair = (random() < 0.35 ? [split, 1 - split] : [1]).map((share, k, { length }) => fieldstone([size * share * 1.08, (low ? 0.86 : flat ? 0.3 : 0.45) * (0.92 + random() * 0.14), thick * (0.92 + random() * 0.24)], new THREE.Color(shade).multiplyScalar(0.88 + random() * 0.24).getHex(), random).rotateZ(flat ? 0 : (random() - 0.5) * 0.14).translate(length < 2 ? 0 : ((k ? split : split - 1) * size) / 2, 0, 0));
       const stone = merge(pair);
-      parts.push(stone.rotateY(turn + (random() - 0.5) * 0.08).translate(x, groundHeight(x, z) + y, z));
+      stone.rotateY(turn + (random() - 0.5) * 0.08);
+      if (flat) { // level on top, and no higher or lower than the ground under it
+        const spots = stone.attributes.position;
+        for (let i = 0; i < spots.count; i++) spots.setY(i, Math.max(-0.12, Math.min(0.1, spots.getY(i))) + groundHeight(x + spots.getX(i), z + spots.getZ(i)) - groundHeight(x, z));
+        stone.computeVertexNormals();
+      }
+      parts.push(stone.translate(x, groundHeight(x, z) + y, z));
       stones.push({ x, z, first, count: stone.attributes.position.count });
       first += stone.attributes.position.count;
     }

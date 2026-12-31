@@ -645,11 +645,7 @@ const ACTIONS: { action: Action; key: string; label: string; hint: string }[] = 
   { action: 'square', key: 'Z', label: 'Square', hint: 'Stops cavalry. Slow to move' },
   { action: 'skirmish', key: 'K', label: 'Skirmish', hint: 'Spread out: much harder to shoot, but cavalry cuts them down' },
   { action: 'face', key: 'N', label: 'Face enemy', hint: 'Turn toward the nearest enemy you can see, in the same formation' },
-  { action: 'wall', key: 'J', label: 'Man the wall', hint: 'Line up along the nearest low walls and rest muskets on top. Better aim, and good cover. You can also right-click a wall' },
-  { action: 'enter', key: 'U', label: 'Enter house', hint: 'Men go into the nearest house, one for each window, and shoot from there. The flag bearer stays outside. You can also right-click a house' },
   { action: 'dig', key: 'O', label: 'Dig in', hint: 'Sappers throw up an earth wall in front of them, facing the enemy, with a ditch before it. It takes a full legion about 20 seconds' },
-  { action: 'bridge', key: 'I', label: 'Bridge', hint: 'Sappers lay a narrow bridge over the nearest deep water. It takes a full legion about 30 seconds, and two cannonballs bring it down' },
-  { action: 'break', key: 'P', label: 'Break wall', hint: 'Sappers hack a hole in the nearest wall. A city wall takes much longer' },
   { action: 'stop', key: 'X', label: 'Stop', hint: 'Halt and shoulder arms' },
   { action: 'general', key: 'Space', label: 'You', hint: 'Find and select yourself' },
 ];
@@ -664,11 +660,14 @@ const buttons = new Map(ACTIONS.map(({ action, key, label, hint }) => {
   return [action, button] as const;
 }));
 
-function orderSelected(command: Command) {
-  if (selected.size && battle && !battle.winner) send({ type: 'command', ids: [...selected], command });
+function orderSelected(command: Command, ids = [...selected]) {
+  if (ids.length && battle && !battle.winner) send({ type: 'command', ids, command });
 }
 const chosen = () => field.mine(side).filter((f) => selected.has(f.recruit.id));
 const allAtWill = (men: Figure[]) => men.length > 0 && men.every((f) => f.atWill);
+const isSapper = (f: Figure) => f.recruit.type === 'sappers';
+/** Whether any of these legions still has the tools and timber to build something. */
+const canBuild = (sappers: Figure[]) => !!battle?.legions.some(([id, , works]) => works > 0 && sappers.some((f) => f.recruit.regiment === id));
 const armed = (f: Figure) => f.recruit.role === 'gun' || (isMusketeer(f.recruit.type) && f.recruit.role === 'soldier');
 
 /** Selects your general and brings the camera to him. */
@@ -686,41 +685,23 @@ function soundCharge() {
   const men = chosen().filter((f) => !isBattery(f.recruit.type) && f.recruit.type !== 'band' && f.recruit.role !== 'flag');
   field.sound.charge(men.length, new Set(men.map((f) => f.recruit.regiment)).size);
 }
-const HOUSE_NEAR = 26, WALL_CLICK = 1.3;
-const WALL_NEAR = 22; // how close one has to be to be worth an order
 function perform(action: Action) {
   if (action === 'general') return findGeneral();
   if (!selected.size) return;
   if (isFormation(action)) orderSelected({ kind: 'form', formation: action });
   else if (action === 'atWill') orderSelected({ kind: 'atWill', on: !allAtWill(chosen().filter(armed)) });
   else if (action === 'stop' || action === 'face' || action === 'ready' || action === 'aim' || action === 'fire' || action === 'reload' || action === 'charge') orderSelected({ kind: action });
-  else if (action === 'enter') {
-    const men = chosen().filter(canCrew);
-    if (!men.length) return;
-    const middle = { x: men.reduce((sum, f) => sum + f.x, 0) / men.length, z: men.reduce((sum, f) => sum + f.z, 0) / men.length }, house = field.ground.houseNear(middle, HOUSE_NEAR);
-    if (house === null) { announce('There is no house near enough'); return; }
-    const { x, z } = field.ground.buildings[house];
-    orderSelected({ kind: 'enter', x, z });
-  }
-  else if (action === 'dig' || action === 'break' || action === 'bridge') {
-    const sappers = chosen().filter((f) => f.recruit.type === 'sappers');
+  else if (action === 'dig') {
+    const sappers = chosen().filter(isSapper);
     if (!sappers.length) return;
-    const canBuild = battle?.legions.some(([id, , works]) => works > 0 && sappers.some((f) => f.recruit.regiment === id));
-    if (action !== 'break' && !canBuild) { announce('These sappers have used up their tools and timber'); return; }
-    if (action === 'bridge' && !sappers.some((f) => field.ground.bridgeSite(f, WALL_NEAR))) { announce('There is no deep water near enough'); return; }
-    if (action === 'break' && !sappers.some((f) => field.ground.nearestWall(f, WALL_NEAR))) { announce('There is no wall near enough'); return; }
-    orderSelected({ kind: action });
-  }
-  else if (action === 'wall') {
-    const men = chosen().filter((f) => isMusketeer(f.recruit.type));
-    if (!men.some((f) => field.ground.lowWalls(f, WALL_NEAR).length)) { announce(men.length ? 'There is no low wall near enough' : 'Only infantry, riflemen and mercenaries can man a wall'); return; }
-    orderSelected({ kind: 'wall' });
+    if (!canBuild(sappers)) return announce('These sappers have used up their tools and timber');
+    orderSelected({ kind: 'dig' });
   }
   // The men's own guns answer the rest of the drill.
   const canCharge = () => field.seesEnemies(side) && chosen().some((f) => !isBattery(f.recruit.type) && f.recruit.type !== 'band');
   if (action === 'fire') field.sound.order(action, ownNation());
   else if (action === 'charge') { if (canCharge()) soundCharge(); }
-  else if (isFormation(action) || action === 'stop' || action === 'face' || action === 'wall' || action === 'enter' || action === 'dig' || action === 'break' || action === 'bridge') field.sound.order('roll', ownNation());
+  else if (isFormation(action) || action === 'stop' || action === 'face' || action === 'dig') field.sound.order('roll', ownNation());
 }
 
 /** Lists who is selected and lights up the next step of the drill. */
@@ -756,7 +737,7 @@ function showSelection() {
   for (const [action, button] of buttons) {
     button.disabled = men.length === 0 && action !== 'general';
     button.classList.toggle('next', action === next);
-    if (action === 'dig' || action === 'break' || action === 'bridge') button.hidden = !men.some((f) => f.recruit.type === 'sappers');
+    if (action === 'dig') button.hidden = !men.some(isSapper);
   }
   buttons.get('atWill')!.setAttribute('aria-pressed', String(allAtWill(guns)));
 }
@@ -777,6 +758,15 @@ const dragRect = () => ({
 const isDrag = () => dragStart !== null && Math.hypot(mouse.x - dragStart.x, mouse.y - dragStart.y) > 6;
 
 /** Foot soldiers can take the place of a cannon's fallen crew. */
+/** Sappers who are sent to a wall break it down, unless it is their own city's, and where the river is deep they bridge it. False if there is neither. */
+function sendSappers(event: PointerEvent, to: { x: number; z: number }): boolean {
+  const { ground } = field, wall = field.wallAt(event.clientX, event.clientY), river = !wall && ground.bridgeSite(to, to);
+  if (!river && !(wall && !(wall.rampart && ground.spec.uneven?.defender === side))) return false;
+  if (river && !canBuild(chosen())) { announce('These sappers have used up their tools and timber'); return true; }
+  orderSelected(wall ? { kind: 'break', x: wall.x, z: wall.z } : { kind: 'bridge', ...to });
+  field.sound.order('roll', ownNation());
+  return true;
+}
 const canCrew = ({ recruit }: Figure) => recruit.role === 'soldier' && isMusketeer(recruit.type);
 addEventListener('pointerdown', () => field.sound.start());
 canvas.addEventListener('pointerdown', (event) => {
@@ -810,8 +800,14 @@ canvas.addEventListener('pointerdown', (event) => {
         return;
       }
       const house = chosen().some(canCrew) && field.houseAt(event.clientX, event.clientY);
-      const toWall = !house && chosen().every((f) => isMusketeer(f.recruit.type)) && ground.lowWalls(destination, WALL_CLICK).length > 0;
-      orderSelected(house ? { kind: 'enter', ...house } : { kind: toWall ? 'man' : 'move', ...destination });
+      if (house) orderSelected({ kind: 'enter', x: house.x, z: house.z });
+      else if (chosen().every(isSapper) && sendSappers(event, destination)) return;
+      else {
+        // Foot soldiers line a low wall. Whoever else is selected goes there as usual.
+        const wall = field.wallAt(event.clientX, event.clientY), toWall = wall && !wall.rampart ? chosen().filter((f) => isMusketeer(f.recruit.type)) : [];
+        if (toWall.length) orderSelected({ kind: 'man', x: wall!.x, z: wall!.z }, toWall.map((f) => f.recruit.id));
+        orderSelected({ kind: 'move', ...destination }, chosen().filter((f) => !toWall.includes(f)).map((f) => f.recruit.id));
+      }
       field.sound.order('march', ownNation());
     }
   }
@@ -870,6 +866,12 @@ addEventListener('keydown', (event) => {
 });
 const held = (...names: string[]) => Number(names.some((name) => keys.has(name)));
 let last = performance.now(), nextLook = 0;
+/** Floats a word above someone's head. */
+function mark(word: HTMLElement, of: Figure | undefined) {
+  const at = field.overHead(of);
+  word.hidden = !at;
+  if (at) word.style.transform = `translate(${at.x}px, ${at.y}px) translate(-50%, -100%)`;
+}
 function frame(now: number) {
   const dt = (now - last) / 1000;
   last = now;
@@ -884,8 +886,9 @@ function frame(now: number) {
   }
   title.play(dt);
   field.render(dt, now / 1000, selected, pan, spin);
-  const over = battle && !battle.winner ? field.overLeader(side) : null;
-  $('you').hidden = !over;
+  const fighting = battle && !battle.winner;
+  mark($('you'), fighting ? field.leader(side) : undefined);
+  mark($('ally'), fighting ? field.ally() : undefined);
   if (battle && !battle.winner) {
     warMap.draw(field.living(), side, seat, selected, field.viewCorners());
     if (now > nextLook) { // crossed swords over an enemy you could attack
@@ -895,7 +898,6 @@ function frame(now: number) {
       canvas.classList.toggle('crewing', !!under && field.obeys(under.recruit) && field.needsCrew(under) && chosen().some(canCrew));
     }
   }
-  if (over) $('you').style.transform = `translate(${over.x}px, ${over.y}px) translate(-50%, -100%)`;
   requestAnimationFrame(frame);
 }
 applySettings();

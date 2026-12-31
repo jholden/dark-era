@@ -93,7 +93,8 @@
     <div class="actions"><button id="back" class="quiet">Back</button><button id="ready">To battle</button></div>
   </section>
 
-  <div id="you" hidden>You</div>
+  <div id="you" class="mark" hidden>You</div>
+  <div id="ally" class="mark" hidden>Ally</div>
   <header id="hud" hidden>
     <label class="gauge">General <progress id="health" value="1" max="1"></progress></label>
     <div id="crest"><img id="flag" alt=""><strong id="clock"></strong><em id="storm" hidden></em><span id="role"></span></div>
@@ -108,7 +109,7 @@
   <footer id="orders" hidden>
     <p id="chosen"></p>
     <div id="buttons"><div><h3>Shooting</h3><div id="drill"></div></div><div><h3>Formation</h3><div id="formations"></div></div><div><h3>Orders</h3><div id="orders-other"></div></div></div>
-    <p id="help">Right-click to move or attack. Shift adds to a selection. Ctrl+1 to 9 saves a group. WASD to move the camera, Q and E to turn it, wheel to zoom.</p>
+    <p id="help">Right-click to move or attack, line a low wall, or enter a house. Shift adds to a selection. Ctrl+1 to 9 saves a group. WASD to move the camera, Q and E to turn it, wheel to zoom.</p>
   </footer>
 
   <section id="result" class="panel" hidden>

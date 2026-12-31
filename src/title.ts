@@ -145,7 +145,7 @@ export class TitleShow {
       recruits: this.introduced ? [] : battle.soldiers.map(({ id, side, type, role, regiment, seat, banner, height }) => ({ id, side, type, role, regiment, seat, banner, height })),
       commands: [0],
       men: battle.soldiers.map((s) => [s.id, s.x, s.z, s.heading + s.glance, POSES.indexOf(poseOf(s)), isRouting(battle, s) ? 1 : 0, 0, dutyOf(battle, s)]),
-      ...events, kills: [], crews: [], wind: battle.wind.bearing, truce: { left: 0, offer: null, ready: false }, surrendered: null, countdown: 0, time: battle.time, storm: 0, health: 1, morale: 1, works: [], legions: [], casualties: { yours: 0, theirs: null }, reserves: 0, winner: 'west', reason: '',
+      ...events, kills: [], crews: [], wind: battle.wind.bearing, truce: { left: 0, offer: null, ready: false }, surrendered: null, countdown: 0, time: battle.time, storm: 0, health: 1, morale: 1, works: [], doors: [], legions: [], casualties: { yours: 0, theirs: null }, reserves: 0, winner: 'west', reason: '',
     }, 'west', scene.nations);
     this.introduced = true;
   }

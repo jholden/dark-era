@@ -352,6 +352,19 @@ export function ride(motion: Motion, weights: Float32Array, speed: number, dt: n
   motion.rise = going * (trot * (1 - gallop) * 0.055 * Math.abs(Math.sin(turn)) + gallop * 0.13 * manner.leap * (0.5 + 0.5 * Math.sin(turn - 0.6)) + (1 - trot) * 0.014 * Math.sin(turn * 2));
   motion.pitch = gallop * going * 0.085 * manner.leap * Math.sin(turn + 0.9);
 }
+/** A jump over a fence. `ahead` goes from 1 where it begins to -1 where he lands. His forelegs fold as he rises, then his hind legs follow. */
+export function leap(motion: Motion, weights: Float32Array, ahead: number, { high, pitch }: { high: number; pitch: number }) {
+  const up = (1 + Math.cos(ahead * Math.PI)) / 2, front = up * THREE.MathUtils.smoothstep(ahead, -0.9, -0.1), hind = up * (1 - THREE.MathUtils.smoothstep(ahead, -0.2, 0.7));
+  for (let leg = 0; leg < 4; leg++) {
+    const isHind = leg > 1, fold = isHind ? hind : front, stretch = up - fold;
+    weights[leg * 3] = weights[leg * 3] * (1 - up) + (isHind ? 0 : 0.5 * front + 0.9 * stretch);
+    weights[leg * 3 + 1] = weights[leg * 3 + 1] * (1 - up) + (isHind ? 1.1 * stretch : 0);
+    weights[leg * 3 + 2] = weights[leg * 3 + 2] * (1 - up) + fold;
+  }
+  weights[STRETCH] = weights[STRETCH] * (1 - up) + 0.9 * up;
+  motion.rise = motion.rise * (1 - up) + high * up;
+  motion.pitch = motion.pitch * (1 - up) - pitch * Math.sin(ahead * Math.PI);
+}
 /** What a horse does with himself while he stands. Every so often each has a moment of his own. */
 function rest(weights: Float32Array, { rest: does, head }: Manner, still: number, time: number) {
   const smooth = THREE.MathUtils.smoothstep, spell = (every: number, long: number) => { const t = time % every; return smooth(t, 0, 0.6) * (1 - smooth(t, long - 0.6, long)); };

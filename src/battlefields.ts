@@ -7,7 +7,7 @@ export interface Oval extends Point { halfWidth: number; halfDepth: number }
 /** A house and a barn in a yard with a low stone wall around it. `turn` is its heading, `yard` its layout, and `look` picks its colors. */
 export interface Farm extends Point { turn: number; yard?: number; look?: number }
 /** Something solid that nobody can walk through. */
-export interface Block extends Point { halfWidth: number; halfDepth: number; turn: number }
+export interface Block extends Point { halfWidth: number; halfDepth: number; turn: number; low?: boolean } // `low` ones, horses jump over
 /** Shots can't pass through a building either. `look` picks its colors and shape, which don't matter in a fight. */
 export interface Building extends Block { kind: 'house' | 'barn' | 'church' | 'mill' | 'tower' | 'pyramid'; look: number }
 /** A dry stone wall, or a bank of earth thrown up by soldiers. Both give cover, and cannonballs break both. A rampart is a city wall: too high to shoot or see over, except from the bank behind it, and it takes several hits to breach. */

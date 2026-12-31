@@ -30,8 +30,8 @@ To play with a friend anywhere, one player creates a party in the lobby and the 
 | Line, column, square, skirmish | L, C, Z, K |
 | Call in your reinforcements, once | H |
 | Find yourself | Space |
-| Man the nearest wall, enter the nearest house | J, U |
-| Sappers: dig in, bridge, break a wall | O, I, P |
+| Sappers: bridge a deep river, break a wall | Right-click it |
+| Sappers: dig in | O |
 | Stop | X |
 | Sound on or off | M |
 
@@ -43,7 +43,8 @@ To play with a friend anywhere, one player creates a party in the lobby and the 
 - **Rivers:** too deep to cross except by a bridge or by wading a ford, which is slow.
 - **Marshes:** slow for everyone, above all horses and guns.
 - **Farms:** nobody can walk through a house, a barn or a stone wall, so the way in is by the four gates. Buildings stop bullets, and men close behind a wall are much harder to hit.
-- **Houses:** infantry can shoot from the windows, one man at each. A few cannonballs drive them out, and sappers break in quickly.
+- **Fences:** only horses can cross them. Everyone on foot, and every cannon, has to use the gate or go around.
+- **Houses:** men go in by the front door one after another, and shoot from the windows on their own, one man at each. A few cannonballs drive them out, and sappers break in quickly.
 - **Sappers:** each legion can build four times, earth walls or bridges.
 - **Cavalry:** horsemen charge in a curve and come in from the side, unless they start close or something is in the way.
 - **Canister:** cannon fire a spread of small shot at anyone who comes close.
