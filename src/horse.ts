@@ -308,14 +308,21 @@ interface Gait { starts: number[]; onGround: number; reach: number; lift: number
 const WALK: Gait = { starts: [0.25, 0.75, 0, 0.5], onGround: 0.62, reach: 0.6, lift: 0.42, stride: 1.75 }; // four even beats
 const TROT: Gait = { starts: [0, 0.5, 0.5, 0], onGround: 0.44, reach: 0.82, lift: 0.8, stride: 2.9 }; // diagonal pairs
 const GALLOP: Gait = { starts: [0.42, 0.55, 0, 0.12], onGround: 0.29, reach: 1.25, lift: 0.95, stride: 5.6 }; // hind legs, then front
+/** Three kinds of horses, by how they move. `long` is the length of a stride, `high` how far the hooves come up, `leap` how much he rises and rocks at a gallop, `head` how low he carries it, and `toss` how much he throws it about. */
+interface Manner { long: number; high: number; leap: number; head: number; toss: number; gallop: Gait; rest: 'dozes' | 'paws' | 'tosses' }
+const MANNERS: Manner[] = [
+  { long: 1.12, high: 0.78, leap: 0.7, head: 0.2, toss: 0.7, gallop: GALLOP, rest: 'dozes' }, // steady: long, flat strides with his head low
+  { long: 0.84, high: 1.22, leap: 0.95, head: -0.14, toss: 0.8, gallop: { ...GALLOP, starts: [0.5, 0.64, 0, 0.18], onGround: 0.33 }, rest: 'paws' }, // proud: short, high steps with his neck up
+  { long: 1, high: 1.05, leap: 1.5, head: 0.02, toss: 1.9, gallop: { ...GALLOP, starts: [0.52, 0.42, 0.1, 0], onGround: 0.25 }, rest: 'tosses' }, // fiery: great bounds off the other leg, tossing his head
+];
 export interface Motion { cycle: number; rise: number; pitch: number }
 
 /** Advances the stride and works out the pose. Gaits melt into each other as the horse speeds up. */
 export function ride(motion: Motion, weights: Float32Array, speed: number, dt: number, time: number, own: number) {
-  const smooth = THREE.MathUtils.smoothstep;
+  const smooth = THREE.MathUtils.smoothstep, manner = MANNERS[own % MANNERS.length];
   const trot = smooth(speed, 2, 3.6), gallop = smooth(speed, 7.3, 9.2), going = smooth(speed, 0.15, 1.1);
-  const mix: [Gait, number][] = [[WALK, 1 - trot], [TROT, trot * (1 - gallop)], [GALLOP, gallop]];
-  const stride = mix.reduce((sum, [gait, share]) => sum + gait.stride * share, 0);
+  const mix: [Gait, number][] = [[WALK, 1 - trot], [TROT, trot * (1 - gallop)], [manner.gallop, gallop]];
+  const stride = mix.reduce((sum, [gait, share]) => sum + gait.stride * share, 0) * manner.long;
   motion.cycle = (motion.cycle + (speed * dt) / stride) % 1;
   const turn = motion.cycle * Math.PI * 2;
   weights.fill(0);
@@ -328,7 +335,7 @@ export function ride(motion: Motion, weights: Float32Array, speed: number, dt: n
       else {
         const through = (at - gait.onGround) / (1 - gait.onGround);
         swing -= share * gait.reach * Math.cos(through * Math.PI);
-        lift += share * gait.lift * Math.sin(through * Math.PI);
+        lift += share * gait.lift * manner.high * Math.sin(through * Math.PI);
       }
     }
     weights[leg * 3] = Math.max(0, swing) * going * (1 - lift * 0.45);
@@ -337,12 +344,28 @@ export function ride(motion: Motion, weights: Float32Array, speed: number, dt: n
   }
   // The head balances the stride. At rest he looks about, lowers his head and flicks his tail.
   const still = 1 - going;
-  weights[NOD] = going * (0.16 + 0.13 * Math.sin(turn * (gallop > 0.5 ? 1 : 2))) + still * Math.max(0, 0.25 + 0.5 * Math.sin(time * 0.35 + own * 2.1));
+  weights[NOD] = going * (0.16 + manner.head + 0.13 * manner.toss * Math.sin(turn * (gallop > 0.5 ? 1 : 2)));
+  if (still > 0) rest(weights, manner, still, time + own * 7.3);
   weights[STRETCH] = gallop * (0.75 + 0.2 * Math.sin(turn + 1));
   weights[TAIL_STREAM] = smooth(speed, 2, 9);
   weights[TAIL_SWISH] = (1 - weights[TAIL_STREAM]) * (0.3 * Math.sin(time * 1.3 + own) + 0.7 * Math.max(0, Math.sin(time * 0.9 + own * 1.7)) ** 6 * Math.sin(time * 7));
-  motion.rise = going * (trot * (1 - gallop) * 0.055 * Math.abs(Math.sin(turn)) + gallop * 0.13 * (0.5 + 0.5 * Math.sin(turn - 0.6)) + (1 - trot) * 0.014 * Math.sin(turn * 2));
-  motion.pitch = gallop * going * 0.085 * Math.sin(turn + 0.9);
+  motion.rise = going * (trot * (1 - gallop) * 0.055 * Math.abs(Math.sin(turn)) + gallop * 0.13 * manner.leap * (0.5 + 0.5 * Math.sin(turn - 0.6)) + (1 - trot) * 0.014 * Math.sin(turn * 2));
+  motion.pitch = gallop * going * 0.085 * manner.leap * Math.sin(turn + 0.9);
+}
+/** What a horse does with himself while he stands. Every so often each has a moment of his own. */
+function rest(weights: Float32Array, { rest: does, head }: Manner, still: number, time: number) {
+  const smooth = THREE.MathUtils.smoothstep, spell = (every: number, long: number) => { const t = time % every; return smooth(t, 0, 0.6) * (1 - smooth(t, long - 0.6, long)); };
+  let nod = 0.2 + head + 0.12 * Math.sin(time * 0.35);
+  if (does === 'dozes') nod += 0.75 * spell(17, 8) + 0.05 * Math.sin(time * 2.6) * spell(17, 8);
+  else if (does === 'paws') {
+    // He lifts a forefoot, puts it out and scrapes it back over the ground.
+    const digs = spell(13, 4.2) * still, at = (time * 0.9) % 1, back = smooth(at, 0.45, 1);
+    weights[0] += digs * 0.4 * smooth(at, 0.1, 0.45) * (1 - back);
+    weights[1] += digs * 0.25 * back * (1 - smooth(at, 0.85, 1));
+    weights[2] += digs * 0.45 * Math.sin(Math.min(1, at / 0.45) * Math.PI);
+    nod += 0.3 * digs;
+  } else nod += 0.32 * Math.sin(time * 6.5) * spell(11, 2.4);
+  weights[NOD] += still * nod;
 }
 /** A fallen horse: legs loosely folded, neck stretched along the ground. */
 export function collapse(weights: Float32Array, own: number, ease: number) {
