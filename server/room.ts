@@ -298,7 +298,7 @@ function viewFor(battle: Battle, player: Player, events: Events): BattleView {
     countdown: battle.countdown, time: battle.time, storm: Math.round(stormNow(battle) * 100) / 100, health: Math.max(0, battle.leaders[player.side][player.seat].hp) / LEADER_HP,
     surrendered: battle.surrender?.side ?? null, wind: round(battle.wind.bearing), truce: { left: Math.max(0, battle.truce.until - battle.time), offer: !battle.truce.offer ? null : battle.truce.offer.side === player.side ? 'yours' : 'theirs', ready: battle.time >= battle.truce.next },
     morale: armyMorale(battle, player.side),
-    legions: [...battle.regiments.values()].filter((r) => r.side === player.side && commands.includes(r.seat) && r.type !== 'general').map((r) => [r.id, Math.round(Math.max(0, r.morale))]), reserves: battle.reserves[player.side].filter(({ seat }) => commands.includes(seat)).length, casualties: { yours: battle.casualties[player.side], theirs: battle.winner ? battle.casualties[otherSide(player.side)] : null }, winner: battle.winner, reason: battle.reason,
+    legions: [...battle.regiments.values()].filter((r) => r.side === player.side && commands.includes(r.seat) && r.type !== 'general').map((r) => [r.id, Math.round(Math.max(0, r.morale)), r.works]), reserves: battle.reserves[player.side].filter(({ seat }) => commands.includes(seat)).length, casualties: { yours: battle.casualties[player.side], theirs: battle.winner ? battle.casualties[otherSide(player.side)] : null }, winner: battle.winner, reason: battle.reason,
   };
 }
 

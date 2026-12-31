@@ -30,12 +30,17 @@ export class WarMap {
   }
 
   setGround(ground: Ground) { this.chart = drawChart(ground, CHART_WIDTH); }
-  /** Craters are marked for the rest of the battle. */
+  /** Craters, and what sappers have built, are marked for the rest of the battle. */
   addMarks(marks: Mark[]) {
     const pen = this.chart?.getContext('2d');
     if (!pen) return;
     pen.fillStyle = '#4a342055';
-    for (const { x, z } of marks) { pen.beginPath(); pen.arc(...this.place(x, z), 3.4, 0, 7); pen.fill(); }
+    for (const { x, z, raised, bridge, planks } of marks) {
+      if (planks && !planks.sinks) continue;
+      if (raised) { pen.strokeStyle = '#7a4a22'; pen.lineWidth = 3; pen.beginPath(); pen.moveTo(...this.place(raised.from.x, raised.from.z)); pen.lineTo(...this.place(raised.to.x, raised.to.z)); pen.stroke(); continue; }
+      if (bridge || planks) { const at = this.place((planks ?? { x, z }).x, (planks ?? { x, z }).z); pen.save(); pen.fillStyle = bridge ? '#a9834f' : '#62868f'; pen.beginPath(); pen.arc(...at, 6, 0, 7); pen.fill(); pen.restore(); continue; }
+      pen.beginPath(); pen.arc(...this.place(x, z), 3.4, 0, 7); pen.fill();
+    }
   }
   private place(x: number, z: number): [number, number] { return [(x / MAP.halfWidth / 2 + 0.5) * this.canvas.width, (z / MAP.halfDepth / 2 + 0.5) * this.canvas.height]; }
 

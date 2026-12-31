@@ -24,10 +24,10 @@ const FARMYARDS = [
 ];
 
 /** The river's size, and how long the gaps for its crossings are. */
-export const RIVER = { half: 3.6, bridge: 5.6, ford: 11, water: -0.42 };
+export const RIVER = { half: 3.6, bridge: 5.6, ford: 11, timber: 3.6, water: -0.42 }; // `timber` is how wide a bridge that sappers build is
 const RIVER_END = 92, DEEP = 2.1, SHALLOW = 0.78, BRIDGE_DECK = 0.35;
 /** A stretch of the river's middle line. */
-export interface Reach { from: Point; to: Point; kind: 'deep' | 'bridge' | 'ford' }
+export interface Reach { from: Point; to: Point; kind: 'deep' | 'bridge' | 'ford'; timber?: boolean }
 const smooth = (t: number) => { const k = Math.max(0, Math.min(1, t)); return k * k * (3 - 2 * k); };
 
 export const MAP = { halfWidth: 90, halfDepth: 60 };
@@ -80,7 +80,7 @@ function distanceToLine(p: Point, from: Point, to: Point): number {
 const blockAlong = (from: Point, to: Point, halfDepth: number): Block => ({ ...midpoint(from, to), halfWidth: distance(from, to) / 2, halfDepth, turn: Math.atan2(from.z - to.z, to.x - from.x) });
 
 /** What a cannonball did to the ground: a crater, unless its depth is 0, and perhaps a hole in a wall. */
-export interface Mark extends Point { radius: number; depth: number; breach: Point | null; cracked?: Point; raised?: Wall } // `cracked`: a hit that a city wall withstood; `raised`: a bank of earth that sappers threw up
+export interface Mark extends Point { radius: number; depth: number; breach: Point | null; cracked?: Point; raised?: Wall; bridge?: { from: Point; to: Point }; planks?: Point & { sinks: boolean } } // `cracked`: a hit that a city wall withstood; `raised`: a bank of earth that sappers threw up, with the ditch they dug it from; `bridge`: a stretch of river they bridged; `planks`: a hit on such a bridge
 
 const CELL = 4;
 const cellKey = (x: number, z: number) => Math.floor(x / CELL) * 1000 + Math.floor(z / CELL);
@@ -124,13 +124,18 @@ export class Ground {
 
   /** The same ground before anyone fired a cannon at it, for a battle to wreck. */
   fresh(): Ground {
-    return Object.assign(Object.create(Ground.prototype) as Ground, this, { walls: [...this.walls], blocks: [...this.blocks], craters: new Map(), hits: [], breaches: [] });
+    return Object.assign(Object.create(Ground.prototype) as Ground, this, { walls: [...this.walls], blocks: [...this.blocks], reaches: [...this.reaches], craters: new Map(), hits: [], breaches: [] });
   }
   /** Works out what a cannonball does when it comes down at `p`, having flown from `from`. */
   strike(from: Point, p: Point, size: number): Mark | null {
     if (this.spec.siege && this.toRampart(p) < 0.5) {
       const breached = this.hits.filter((hit) => distance(hit, p) < RAMPART.spread).length + 1 >= RAMPART.hits;
       return breached ? { ...p, radius: 3.6, depth: 0.3, breach: { x: p.x, z: p.z } } : { ...p, radius: 0, depth: 0, breach: null, cracked: { x: p.x, z: p.z } };
+    }
+    const bridge = this.reaches.find((r) => r.timber && distanceToLine(p, r.from, r.to) < RIVER.half + 1 && distance(p, midpoint(r.from, r.to)) < RIVER.half + 1.5);
+    if (bridge) {
+      const middle = midpoint(bridge.from, bridge.to);
+      return { ...p, radius: 0, depth: 0, breach: null, planks: { ...middle, sinks: this.hits.some((hit) => distance(hit, middle) < 0.1) } }; // the second hit brings it down
     }
     // It smashes any wall just in front of where it lands, or just behind.
     const d = distance(from, p) || 1, on = (way: number): Point => ({ x: p.x + ((p.x - from.x) / d) * way, z: p.z + ((p.z - from.z) / d) * way });
@@ -149,8 +154,18 @@ export class Ground {
     if (mark.cracked) this.hits.push(mark.cracked);
     if (mark.raised) {
       this.walls.push(mark.raised);
-      this.blocks.push(blockAlong(mark.raised.from, mark.raised.to, WALL_HALF_THICKNESS));
-      this.corners = new Map(); // the old ways may lead straight through it
+      this.chartAgain();
+    }
+    if (mark.bridge) {
+      const { from, to } = mark.bridge, reach = this.reaches.find((r) => r.kind === 'deep' && distanceToLine(midpoint(from, to), r.from, r.to) < 0.1);
+      if (reach) this.reaches.splice(this.reaches.indexOf(reach), 1, { ...reach, to: from }, { from, to, kind: 'bridge', timber: true }, { ...reach, from: to });
+      this.chartAgain();
+    }
+    if (mark.planks) {
+      const { planks } = mark, bridge = this.reaches.findIndex((r) => r.timber && distance(midpoint(r.from, r.to), planks) < 0.1);
+      this.hits = this.hits.filter((hit) => distance(hit, planks) > 0.1);
+      if (!planks.sinks) this.hits.push(planks);
+      else if (bridge >= 0) { this.reaches[bridge] = { from: this.reaches[bridge].from, to: this.reaches[bridge].to, kind: 'deep' }; this.chartAgain(); }
     }
     if (!mark.breach) return;
     const { breach } = mark, city = this.spec.siege && this.toRampart(breach) < 0.5, wide = city ? RAMPART.breach : BREACH;
@@ -165,9 +180,12 @@ export class Ground {
       this.walls.splice(this.walls.indexOf(wall), 1, ...rest);
       ends.push(...rest);
     }
-    this.blocks.splice(0, Infinity, ...this.buildings, ...this.wallBlocks(), ...this.cliffs(), ...this.deepWater());
+    this.gatherBlocks();
     if (city) this.openWays(ends);
   }
+  private gatherBlocks() { this.blocks.splice(0, Infinity, ...this.buildings, ...this.wallBlocks(), ...this.cliffs(), ...this.deepWater()); }
+  /** After the ground has changed so much that the old ways may no longer lead anywhere. They are worked out again when someone needs them. */
+  private chartAgain() { this.gatherBlocks(); this.corners = new Map(); }
   private wallBlocks(): Block[] { return this.walls.map(({ from, to, rampart }) => blockAlong(from, to, rampart ? RAMPART.half : WALL_HALF_THICKNESS)); }
 
   private cliffs(): Block[] { return (this.spec.mountain?.cliffs ?? []).flatMap((line) => line.slice(1).map((to, i) => blockAlong(line[i], to, CLIFF.half))); }
@@ -461,6 +479,20 @@ export class Ground {
       const p = { x: from.x + (to.x - from.x) * t, z: from.z + (to.z - from.z) * t };
       return Math.abs(p.x) < MAP.halfWidth - 1 && Math.abs(p.z) < MAP.halfDepth - 1 && this.toBuilding(p) > 1.3 && this.toWall(p) > 0.75 && this.toRiver(p) > RIVER.half + 1 && this.iceDepth(p) > 1.05 && !this.trees.some((tree) => distance(tree, p) < 1);
     });
+  }
+  /** Where sappers at `p` would bridge the deep water: the stretch of river, and the place to work from on their own bank. */
+  bridgeSite(p: Point, reach: number): { from: Point; to: Point; bank: Point } | null {
+    let best: { from: Point; to: Point; bank: Point } | null = null, nearest = reach;
+    for (const { from, to } of this.reaches.filter(({ kind }) => kind === 'deep')) {
+      const length = distance(from, to), room = RIVER.timber / 2 + 1, dx = (to.x - from.x) / length, dz = (to.z - from.z) / length;
+      if (length < room * 2) continue;
+      const along = Math.max(room, Math.min(length - room, (p.x - from.x) * dx + (p.z - from.z) * dz)), at = (d: number): Point => ({ x: from.x + dx * d, z: from.z + dz * d }), middle = at(along), away = distance(middle, p);
+      if (away >= nearest || Math.abs(middle.x) > MAP.halfWidth - 4 || Math.abs(middle.z) > MAP.halfDepth - 4) continue;
+      const side = (p.x - middle.x) * -dz + (p.z - middle.z) * dx > 0 ? 1 : -1, off = side * (RIVER.half + 1);
+      nearest = away;
+      best = { from: at(along - RIVER.timber / 2), to: at(along + RIVER.timber / 2), bank: { x: middle.x - dz * off, z: middle.z + dx * off } };
+    }
+    return best;
   }
   /** The nearest spot on any wall within `reach`, city walls included. */
   nearestWall(p: Point, reach: number): (Point & { rampart: boolean }) | null {

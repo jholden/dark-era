@@ -4,7 +4,7 @@ import { CLEAR, STORM, clarity, stormAt, stormKind, type NightEyes, type Weather
 import { formationSlots, type Formation, type Slot } from './formation';
 import type { MapId } from './battlefields';
 import { SMOKE, addSmoke, driftSmoke, type Cloud } from './powder';
-import { MAP, clampToMap, distance, groundOf, lookouts, randomFrom, type Ground, type Point, type Mark } from './map';
+import { RIVER, MAP, clampToMap, distance, groundOf, lookouts, randomFrom, type Ground, type Point, type Mark } from './map';
 
 export type Side = 'west' | 'east';
 export const SLOT_TYPES = ['infantry', 'riflemen', 'mercenaries', 'sabers', 'lancers', 'artillery', 'mortars', 'sappers', 'band'] as const;
@@ -62,11 +62,13 @@ export interface Soldier extends Point {
 }
 
 /** Something sappers build or tear down, shared by everyone who works on it. `left` is how many seconds one man would still need. */
-export interface Labor { at: Point; left: number; mark: Mark }
-export interface Regiment { id: number; side: Side; seat: number; type: UnitType; size: number; morale: number; routing: boolean; calmFor: number; lostFlag: boolean; steady: boolean }
+export interface Labor { at: Point; left: number; mark: Mark; bill?: Bill }
+/** Everything that one order builds. It is paid for once, when its first part is done. */
+interface Bill { paid: boolean; parts: Labor[] }
+export interface Regiment { id: number; side: Side; seat: number; type: UnitType; size: number; morale: number; routing: boolean; calmFor: number; lostFlag: boolean; steady: boolean; works: number } // `works` is how much more a legion of sappers has the tools and timber to build
 
 /** Orders that carry no details. */
-export const PLAIN_ORDERS = ['stop', 'face', 'wall', 'dig', 'break', 'ready', 'aim', 'fire', 'reload', 'charge', 'reinforce', 'truce', 'refuse'] as const; // `truce` offers one, or accepts the enemy's
+export const PLAIN_ORDERS = ['stop', 'face', 'wall', 'dig', 'break', 'bridge', 'ready', 'aim', 'fire', 'reload', 'charge', 'reinforce', 'truce', 'refuse'] as const; // `truce` offers one, or accepts the enemy's
 export type Command =
   | { kind: 'move'; x: number; z: number }
   | { kind: 'attack'; regiment: number }
@@ -344,7 +346,7 @@ export function addRegiment(
   const size = STATS[type].men + 1;
   // Counting on from a different flag every battle, so no two regiments ever carry the same.
   const banner = dealt ?? battle.firstBanner + [...battle.regiments.values()].filter((r) => r.side === side && (battle.oneNation[side] || r.seat === seat) && bannerKind(r.type) === bannerKind(type)).length;
-  battle.regiments.set(id, { id, side, seat, type, size, morale: 100, routing: false, calmFor: 99, lostFlag: false, steady: battle.random() > MAY_BREAK.chance });
+  battle.regiments.set(id, { id, side, seat, type, size, morale: 100, routing: false, calmFor: 99, lostFlag: false, steady: battle.random() > MAY_BREAK.chance, works: type === 'sappers' ? SAPPERS.works : 0 });
   const roles: Role[] = [
     ...Array.from({ length: isBattery(type) ? GUNS_PER_BATTERY : 0 }, (): Role => 'gun'),
     ...(type === 'general' ? ['leader' as const] : []),
@@ -435,6 +437,8 @@ export function command(battle: Battle, side: Side, ids: number[], order: Comman
     digIn(battle, side, men);
   } else if (order.kind === 'break') {
     breakWall(battle, men);
+  } else if (order.kind === 'bridge') {
+    bridgeRiver(battle, men);
   } else if (order.kind === 'atWill') {
     for (const s of men) if (hasGun(s)) s.atWill = order.on;
   } else if (order.kind !== 'truce' && order.kind !== 'refuse') {
@@ -625,24 +629,32 @@ function lineWalls(battle: Battle, side: Side, men: Soldier[]) {
   }
 }
 
-/** Sappers throw up a bank of earth in a few parts next to each other, so far ahead of them, or hack a hole in a wall. Times are for one man; a full legion shares the work. */
-const SAPPERS = { bank: 14, parts: 3, ahead: 3, bankTime: 62, reach: 26, wallTime: 130, cityTime: 420, close: 7 };
+/** Sappers throw up a bank of earth in a few parts next to each other, so far ahead of them, with a ditch in front of it. They also hack holes in walls and bridge rivers. Times are for one man; a full legion shares the work. */
+const SAPPERS = { works: 4, bank: 10, parts: 5, ahead: 3, bankTime: 62, ditch: { ahead: 1.8, radius: 1.35, depth: 0.55 }, reach: 26, wallTime: 170, cityTime: 560, bridgeTime: 430, close: 7 };
+const canBuild = (battle: Battle, group: Soldier[]) => battle.regiments.get(group[0].regiment)!.works > 0;
 function digIn(battle: Battle, side: Side, men: Soldier[]) {
   for (const group of byRegiment(men.filter((s) => s.type === 'sappers'))) {
     const at = middle(group), enemy = nearestSeen(battle, side, at), heading = enemy ? headingTo(at, enemy) : averageHeading(group), right = { x: Math.cos(heading), z: -Math.sin(heading) };
     const place = (ahead: number, aside: number): Point => ({ x: at.x + Math.sin(heading) * ahead + right.x * aside, z: at.z + Math.cos(heading) * ahead + right.z * aside });
-    const long = SAPPERS.bank / SAPPERS.parts, parts = Array.from({ length: SAPPERS.parts }, (_, i): Labor | null => {
-      const from = place(SAPPERS.ahead, -SAPPERS.bank / 2 + i * long), to = place(SAPPERS.ahead, -SAPPERS.bank / 2 + (i + 1) * long), mid = middle([from, to]);
-      return battle.ground.canRaise(from, to) ? { at: mid, left: SAPPERS.bankTime, mark: { ...mid, radius: 0, depth: 0, breach: null, raised: { from, to, earth: true } } } : null;
+    if (!canBuild(battle, group)) continue;
+    const { ditch } = SAPPERS, long = SAPPERS.bank / SAPPERS.parts, bill: Bill = { paid: false, parts: [] };
+    const lay = (ahead: number) => Array.from({ length: SAPPERS.parts }, (_, i): Labor | null => {
+      const side = -SAPPERS.bank / 2 + i * long, [from, to, near, far] = [[0, 0], [0, long], [ditch.ahead, 0], [ditch.ahead, long]].map(([farther, aside]) => place(ahead + farther, side + aside));
+      if (!battle.ground.canRaise(from, to) || !battle.ground.canRaise(near, far)) return null;
+      return { at: middle([from, to]), left: SAPPERS.bankTime, bill, mark: { ...middle([near, far]), radius: ditch.radius, depth: ditch.depth, breach: null, raised: { from, to, earth: true } } };
     });
-    if (!parts.some(Boolean)) continue; // no room for a bank here
+    // Where something is in the way, they dig farther back.
+    const ahead = [0, 2, 4, 6, 8, 10].map((back) => SAPPERS.ahead - back).find((at) => lay(at).filter(Boolean).length > SAPPERS.parts / 2);
+    if (ahead === undefined) continue; // no room for a bank here
+    const parts = lay(ahead);
+    bill.parts.push(...parts.filter((part) => part !== null));
     release(group);
     const workers = group.filter((s) => s.role !== 'flag').sort((a, b) => (a.x - b.x) * right.x + (a.z - b.z) * right.z);
     workers.forEach((s, i) => {
       const aside = -SAPPERS.bank / 2 + ((i + 0.5) * SAPPERS.bank) / workers.length;
-      Object.assign(s, { goal: { ...clampToMap(place(SAPPERS.ahead - 1.25, aside)), heading }, formation: 'line', rank: 0, digs: parts[Math.floor(((i + 0.5) * SAPPERS.parts) / workers.length)] } satisfies Partial<Soldier>);
+      Object.assign(s, { goal: { ...clampToMap(place(ahead - 1.25, aside)), heading }, formation: 'line', rank: 0, digs: parts[Math.floor(((i + 0.5) * SAPPERS.parts) / workers.length)] } satisfies Partial<Soldier>);
     });
-    for (const flag of group.filter((s) => s.role === 'flag')) sendTo(flag, place(SAPPERS.ahead - 1.25, 0), heading, { ahead: -FLAG_BEHIND.line, side: 0, turn: 0, rank: 1 }, 'line');
+    for (const flag of group.filter((s) => s.role === 'flag')) sendTo(flag, place(ahead - 1.25, 0), heading, { ahead: -FLAG_BEHIND.line, side: 0, turn: 0, rank: 1 }, 'line');
   }
 }
 function breakWall(battle: Battle, men: Soldier[]) {
@@ -659,13 +671,33 @@ function breakWall(battle: Battle, men: Soldier[]) {
     for (const flag of group.filter((s) => s.role === 'flag')) sendTo(flag, wall, heading, { ahead: -off - 6, side: 0, turn: 0, rank: 1 }, 'line');
   }
 }
-/** A sapper who has reached his place swings his pickaxe. Whoever strikes the last blow finishes the work for everyone. */
+function bridgeRiver(battle: Battle, men: Soldier[]) {
+  for (const group of byRegiment(men.filter((s) => s.type === 'sappers'))) {
+    const site = canBuild(battle, group) && battle.ground.bridgeSite(middle(group), SAPPERS.reach);
+    if (!site) continue;
+    const { from, to, bank } = site, at = middle([from, to]), heading = headingTo(bank, at);
+    const job: Labor = { at: bank, left: SAPPERS.bridgeTime, bill: { paid: false, parts: [] }, mark: { ...at, radius: 0, depth: 0, breach: null, bridge: { from, to } } };
+    release(group);
+    group.filter((s) => s.role !== 'flag').forEach((s, i) => {
+      sendTo(s, bank, heading, { ahead: -Math.floor(i / 5) * 1.2, side: ((i % 5) - 2) * 1.05, turn: 0, rank: Math.floor(i / 5) }, 'line');
+      s.digs = job;
+    });
+    for (const flag of group.filter((s) => s.role === 'flag')) sendTo(flag, bank, heading, { ahead: -6, side: 0, turn: 0, rank: 1 }, 'line');
+  }
+}
+/** A sapper who has reached his place swings his tool. Whoever strikes the last blow finishes the work for everyone. */
 function labor(battle: Battle, s: Soldier, job: Labor, dt: number, events: Events) {
-  if (job.left <= 0 || distance(s, job.at) > SAPPERS.close) { s.digs = null; return; }
+  if (distance(s, job.at) > SAPPERS.close) { s.digs = null; return; }
+  if (job.left <= 0) { // his part is done, so he helps with the nearest one that isn't
+    const next = closest(job.at, (job.bill?.parts ?? []).filter(({ left }) => left > 0).map((part) => ({ ...part.at, part })));
+    if (next) s.goal = { x: s.x + next.x - job.at.x, z: s.z + next.z - job.at.z, heading: s.heading };
+    s.digs = next?.part ?? null;
+    return;
+  }
   s.post = null;
   job.left -= dt;
   if (job.left > 0) return;
-  s.digs = null;
+  if (job.bill && !job.bill.paid) { job.bill.paid = true; battle.regiments.get(s.regiment)!.works--; }
   battle.ground.scar(job.mark);
   events.marks.push(job.mark);
 }
@@ -1136,7 +1168,7 @@ function burstShells(battle: Battle, byId: Map<number, Soldier>, woundBy: (by: S
       woundBy(mortar)(s);
     }
     const mark = battle.ground.spec.siege && battle.ground.toRampart(shell) < 3 ? null : battle.ground.strike(mortar ?? { x: shell.x - 1, z: shell.z }, shell, 0.8); // too light for a city wall
-    if (mark) { battle.ground.scar(mark); events.marks.push(mark); }
+    if (mark) hitGround(battle, mark, mortar ? woundBy(mortar) : () => {}, events);
   }
   battle.shells = battle.shells.filter(({ at }) => at > battle.time);
 }
@@ -1160,7 +1192,13 @@ function fireCannon(battle: Battle, gun: Soldier, target: Soldier | null, wound:
   }
   events.shots.push({ from: gun.id, kind: 'cannon', x: gun.x, z: gun.z, heading, reach });
   const mark = battle.ground.strike(gun, { x: gun.x + forward.x * reach, z: gun.z + forward.z * reach }, battle.random());
-  if (mark) { battle.ground.scar(mark); events.marks.push(mark); }
+  if (mark) hitGround(battle, mark, wound, events);
+}
+/** Whoever stands on a timber bridge goes down with it. */
+function hitGround(battle: Battle, mark: Mark, wound: (s: Soldier) => void, events: Events) {
+  if (mark.planks?.sinks) for (const s of battle.soldiers) if (s.role !== 'gun' && distance(s, mark.planks) < RIVER.half + 0.5) { wound(s); wound(s); }
+  battle.ground.scar(mark);
+  events.marks.push(mark);
 }
 
 function fireCanister(battle: Battle, gun: Soldier, wound: (s: Soldier) => void, events: Events) {

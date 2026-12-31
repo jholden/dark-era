@@ -6,7 +6,7 @@ import { buildBanks, buildUndergrowth, buildYards } from './countryside';
 import { Land } from './cover';
 import type { FogOfWar } from './fog';
 import { ACROSS, FORWARD, type Building, type Wall } from './battlefields';
-import { MAP, RAMPART, RIVER, distance, groundOf, randomFrom, type Ground, type Mark } from './map';
+import { MAP, RAMPART, RIVER, distance, groundOf, randomFrom, type Ground, type Point, type Mark } from './map';
 import { simplified } from './simplify';
 import { hoop, limb, merge, paint, turned, type V3 } from './shapes';
 
@@ -39,7 +39,7 @@ export const sway = (stiffness: string, amount: number) => `
   vec2 lean = vec2(dot(instanceMatrix[0].xz, windDirection), dot(instanceMatrix[2].xz, windDirection));
   transformed.xz += lean * bendBy;`;
 
-export interface Landscape { group: THREE.Group; surface: THREE.Mesh; grass: THREE.Object3D; falling: Falling; ground: Ground; scarred: boolean; lamps: boolean; chimneys: THREE.Vector3[]; earth: THREE.Material }
+export interface Landscape { group: THREE.Group; surface: THREE.Mesh; grass: THREE.Object3D; falling: Falling; ground: Ground; scarred: boolean; lamps: boolean; chimneys: THREE.Vector3[]; built: THREE.Material } // `built` is for what sappers build
 export function buildLandscape(fog: FogOfWar, ground: Ground, lamps: boolean): Landscape {
   setGround(ground);
   const group = new THREE.Group();
@@ -51,7 +51,7 @@ export function buildLandscape(fog: FogOfWar, ground: Ground, lamps: boolean): L
   if (!desert) grass.add(...buildUndergrowth(fog, ground, land), ...buildBanks(fog, ground));
   const falling = snowy ? buildFlakes(new THREE.Color(1, 1, 1), 0.75, CALM_FLAKES) : desert ? buildFlakes(new THREE.Color(0.8, 0.6, 0.36), 0.5, 0) : buildRain();
   group.add(surface, grass, ...buildTrees(fog, ground), rocks, ...buildFarms(fog, ground, land, lamps), ...buildRiver(fog, ground), falling);
-  return { group, surface, grass, falling, ground, scarred: false, lamps, chimneys: ground.buildings.filter((b) => b.kind === 'house' && b.look % 3 !== 2 && !desert).map(chimneyTop), earth: fog.apply(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 }), { color: 'diffuseColor.rgb *= 0.65 + 0.6 * noise(vField.xz * 6.0 + vField.y * 5.0);' }) };
+  return { group, surface, grass, falling, ground, scarred: false, lamps, chimneys: ground.buildings.filter((b) => b.kind === 'house' && b.look % 3 !== 2 && !desert).map(chimneyTop), built: fog.apply(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 }), { color: 'diffuseColor.rgb *= 0.65 + 0.6 * noise(vField.xz * 6.0 + vField.y * 5.0);' }) };
 }
 
 /** Digs a crater into the ground, or knocks a hole in a wall. */
@@ -77,7 +77,9 @@ export function scar(landscape: Landscape, mark: Mark) {
       rocks.instanceMatrix.needsUpdate = true;
     }
   }
-  if (mark.raised) group.add(earthwork(mark.raised, landscape.earth));
+  if (mark.raised) group.add(earthwork(mark.raised, landscape.built));
+  if (mark.bridge) group.add(timberBridge(mark.bridge, landscape.built));
+  if (mark.planks?.sinks) { const { planks } = mark; group.remove(...group.children.filter(({ userData: { bridge } }) => bridge && distance(bridge, planks) < 0.1)); }
   const { breach, cracked } = mark;
   if (breach || cracked) for (const farms of group.children) if (farms instanceof THREE.Mesh && farms.userData.stones) {
     const { stones } = farms.userData, city = ground.breaches.includes(breach!);
@@ -665,22 +667,34 @@ function darkenFoot(part: THREE.BufferGeometry): THREE.BufferGeometry {
   return part;
 }
 /** The heaps that make up a bank of earth. */
-function heaps(from: { x: number; z: number }, to: { x: number; z: number }, random: () => number) {
+function heaps(from: { x: number; z: number }, to: { x: number; z: number }, random: () => number, tall = 1.2) {
   const pieces = Math.max(1, Math.round(distance(from, to) / 0.7));
   return Array.from({ length: pieces + 1 }, (_, i) => {
-    const t = i / pieces, x = from.x + (to.x - from.x) * t, z = from.z + (to.z - from.z) * t, high = 1.2 + random() * 0.16;
+    const t = i / pieces, x = from.x + (to.x - from.x) * t, z = from.z + (to.z - from.z) * t, high = tall + random() * 0.16;
     const heap = leafMass([0, 0, 0], [1.5, high, 0.85 + random() * 0.12], random() * 9, new THREE.Color(0x5f4a30).multiplyScalar(0.85 + random() * 0.25).getHex(), 2);
     return { heap: heap.rotateY(Math.atan2(from.z - to.z, to.x - from.x) + (random() - 0.5) * 0.25).translate(x, groundHeight(x, z), z), x, z };
   });
 }
 /** A bank that sappers have thrown up in the middle of a battle. */
 function earthwork({ from, to }: Wall, material: THREE.Material): THREE.Mesh {
-  const made = heaps(from, to, Math.random), stones: Stone[] = [];
+  const made = heaps(from, to, Math.random, 0.95), stones: Stone[] = [];
   let first = 0;
   for (const { heap, x, z } of made) { stones.push({ x, z, first, count: heap.attributes.position.count }); first += heap.attributes.position.count; }
   const mesh = new THREE.Mesh(merge(made.map(({ heap }) => heap)), material);
   mesh.castShadow = mesh.receiveShadow = true;
   mesh.userData.stones = stones;
+  return mesh;
+}
+/** A narrow bridge that sappers have laid over the river: planks on beams, on trestles that stand in the water. */
+function timberBridge({ from, to }: { from: Point; to: Point }, material: THREE.Material): THREE.Mesh {
+  const middle = { x: (from.x + to.x) / 2, z: (from.z + to.z) / 2 }, half = RIVER.timber / 2 - 0.3, span = RIVER.half * 2 + 3.4, planks = 34, shade = (color: number) => new THREE.Color(color).multiplyScalar(0.75 + Math.random() * 0.45).getHex();
+  const mesh = new THREE.Mesh(merge([
+    ...Array.from({ length: planks }, (_, i) => box([(Math.random() - 0.5) * 0.18, 0.29 + Math.random() * 0.02, ((i + 0.5) / planks - 0.5) * span], [half * 2 + 0.3, 0.08, (span / planks) * 0.93], shade(0x9a7c54)).rotateY((Math.random() - 0.5) * 0.03)),
+    ...[-0.75, 0, 0.75].map((x) => box([x * half, 0.16, 0], [0.2, 0.2, span * 0.97], 0x6a5238)),
+    ...[-0.34, -0.11, 0.11, 0.34].flatMap((k) => [box([0, 0, k * span], [half * 2 + 0.5, 0.2, 0.22], 0x5f4a32), ...[-1, 1].map((s) => limb([[s * (half - 0.1), 0.1, k * span], [s * (half + 0.25), -2.3, k * span]], [0.12, 0.13], shade(0x6a5238), { sides: 6, rings: 2 }))]),
+  ].map((part) => part.rotateY(Math.atan2(from.z - to.z, to.x - from.x)).translate(middle.x, 0, middle.z))), material);
+  mesh.castShadow = mesh.receiveShadow = true;
+  mesh.userData.bridge = middle;
   return mesh;
 }
 /** Houses, barns and the dry stone walls around their yards. */

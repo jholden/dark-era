@@ -164,6 +164,11 @@ export class Field {
       const { from, to } = mark.raised;
       for (const t of [0.15, 0.5, 0.85]) { const x = from.x + (to.x - from.x) * t, z = from.z + (to.z - from.z) * t; this.smoke.dust(new THREE.Vector3(x, groundHeight(x, z) + 0.5, z), 5); }
     }
+    const planks = mark.planks ?? (mark.bridge && mark);
+    if (planks) {
+      for (let i = -1; i <= 1; i++) this.smoke.dust(new THREE.Vector3(planks.x + i, groundHeight(planks.x, planks.z) + 0.3, planks.z + i), 4);
+      this.sound.rubble(planks.x, planks.z);
+    }
     if (mark.breach) {
       for (let i = 0; i < 3; i++) this.smoke.dust(new THREE.Vector3(mark.breach.x, groundHeight(mark.breach.x, mark.breach.z) + 0.3 * i, mark.breach.z), 8);
       this.sound.rubble(mark.breach.x, mark.breach.z);

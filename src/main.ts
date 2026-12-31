@@ -136,7 +136,7 @@ function receive(text: string) {
     showCountdown(battle);
     showHud(battle);
     warMap.addMarks(battle.marks);
-    legionCards.show(field.living().filter((f) => field.obeys(f.recruit)), selected, new Map(battle.legions), (f) => portraits(f.nation)[f.recruit.type as SlotType], KINDS);
+    legionCards.show(field.living().filter((f) => field.obeys(f.recruit)), selected, new Map(battle.legions.map(([id, morale]) => [id, morale])), (f) => portraits(f.nation)[f.recruit.type as SlotType], KINDS);
     showSelection();
   } else {
     $('status').textContent = message.message;
@@ -201,7 +201,7 @@ const KINDS: Record<SlotType, { name: string; about: string }> = {
   lancers: { name: 'Lancers', about: '12 spears. Best on the charge' },
   artillery: { name: 'Artillery', about: '2 cannon, 8 crew. Hit hard from far away' },
   mortars: { name: 'Mortars', about: '2 mortars, 8 crew. Shoot over walls, but slow and wild' },
-  sappers: { name: 'Sappers', about: '14 men with axes, hammers and shovels. Throw up earth walls and break through stone ones, but poor fighters' },
+  sappers: { name: 'Sappers', about: '14 men with axes, hammers and shovels. Dig earth walls, lay bridges and break down walls, but poor fighters. Can build 4 things' },
   band: { name: 'Band', about: 'Men nearby march and reload faster, and stay brave' },
 };
 const loadout: Loadout = ['infantry', 'infantry', 'riflemen', 'mercenaries', 'sabers', 'lancers', 'artillery', 'band'];
@@ -625,8 +625,9 @@ const ACTIONS: { action: Action; key: string; label: string; hint: string }[] = 
   { action: 'skirmish', key: 'K', label: 'Skirmish', hint: 'Spread out: much harder to shoot, but cavalry cuts them down' },
   { action: 'face', key: 'N', label: 'Face enemy', hint: 'Turn toward the nearest enemy you can see, in the same formation' },
   { action: 'wall', key: 'J', label: 'Man the wall', hint: 'Line up along the nearest low walls and rest muskets on top. Better aim, and good cover' },
-  { action: 'dig', key: 'O', label: 'Dig in', hint: 'Sappers throw up an earth wall in front of them, facing the enemy. A full legion takes about 15 seconds' },
-  { action: 'break', key: 'P', label: 'Break wall', hint: 'Sappers hack a hole in the nearest wall. A city wall takes three times as long' },
+  { action: 'dig', key: 'O', label: 'Dig in', hint: 'Sappers throw up an earth wall in front of them, facing the enemy, with a ditch before it. It takes a full legion about 20 seconds' },
+  { action: 'bridge', key: 'I', label: 'Bridge', hint: 'Sappers lay a narrow bridge over the nearest deep water. It takes a full legion about 30 seconds, and two cannonballs bring it down' },
+  { action: 'break', key: 'P', label: 'Break wall', hint: 'Sappers hack a hole in the nearest wall. A city wall takes much longer' },
   { action: 'stop', key: 'X', label: 'Stop', hint: 'Halt and shoulder arms' },
   { action: 'general', key: 'Space', label: 'You', hint: 'Find and select yourself' },
 ];
@@ -665,9 +666,12 @@ function perform(action: Action) {
   if (isFormation(action)) orderSelected({ kind: 'form', formation: action });
   else if (action === 'atWill') orderSelected({ kind: 'atWill', on: !allAtWill(chosen().filter(armed)) });
   else if (action === 'stop' || action === 'face' || action === 'ready' || action === 'aim' || action === 'fire' || action === 'reload' || action === 'charge') orderSelected({ kind: action });
-  else if (action === 'dig' || action === 'break') {
+  else if (action === 'dig' || action === 'break' || action === 'bridge') {
     const sappers = chosen().filter((f) => f.recruit.type === 'sappers');
     if (!sappers.length) return;
+    const canBuild = battle?.legions.some(([id, , works]) => works > 0 && sappers.some((f) => f.recruit.regiment === id));
+    if (action !== 'break' && !canBuild) { announce('These sappers have used up their tools and timber'); return; }
+    if (action === 'bridge' && !sappers.some((f) => field.ground.bridgeSite(f, WALL_NEAR))) { announce('There is no deep water near enough'); return; }
     if (action === 'break' && !sappers.some((f) => field.ground.nearestWall(f, WALL_NEAR))) { announce('There is no wall near enough'); return; }
     orderSelected({ kind: action });
   }
@@ -679,7 +683,7 @@ function perform(action: Action) {
   // The men's own guns answer the rest of the drill.
   const canCharge = () => field.seesEnemies(side) && chosen().some((f) => !isBattery(f.recruit.type) && f.recruit.type !== 'band');
   if (action === 'fire' || (action === 'charge' && canCharge())) field.sound.order(action, ownNation());
-  else if (isFormation(action) || action === 'stop' || action === 'face' || action === 'wall' || action === 'dig' || action === 'break') field.sound.order('roll', ownNation());
+  else if (isFormation(action) || action === 'stop' || action === 'face' || action === 'wall' || action === 'dig' || action === 'break' || action === 'bridge') field.sound.order('roll', ownNation());
 }
 
 /** Lists who is selected and lights up the next step of the drill. */
@@ -715,7 +719,7 @@ function showSelection() {
   for (const [action, button] of buttons) {
     button.disabled = men.length === 0 && action !== 'general';
     button.classList.toggle('next', action === next);
-    if (action === 'dig' || action === 'break') button.hidden = !men.some((f) => f.recruit.type === 'sappers');
+    if (action === 'dig' || action === 'break' || action === 'bridge') button.hidden = !men.some((f) => f.recruit.type === 'sappers');
   }
   buttons.get('atWill')!.setAttribute('aria-pressed', String(allAtWill(guns)));
 }
