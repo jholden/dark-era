@@ -4,7 +4,7 @@ import { DEATH_POSES, FIGURE_POSES, FLAG_HEIGHT, FLAG_TILT, FLAG_TOP, LOOKS, SAD
 import { flagsOf, WHITE_FLAG, flagOf, makeFlagMesh, wind } from './flags';
 import type { FogOfWar } from './fog';
 import { HORSE_WEIGHTS, collapse, ride, type Motion } from './horse';
-import { groundHeight, horseRoom, isOpen, selectionRing } from './landscape';
+import { dentAt, groundHeight, horseRoom, isOpen, selectionRing } from './landscape';
 import { MAP } from './map';
 import { POSES, type Nation, type Pose, type Recruit, type Sighting } from './protocol';
 import { withDetail } from './shapes';
@@ -14,6 +14,7 @@ import { GUN_WORK, MUSICIANS, SLOT_TYPES, isMounted, isMusketeer, type Side, typ
 
 const CAPACITY = 210; // men who share one look
 const FEW = 110;
+const LEAP = { speed: 5.5, height: 0.35 }; // how fast a horse has to go to leap over a hole, and how high it does
 const SHADED = 900; // men with a shadow at their feet
 const PARRY_SECONDS = 0.4;
 /** How far a man throws himself forward as he strikes, so that his weapon lands. A saber is short, so its rider has to come closest. */
@@ -67,7 +68,7 @@ export interface Figure {
   covering: boolean; // in the rank behind it, musket leveled
   visible: boolean;
   weights: Float32Array;
-  horse: { weights: Float32Array; motion: Motion } | null;
+  horse: { weights: Float32Array; motion: Motion; dent: number; lean: number } | null;
   flagTurn: number; // which way his flag streams
   stride: number;
   speed: number;
@@ -359,7 +360,7 @@ export class Army {
     this.figures.set(recruit.id, {
       recruit, nation, squad, slot: -1, mix, flag, x: NaN, y: 0, z: 0, heading: 0, toX: 0, toZ: 0, toHeading: 0, pose: 'march',
       routing: false, atWill: false, kneeling: false, covering: false, visible: false, weights: new Float32Array(BLENDED),
-      horse: squad.horse && { weights: new Float32Array(HORSE_WEIGHTS), motion: { cycle: (recruit.id * 0.37) % 1, rise: 0, pitch: 0 } }, flagTurn: NaN, stride: recruit.id * 1.7, speed: 0,
+      horse: squad.horse && { weights: new Float32Array(HORSE_WEIGHTS), motion: { cycle: (recruit.id * 0.37) % 1, rise: 0, pitch: 0 }, dent: 0, lean: 0 }, flagTurn: NaN, stride: recruit.id * 1.7, speed: 0,
       deadFor: null, parry: 0, struck: false, fall: null, horseAt: null, settled: false, recoil: 0, grip: 0, rolled: 0, loading: 0, lifted: 0, kick: 0, ducking: 0, idle: 0, glance: 0, bow: 0, runaway: null,
     });
   }
@@ -554,6 +555,14 @@ export class Army {
       f.heading += Math.atan2(Math.sin(off), Math.cos(off)) * blend;
     }
     f.y = groundHeight(f.x, f.z);
+    if (f.horse && f.deadFor === null) {
+      // A horse stands on four legs, so it bridges small holes, rides smoothly through larger ones, and at a gallop leaps over them.
+      const { horse } = f, fx = Math.sin(f.heading) * 0.9, fz = Math.cos(f.heading) * 0.9, here = dentAt(f.x, f.z);
+      const under = (dentAt(f.x + fx, f.z + fz) + dentAt(f.x - fx, f.z - fz)) / 2, dent = f.speed > LEAP.speed && here > 0.1 ? -LEAP.height * Math.min(1, here / 0.4) : under;
+      horse.dent += (dent - horse.dent) * (1 - Math.exp(-dt * 7));
+      horse.lean += (Math.atan2(groundHeight(f.x - fx, f.z - fz) - groundHeight(f.x + fx, f.z + fz), 1.8) - horse.lean) * (1 - Math.exp(-dt * 8));
+      f.y += here - horse.dent;
+    }
     const cheers = f.deadFor === null && f.recruit.side === this.victor && f.recruit.type !== 'band' && f.recruit.role !== 'gun';
     const cheer = cheers ? Math.sin(wind.time.value * 6.5 + f.recruit.id * 1.9) : 0; // each man in his own time
     if (cheers && !f.horse) f.y += Math.max(0, cheer) * 0.14;
@@ -631,8 +640,7 @@ export class Army {
       const moving = Math.min(1, f.speed / 1.5);
       position.y += f.horse ? f.horse.motion.rise : Math.abs(Math.cos(f.stride)) * moving * 0.035;
       // A man leans into a run. A horse rocks with the gallop and tilts with the slope.
-      const fx = Math.sin(f.heading) * 0.7, fz = Math.cos(f.heading) * 0.7;
-      const pitch = f.horse ? f.horse.motion.pitch + Math.atan2(groundHeight(f.x - fx, f.z - fz) - groundHeight(f.x + fx, f.z + fz), 1.4) : f.recruit.role === 'gun' ? f.lifted * TRAIL_UP : f.speed * 0.012 + f.bow;
+      const pitch = f.horse ? f.horse.motion.pitch + f.horse.lean : f.recruit.role === 'gun' ? f.lifted * TRAIL_UP : f.speed * 0.012 + f.bow;
       turn.multiply(tip.setFromAxisAngle(SIDEWAYS, pitch));
       scale.setScalar(size);
       if (f.idle > 0 && !f.horse && !f.flag) { // he breathes, and shifts his weight from one leg to the other

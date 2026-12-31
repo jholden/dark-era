@@ -174,7 +174,9 @@ const HIGH_SHOT = { perRise: 0.08, least: 0.65, most: 1.45 };
 const HIGH_BLOW = { perRise: 0.06, least: 0.75, most: 1.35 };
 const CLIMB = { cost: 1, least: 0.5, most: 1.12 }; // marching speed on a slope
 /** Craters: how deep one has to be to matter, the share of shots that still hit a man in one, and how they slow everyone down. */
-const CRATER = { deep: 0.2, cover: 0.7, foot: 0.92, horse: 0.7, gun: 0.55 };
+const CRATER = { deep: 0.2, cover: 0.7, foot: 0.92, horse: 0.8, gun: 0.55, full: 0.55 }; // speeds are for one `full` meters deep, and shallower ones slow less
+/** Riders look this far ahead for holes, and swing around them by one of these angles, the smallest that will do. A gallop carries them over anything shallower than `leap`. */
+const AROUND_HOLES = { looks: [1.6, 3, 4.4], swings: [0.3, 0.55, 0.8], leap: 0.7, least: 0.15 };
 const BOMBARD = { reach: 46, near: 5.5 }; // from how far guns batter a city wall, and how close to it an order must point
 const WALL_POST = 5; // men sent this close behind a city wall take their places along it
 const RAMPART_COVER = 0.3; // share of shots that hit a man on a city wall
@@ -1284,7 +1286,8 @@ function going(battle: Battle, s: Soldier, to: Point, remaining: number): number
   const footing = ground.footing(s);
   const soft = footing ? SOFT_GROUND[footing][isMounted(s.type) ? 'horse' : s.role === 'gun' ? 'gun' : 'foot'] : 1;
   const beaten = 1 - stormOn(battle)[isMounted(s.type) ? 'horse' : s.role === 'gun' ? 'gun' : 'foot'] * stormNow(battle);
-  const rough = ground.craterDepth(s) > CRATER.deep ? CRATER[isMounted(s.type) ? 'horse' : s.role === 'gun' ? 'gun' : 'foot'] : 1;
+  const depth = ground.craterDepth(s), leaps = isMounted(s.type) && s.momentum >= FULL_TILT && depth < AROUND_HOLES.leap;
+  const rough = depth <= 0 || leaps ? 1 : 1 - (1 - CRATER[isMounted(s.type) ? 'horse' : s.role === 'gun' ? 'gun' : 'foot']) * Math.min(1, depth / CRATER.full);
   return slope * soft * beaten * rough * (slowed < 1 && ground.inWoods(s) ? slowed : 1);
 }
 
@@ -1345,6 +1348,22 @@ const elbowRoom = (s: Soldier) => (s.role === 'gun' ? ELBOW_ROOM.gun : isMounted
 /** Whether he has tripped and isn't back on his feet yet. */
 export const isDown = (s: Soldier) => s.stumble > STUMBLE.catchUp;
 /** Takes a man one step toward `place`, around anything in his way. Returns whether he has arrived. */
+/** How far a rider turns aside to keep his horse out of a hole ahead. Zero if there is none, or no better way. */
+function aroundHoles(battle: Battle, s: Soldier, remaining: number): number {
+  const { ground } = battle;
+  const worst = (turn: number) => Math.max(...AROUND_HOLES.looks.map((d) => (d > remaining ? 0 : ground.craterDepth({ x: s.x + Math.sin(s.heading + turn) * d, z: s.z + Math.cos(s.heading + turn) * d }))));
+  let best = 0, least = worst(0);
+  if (least < AROUND_HOLES.least) return 0;
+  const first = s.id % 2 ? 1 : -1; // half of them prefer the left, so a troop parts around a hole
+  for (const swing of AROUND_HOLES.swings) for (const way of [first, -first]) {
+    const depth = worst(swing * way), ahead = { x: s.x + Math.sin(s.heading + swing * way) * 2, z: s.z + Math.cos(s.heading + swing * way) * 2 };
+    if (depth >= least - 0.1 || ground.outside(ahead, elbowRoom(s)) !== ahead || ground.trunkAt(ahead)) continue;
+    best = swing * way;
+    least = depth;
+    if (least < AROUND_HOLES.least) return best;
+  }
+  return best;
+}
 function walk(battle: Battle, s: Soldier, place: Point, dt: number, multiplier: number): boolean {
   if (isDown(s)) return false;
   const room = elbowRoom(s), end = battle.ground.outside(place, room), to = nextStop(battle, s, end, room);
@@ -1359,6 +1378,7 @@ function walk(battle: Battle, s: Soldier, place: Point, dt: number, multiplier: 
   }
   s.heading = headingTo(s, to);
   if (s.role !== 'gun' && s.role !== 'crew' && remaining > SIDESTEP.near) s.heading += sidestep(battle, s, s.heading);
+  if (isMounted(s.type) && remaining > 3) s.heading += aroundHoles(battle, s, remaining);
   s.x += Math.sin(s.heading) * stride;
   s.z += Math.cos(s.heading) * stride;
   const tree = battle.ground.trunkAt(s);

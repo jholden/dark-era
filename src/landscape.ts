@@ -15,6 +15,8 @@ const DRY_TUFTS = 3500; // what pokes through the snow
 
 let current = groundOf('forest');
 export const groundHeight = (x: number, z: number) => current.height(x, z);
+/** How deep a hole a shot has left here, below zero on its rim. */
+export const dentAt = (x: number, z: number) => current.craterDepth({ x, z });
 /** Whether a horse galloping loose can pass here. */
 export const isOpen = (p: { x: number; z: number }) => current.outside(p, 0.9) === p && !current.trunkAt(p);
 const HORSE = { tail: 1.8, nose: 1.65, thick: 0.35 }; // how far it reaches behind and ahead of its middle, and half as wide as it is
