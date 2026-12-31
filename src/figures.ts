@@ -130,7 +130,7 @@ function outfitFor(nation: Nation, kind: FigureKind, look: number): Outfit {
 }
 
 /** What the hands do in each pose. `elbow` is which way the right one points, if not down and back. `firing` puts his finger on the trigger. `clasp` closes both hands on something that runs from side to side. A `slung` tool is strapped to his back. `thumbBack` turns the right thumb toward him instead of along the weapon. `twist` turns his chest so the left shoulder comes forward. `drop` lowers the whole man onto bent knees. `unfixed` has the bayonet back in its scabbard. `cartridge` is which way the one in his right hand points. `rod` is how far along the musket its ramrod starts. A long tool runs from `butt` in direction `along`; hands grip it. */
-interface Hold { butt: V3; along: V3; right: number | V3; left: number | V3; elbow?: V3; firing?: boolean; thumbBack?: boolean; clasp?: boolean; slung?: boolean; lean?: number; twist?: number; tilt?: V3; rod?: number; drop?: number; unfixed?: boolean; cartridge?: V3 }
+interface Hold { butt: V3; along: V3; right: number | V3; left: number | V3; elbow?: V3; firing?: boolean; thumbBack?: boolean; clasp?: boolean; slung?: boolean; lean?: number; twist?: number; tilt?: V3; rod?: number; drop?: number; unfixed?: boolean; ball?: V3; cartridge?: V3 }
 /** Limp arms for each death pose, with the weapon lying close along the body. */
 function limp(weapon: Pick<Hold, 'butt' | 'along'>): Record<(typeof DEATH_POSES)[number], Hold> {
   return {
@@ -180,13 +180,16 @@ const RAMMER: PerPose<Hold> = (() => {
   const idle: Hold = { ...slung, right: [-0.255, 0.83, 0.06], left: [0.255, 0.83, 0.06] };
   /** Both hands on the gun, thumbs toward each other. */
   const onGun = (apart: number, y: number, z: number, more: Partial<Hold>): Hold => ({ ...slung, clasp: true, right: [-apart, y + (more.drop ?? 0), z], left: [apart, y + (more.drop ?? 0), z], ...more });
+  const withBall = (y: number, z: number, lean = 0): Hold => ({ ...slung, clasp: true, right: [-0.085, y, z], left: [0.085, y, z], ball: [0, y + 0.01, z - 0.04], lean });
   return {
     ...MUSKET, march: idle, strideLeft: idle, strideRight: idle,
     ready: { ...slung, clasp: true, right: [-0.02, 0.975, 0.44], left: [0.02, 1.214, 0.614], lean: 0.3 }, // one hand above the other on the rim
     aim: onGun(0.11, 0.606, 0.418, { lean: 0.32, drop: 0.3 }),
     bite: onGun(0.2, 1.383, 0.5, { lean: 0.06 }),
     kick: onGun(0.07, 0.56, 0.5, { lean: 0.3, drop: 0.3 }),
-    reload: drawn, ramUp: drawn, ramDown: home,
+    ramUp: drawn, ramDown: home,
+    // A cannonball in both hands: carried in front of him, pushed into a cannon's muzzle, and let down into a mortar from above.
+    kneel: withBall(1.1, 0.33), kneelAim: withBall(1.045, 0.52, 0.2), reload: withBall(1.5, 0.5, 0.12),
   };
 })();
 /** Sappers carry their tools over the right shoulder, clear of the epaulette. 'ready' is the top of a swing and 'strike' the bottom, in a fight as in digging. */
@@ -371,10 +374,12 @@ const instrument = (kind: Musician, hold: Hold, nation: Nation): THREE.BufferGeo
   : kind === 'bugler' ? [...brass(hold, 0.56, 0.085), coil(hold, 0.14, 0.4, 0.1)]
   : kind === 'trumpeter' ? [...brass(hold, 0.82, 0.075), coil(hold, 0.16, 0.58, 0.075)]
   : coiledHorn(hold);
+/** The rammer, and a cannonball that is too small to see unless he carries one. */
 function rammer(hold: Hold): THREE.BufferGeometry[] {
   return [
     limb([along(hold, 0), along(hold, 1.75)], [0.017, 0.017], WOOD, { sides: 6, rings: 2 }),
     limb([along(hold, 1.7), along(hold, 1.92)], [0.05, 0.05], 0xd9d3c4, { sides: 8, rings: 3 }),
+    ball(hold.ball ?? grip(hold, hold.right), hold.ball ? [0.078, 0.078, 0.078] : [0.0003, 0.0003, 0.0003], CANNONBALL, 9),
   ];
 }
 
@@ -398,6 +403,7 @@ function sapperTool(hold: Hold, look: number): THREE.BufferGeometry[] {
 /** The top of a leather apron, up to the chest, and the string around the neck. */
 const bib = (color: number) => [limb([onChest(0, 0.93, 0.012), onChest(0, 1.1, 0.014), onChest(0, 1.27, 0.012)], [0.15, 0.13, 0.1], color, { sides: 10, rings: 6, flatten: 0.12 })];
 
+const CANNONBALL = 0x2a2a2d;
 const TORSO: [number, number][] = [[0.02, 0.87], [0.198, 0.835], [0.195, 0.87], [0.178, 0.95], [0.14, 1.06], [0.155, 1.17], [0.183, 1.3], [0.186, 1.37], [0.15, 1.445], [0.075, 1.49], [0.056, 1.54]];
 const TORSO_DEPTH = 0.74;
 /** Radius of the body at each height above the waist, along the same smooth curve that it is turned from. */
@@ -1109,6 +1115,7 @@ const FEET: PerPose<{ left: V3; right: V3 }> = (() => {
 /** The crew's work with the gun, in the poses they borrow from the musket drill. */
 const CREW_FEET: Partial<Record<FigurePose, { left: V3; right: V3 }>> = {
   ready: { left: [0.1, 0.09, 0.22], right: [-0.1, 0.12, -0.36] }, aim: { left: [0.14, 0.09, 0.14], right: [-0.14, 0.1, -0.18] },
+  kneel: { left: [0.1, 0.09, 0.03], right: [-0.1, 0.09, -0.03] }, kneelAim: { left: [0.12, 0.09, 0.14], right: [-0.12, 0.09, -0.12] },
   bite: { left: [0.1, 0.09, 0.08], right: [-0.1, 0.09, -0.06] }, kick: { left: [0.15, 0.09, 0.12], right: [-0.15, 0.09, -0.12] },
 };
 

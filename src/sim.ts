@@ -39,7 +39,7 @@ export interface Soldier extends Point {
   arriving: boolean; // still marching in out of the mist, from beyond the edge of the map
   through: (Point & { until: number }) | null; // a horseman breaking through the enemy: the spot behind them where he pulls up and turns
   momentum: number; // seconds spent charging, which makes the first blow count
-  task: 'haul' | 'lift' | 'wheel' | 'trail' | 'ram' | null; // what a crewman's hands are doing at his gun
+  task: 'haul' | 'lift' | 'wheel' | 'trail' | 'carry' | 'load' | 'wait' | 'ram' | null; // what a crewman's hands are doing at his gun
   mans: number | null; // the cannon he is running to, to take the place of its fallen crew
   serves: number | null; // the gun a crewman works, or the general a guard protects
   drill: Drill;
@@ -1494,7 +1494,7 @@ function attend(battle: Battle, instantly: boolean) {
     if (post.chase !== null) continue; // everyone charges together
     const isGun = post.role === 'gun', hauling = isGun && post.goal !== null;
     crewOf(battle, post).forEach((s, i) => {
-      const work = isGun ? (hauling ? HAULING : post.reloadLeft > 0 && post.type !== 'mortars' ? LOADING : STANDING_BY)[i] : null;
+      const work = isGun ? (hauling ? HAULING : drillOf(post))[i] : null;
       const [side, ahead] = work?.place ?? (isGun ? SPARE_HANDS[i % SPARE_HANDS.length] : GUARD_PLACES[i % GUARD_PLACES.length]);
       const heading = post.heading + (work?.turn ?? 0);
       const place = {
@@ -1504,26 +1504,35 @@ function attend(battle: Battle, instantly: boolean) {
       const away = distance(s, place);
       if (instantly || (isGun && away <= 0.15)) Object.assign(s, place, { heading, goal: null });
       else s.goal = away > (isGun ? 0.15 : 0.8) ? { ...place, heading } : null;
-      s.task = work && away < (hauling ? 0.9 : 0.2) ? work.task : null;
+      s.task = work && away < (hauling ? 0.9 : 0.2) ? work.task : work?.task === 'load' ? 'carry' : null;
     });
   }
 }
 /** Where each of a gun's crew works, sideways and ahead of it, and which way he turns from the way it points. */
-export interface Work { place: [number, number]; turn: number; task: NonNullable<Soldier['task']> }
+export interface Work { place: [number, number]; turn: number; task: NonNullable<Soldier['task']>; mortar?: boolean }
 const IN = Math.PI / 2;
 const STANDING_BY: Work[] = [
   { place: [-1.12, 0], turn: IN, task: 'wheel' }, { place: [1.12, 0], turn: -IN, task: 'wheel' },
   { place: [-0.64, -1.15], turn: IN, task: 'trail' }, { place: [0.64, -1.15], turn: -IN, task: 'trail' },
 ];
-/** One man rams the charge down the muzzle while the others steady the gun. */
-const LOADING: Work[] = [{ place: [-0.2, 2.5], turn: Math.PI, task: 'ram' }, ...STANDING_BY.slice(1)];
+/** One man brings the ball and pushes it into the muzzle while another waits with the rammer. A mortar is loaded from above, and needs no ramming. */
+const RAMMING: Work = { place: [-0.2, 2.5], turn: Math.PI, task: 'ram' }, WITH_BALL: Work = { place: [0.52, 1.27], turn: -IN, task: 'load', mortar: false }, WITH_SHELL: Work = { place: [0.42, 0.95], turn: Math.atan2(-0.42, -0.53), task: 'load', mortar: true };
+const BALL_IN: Work[] = [{ ...RAMMING, task: 'wait' }, WITH_BALL, ...STANDING_BY.slice(2)], SHELL_IN: Work[] = [STANDING_BY[0], WITH_SHELL, ...STANDING_BY.slice(2)];
+/** Then he rams it down while the others steady the gun. */
+const LOADING: Work[] = [RAMMING, ...STANDING_BY.slice(1)];
+/** What the crew of a gun that stands still is busy with, by how much of the loading is left. */
+function drillOf(gun: Soldier): Work[] {
+  const left = gun.reloadLeft / STATS[gun.type].reload;
+  if (gun.type === 'mortars') return left > 0.5 && left < 0.8 ? SHELL_IN : STANDING_BY;
+  return left <= 0 ? STANDING_BY : left > 0.58 ? BALL_IN : LOADING;
+}
 /** Two men push at the wheels and two lift the bar across the trail. */
 const HAULING: Work[] = [
   { place: [-0.62, -0.95], turn: 0, task: 'haul' }, { place: [0.62, -0.95], turn: 0, task: 'haul' },
   { place: [-0.33, -2.05], turn: 0, task: 'lift' }, { place: [0.33, -2.05], turn: 0, task: 'lift' },
 ];
 /** Every place around a gun where somebody has his hands on it. */
-export const GUN_WORK: readonly Work[] = [...STANDING_BY, LOADING[0], ...HAULING];
+export const GUN_WORK: readonly Work[] = [...STANDING_BY, RAMMING, WITH_BALL, WITH_SHELL, ...HAULING];
 /** Anyone more than four waits nearby. */
 const SPARE_HANDS = [[-2.4, -1], [2.4, -1], [-2.4, -2.6], [2.4, -2.6]];
 /** Sideways and ahead. The last guard's place is the banner's. */

@@ -59,8 +59,8 @@ const LEAN: Record<number, number> = { [MARCH]: 0.2, [READY]: 0.35, [AIM]: 0.48 
 const LEVELED = [AIM, KICK, KNEEL, KNEEL_AIM, STRIKE, poseSlot('charge')];
 const HALFWAY = 0.2;
 /** Crewmen at work borrow poses of the musket drill, which they never do themselves. See RAMMER in figures.ts. */
-const CREW_WORK: Partial<Record<Pose, number>> = { haul: READY, lift: AIM, wheel: BITE, trail: KICK };
-const HANDS_ON_GUN: Partial<Record<Pose, Work['task']>> = { wheel: 'wheel', trail: 'trail', haul: 'haul', lift: 'lift', reload: 'ram' };
+const CREW_WORK: Partial<Record<Pose, number>> = { haul: READY, lift: AIM, wheel: BITE, trail: KICK, carry: KNEEL, load: KNEEL_AIM, wait: RAM_UP };
+const HANDS_ON_GUN: Partial<Record<Pose, Work['task']>> = { wheel: 'wheel', trail: 'trail', haul: 'haul', lift: 'lift', load: 'load', wait: 'ram', reload: 'ram' };
 /** Three ways of loading a musket, and every man keeps his own: seconds until he pours the powder and until he rams it down, how long one stroke of the rod takes, and how far he bends to look down the barrel and to push. */
 const LOADS = [
   { pour: 0.75, ram: 1.4, stroke: 0.62, peer: 0, push: 0.02 }, // by the book
@@ -619,10 +619,10 @@ export class Army {
     const gait = walkOf(f.recruit), step = Math.sin(f.stride), swing = Math.sign(step) * Math.abs(step) ** gait.swing * gait.reach * moving;
     // He holds his aim for a moment after firing, while the kick passes, before he starts to reload.
     f.loading = f.pose === 'reload' && f.kick === 0 ? f.loading + dt : 0;
-    const wanted = f.parry > 0 && f.pose !== 'strike' && !f.kneeling ? READY : CREW_WORK[f.pose] ?? (f.kneeling && (f.kick > 0 || f.pose === 'aim') ? KNEEL_AIM : f.kneeling && AT_REST.includes(f.pose) ? KNEEL : f.covering && AT_REST.includes(f.pose) ? AIM
+    const wanted = f.parry > 0 && f.pose !== 'strike' && !f.kneeling ? READY : f.pose === 'load' && f.recruit.type === 'mortars' ? POUR : CREW_WORK[f.pose] ?? (f.kneeling && (f.kick > 0 || f.pose === 'aim') ? KNEEL_AIM : f.kneeling && AT_REST.includes(f.pose) ? KNEEL : f.covering && AT_REST.includes(f.pose) ? AIM
       : f.kick > 0 ? AIM : f.pose === 'empty' ? READY : f.pose === 'reload' ? loadingStep(f) : poseSlot(f.pose as FigurePose));
     const musketeer = isMusketeer(f.recruit.type) && !f.flag, pose = musketeer && f.kick === 0 ? byWayOfReady(f, wanted) : wanted;
-    const ramming = pose === RAM_UP ? rodUp(f) : 0; // 1 with the rod drawn up
+    const ramming = pose !== RAM_UP ? 0 : f.pose === 'wait' ? 1 : rodUp(f); // 1 with the rod drawn up
     const kicked = f.deadFor === null && f.kick > 0 ? Math.sin(Math.min(1, (KICK_SECONDS - f.kick) / 0.1) * Math.PI / 2) * (f.kick / KICK_SECONDS) : 0;
     // At a wall he bends his knees until his musket lies on top of it.
     const low = !f.leaning || f.deadFor !== null || f.speed > 0.4 ? 0 : LEAN[pose] ?? 0, lowered = pose === AIM ? KNEEL_AIM : KNEEL;
@@ -724,7 +724,7 @@ export class Army {
     const gun = this.gunBeside(f), task = HANDS_ON_GUN[f.pose];
     if (!gun || !task) return;
     const sin = Math.sin(gun.heading), cos = Math.cos(gun.heading), beside = (f.x - gun.x) * cos - (f.z - gun.z) * sin;
-    const work = GUN_WORK.filter((w) => w.task === task).reduce((a, b) => (Math.abs(b.place[0] - beside) < Math.abs(a.place[0] - beside) ? b : a));
+    const work = GUN_WORK.filter((w) => w.task === task && (w.mortar === undefined || w.mortar === (gun.recruit.type === 'mortars'))).reduce((a, b) => (Math.abs(b.place[0] - beside) < Math.abs(a.place[0] - beside) ? b : a));
     const [side, ahead] = work.place, off = gun.heading + work.turn - f.heading;
     position.x += (gun.x + sin * ahead + cos * side - f.x) * f.grip;
     position.z += (gun.z + cos * ahead - sin * side - f.z) * f.grip;
