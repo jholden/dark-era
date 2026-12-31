@@ -30,17 +30,17 @@ To play with a friend anywhere, one player creates a party in the lobby and the 
 | Line, column, square, skirmish | L, C, Z, K |
 | Call in your reinforcements, once | H |
 | Find yourself | Space |
-| Sappers: bridge a deep river, break a wall | Right-click it |
-| Sappers: dig in | O |
+| Sappers: build an earth wall or a bridge | Build (O), pick one, click where it goes. Drag to turn a wall |
+| Sappers: bridge a river, break a wall | Right-click it |
 | Stop | X |
 | Sound on or off | M |
 
 ## Ground
 
 - **Hills:** men on high ground see farther, shoot and strike better, and are harder to hit from below. Marching uphill is slow.
-- **Woods:** men among the trees are harder to hit and harder to spot, but horses and guns move slowly.
+- **Woods:** men among the trees are harder to hit and harder to spot, but horses and guns move slowly. Trees stop many cannonballs, so a cannon needs a clear view. Mortars fire over them.
 
-- **Rivers:** too deep to cross except by a bridge. Select sappers and right-click the river to build one.
+- **Rivers:** too deep to cross except by a bridge. Select sappers, press Build and pick Bridge.
 - **Marshes:** slow for everyone, above all horses and guns.
 - **Farms:** nobody can walk through a house, a barn or a stone wall, so the way in is by the four gates. Buildings stop bullets, and men close behind a wall are much harder to hit.
 - **Fences:** only horses can cross them. Everyone on foot, and every cannon, has to use the gate or go around.

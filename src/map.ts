@@ -36,6 +36,8 @@ const FARMYARDS = [
 ];
 
 /** The river's size, and how long the gaps for its bridges are. */
+/** An earth wall that sappers throw up: how long it is, in how many parts, and how far in front of it they dig the ditch. */
+export const BANK = { long: 10, parts: 5, ditch: 1.8 };
 export const RIVER = { half: 3.6, bridge: 5.6, timber: 3.6, water: -0.42 }; // `timber` is how wide a bridge that sappers build is
 const RIVER_END = 92, DEEP = 2.1, TIMBER_DECK = 0.35;
 /** How high a stone bridge rises above the plain, this far from the middle of the river. */
@@ -46,6 +48,8 @@ const smooth = (t: number) => { const k = Math.max(0, Math.min(1, t)); return k 
 
 export const MAP = { halfWidth: 90, halfDepth: 60 };
 const TRUNK_RADIUS = 0.45;
+/** How close to a trunk a shot meets the tree or its big branches, and how high up. */
+export const TREE = { wide: 1.3, high: 5 };
 /** How men stand at a low wall: so far behind the middle of it, and so far from each other. */
 const LEANING = { back: 0.97, apart: 0.85 }; // far enough for his hands to stay clear of the stones
 export const WALL_CLICK = 0.9; // how close to a wall one has to point to mean it
@@ -569,16 +573,24 @@ export class Ground {
       });
     }).filter((spot) => distance(spot, p) < reach && !this.trunkAt(spot) && distance(this.outside(spot, 0.48), spot) < 0.05);
   }
+  /** The earth wall sappers would throw up at `p`, facing `heading`, part by part, and whether each part fits. */
+  bankSite(p: Point, heading: number): { from: Point; to: Point; ditch: Point; fits: boolean }[] {
+    const place = (ahead: number, aside: number): Point => ({ x: p.x + Math.sin(heading) * ahead + Math.cos(heading) * aside, z: p.z + Math.cos(heading) * ahead - Math.sin(heading) * aside }), long = BANK.long / BANK.parts;
+    return Array.from({ length: BANK.parts }, (_, i) => {
+      const left = -BANK.long / 2 + i * long, from = place(0, left), to = place(0, left + long), near = place(BANK.ditch, left), far = place(BANK.ditch, left + long);
+      return { from, to, ditch: midpoint(near, far), fits: this.canRaise(from, to) && this.canRaise(near, far) };
+    });
+  }
   /** Whether sappers can throw up a bank of earth from one point to the other. */
-  canRaise(from: Point, to: Point): boolean {
+  private canRaise(from: Point, to: Point): boolean {
     return [0, 0.25, 0.5, 0.75, 1].every((t) => {
       const p = { x: from.x + (to.x - from.x) * t, z: from.z + (to.z - from.z) * t };
       return Math.abs(p.x) < MAP.halfWidth - 1 && Math.abs(p.z) < MAP.halfDepth - 1 && this.toBuilding(p) > 1.3 && this.toWall(p) > 0.75 && this.toRiver(p) > RIVER.half + 1 && this.iceDepth(p) > 1.05 && !this.trees.some((tree) => distance(tree, p) < 1);
     });
   }
   /** Where sappers would bridge the deep water at `p`: the stretch of river, and the place to work from on the bank where the `men` are. */
-  bridgeSite(p: Point, men: Point): { from: Point; to: Point; bank: Point } | null {
-    let best: { from: Point; to: Point; bank: Point } | null = null, nearest = RIVER.half;
+  bridgeSite(p: Point, men: Point, reach = RIVER.half): { from: Point; to: Point; bank: Point } | null {
+    let best: { from: Point; to: Point; bank: Point } | null = null, nearest = reach;
     for (const { from, to } of this.reaches.filter(({ kind }) => kind === 'deep')) {
       const length = distance(from, to), room = RIVER.timber / 2 + 1, dx = (to.x - from.x) / length, dz = (to.z - from.z) / length;
       if (length < room * 2) continue;
@@ -657,6 +669,11 @@ export class Ground {
     return rise;
   }
 
+  /** The trees in the way of a flat shot, nearest first. From high ground it can pass over them. */
+  treesBetween(from: Point, to: Point): Tree[] {
+    const long = distance(from, to) || 1, start = this.height(from.x, from.z), end = this.height(to.x, to.z);
+    return this.trees.filter((t) => distanceToLine(t, from, to) < TREE.wide && start + ((end - start) * distance(from, t)) / long < this.height(t.x, t.z) + TREE.high).sort((a, b) => distance(a, from) - distance(b, from));
+  }
   /** The tree trunk a man at `p` is walking into, if any. */
   trunkAt(p: Point): Tree | undefined {
     return this.trunks.get(cellKey(p.x, p.z))?.find((t) => distance(t, p) < TRUNK_RADIUS + 0.35);

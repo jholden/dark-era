@@ -11,14 +11,14 @@ import { flagPicture } from './flags';
 import { ICONS } from './icons';
 import { MAPS, MAP_IDS, RANDOM_MAP, type MapId } from './battlefields';
 import { FORECASTS, type Forecast } from './weather';
-import { WALL_SHELTER } from './map';
+import { WALL_SHELTER, type Point } from './map';
 import { nameForPainting, namesFor } from './names';
 import { paintBattle } from './painting';
 import { openGallery } from './gallery';
 import { portraits } from './portraits';
 import { MODES, NAME_LENGTH, NATIONS, cleanName, type BattleView, type ClientMessage, type Mode, type Muster, type Nation, type Recruit, type ServerMessage } from './protocol';
 import {
-  TEST_SLOTS, otherSide, dealFlags, hasEnoughFlags, hasFlagLeft, isBattery, RESERVE_SLOTS, SLOTS, SLOT_TYPES, isMounted, isMusketeer, isValidLoadout, middle, type Command, type Loadout, type Side, type SlotType,
+  TEST_SLOTS, otherSide, dealFlags, hasEnoughFlags, hasFlagLeft, isBattery, RESERVE_SLOTS, SLOTS, SLOT_TYPES, isMounted, isMusketeer, isValidLoadout, middle, type Command, type Loadout, type Side, type SlotType, isRoomy,
 } from './sim';
 import { chartPicture } from './chart';
 import { Letter, type Writer } from './letter';
@@ -615,7 +615,7 @@ function showResult(outcome: string, reason: string) {
 }
 
 // --- Orders
-type Action = Command['kind'] | Formation | 'general';
+type Action = Command['kind'] | Formation | 'general' | 'build';
 
 // The general's own decisions
 const labelled = (id: string, icon: string, label: string, key = '') => {
@@ -664,7 +664,7 @@ const ACTIONS: { action: Action; key: string; label: string; hint: string }[] = 
   { action: 'square', key: 'Z', label: 'Square', hint: 'Stops cavalry. Slow to move' },
   { action: 'skirmish', key: 'K', label: 'Skirmish', hint: 'Spread out: much harder to shoot, but cavalry cuts them down' },
   { action: 'face', key: 'N', label: 'Face enemy', hint: 'Turn toward the nearest enemy you can see, in the same formation' },
-  { action: 'dig', key: 'O', label: 'Dig in', hint: 'Sappers throw up an earth wall in front of them, facing the enemy, with a ditch before it. It takes a full legion about 20 seconds' },
+  { action: 'build', key: 'O', label: 'Build', hint: 'Choose something for your sappers to build, then click where it goes' },
   { action: 'stop', key: 'X', label: 'Stop', hint: 'Halt and shoulder arms' },
   { action: 'general', key: 'Space', label: 'You', hint: 'Find and select yourself' },
 ];
@@ -685,8 +685,70 @@ function orderSelected(command: Command, ids = [...selected]) {
 const chosen = () => field.mine(side).filter((f) => selected.has(f.recruit.id));
 const allAtWill = (men: Figure[]) => men.length > 0 && men.every((f) => f.atWill);
 const isSapper = (f: Figure) => f.recruit.type === 'sappers';
-/** Whether any of these legions still has the tools and timber to build something. */
-const canBuild = (sappers: Figure[]) => !!battle?.legions.some(([id, , works]) => works > 0 && sappers.some((f) => f.recruit.regiment === id));
+/** How much more these legions can build together. */
+const buildsLeft = (sappers: Figure[]) => (battle?.legions ?? []).reduce((left, [id, , works]) => left + (sappers.some((f) => f.recruit.regiment === id) ? works : 0), 0);
+
+type Building = 'dig' | 'bridge';
+const BUILDINGS: { building: Building; label: string; about: string }[] = [
+  { building: 'dig', label: 'Earth wall', about: 'Cover from bullets, with a ditch in front. Drag to turn it' },
+  { building: 'bridge', label: 'Bridge', about: 'A timber bridge over the river' },
+];
+/** What he is choosing a place for, and where he pressed the mouse to turn it. */
+let placing: { building: Building; from: Point | null } | null = null;
+const buildingButtons = BUILDINGS.map(({ building, label, about }) => {
+  const button = Object.assign(document.createElement('button'), { type: 'button' });
+  button.innerHTML = ICONS[building];
+  button.append(Object.assign(document.createElement('b'), { textContent: label }), Object.assign(document.createElement('small'), { textContent: about }));
+  button.onclick = () => { placing = placing?.building === building ? null : { building, from: null }; button.blur(); showBuildMenu(); };
+  return { building, button };
+});
+const buildsNote = document.createElement('p');
+$('build-menu').append(buildsNote, ...buildingButtons.map(({ button }) => button));
+function openBuildMenu(open: boolean) {
+  const sappers = chosen().filter(isSapper);
+  if (open && !sappers.length) return;
+  if (open && !buildsLeft(sappers)) return announce('These sappers have used up their tools and timber');
+  $('build-menu').hidden = !open;
+  if (!open) placing = null;
+  showBuildMenu();
+}
+function showBuildMenu() {
+  if (!$('build-menu').hidden) {
+    const left = buildsLeft(chosen().filter(isSapper));
+    buildsNote.textContent = placing ? 'Click where it goes. Right-click or Esc to cancel' : `They can build ${left} more ${left === 1 ? 'thing' : 'things'}`;
+    for (const { building, button } of buildingButtons) {
+      button.setAttribute('aria-pressed', String(placing?.building === building));
+      button.hidden = building === 'bridge' && !field.ground.spec.river;
+    }
+  }
+  buttons.get('build')!.setAttribute('aria-pressed', String(!$('build-menu').hidden));
+  if (!placing) { field.showPlan(null); $('field').classList.remove('placing', 'unfit'); }
+}
+const SNAPS = 16; // how far from the river the pointer may be for a bridge
+/** The order that would build it where the pointer is, and what that looks like. */
+function plan(): { command: Command; site: Parameters<typeof field.showPlan>[0]; fits: boolean } | null {
+  const at = placing && field.groundAt(mouse.x, mouse.y), sappers = chosen().filter(isSapper);
+  if (!placing || !at || !sappers.length) return null;
+  const { ground } = field, men = { x: sappers.reduce((sum, f) => sum + f.x, 0) / sappers.length, z: sappers.reduce((sum, f) => sum + f.z, 0) / sappers.length };
+  if (placing.building === 'bridge') {
+    const site = ground.bridgeSite(at, men, SNAPS);
+    return site && { command: { kind: 'bridge', x: (site.from.x + site.to.x) / 2, z: (site.from.z + site.to.z) / 2 }, site: [{ from: site.from, to: site.to }, [], true], fits: true };
+  }
+  // It faces the way he drags, or else the enemy, or away from the men.
+  const { x, z } = placing.from ?? at, turned = placing.from && Math.hypot(at.x - x, at.z - z) > 1.5, enemy = field.nearestEnemy(side, { x, z });
+  const [from, to] = turned ? [{ x, z }, at] : enemy ? [{ x, z }, enemy] : [men, { x, z }], heading = Math.atan2(to.x - from.x, to.z - from.z);
+  const bank = ground.bankSite({ x, z }, heading), fits = isRoomy(bank);
+  return { command: { kind: 'dig', x, z, heading }, site: [null, bank.filter((part) => part.fits || !fits).map(({ from, to, ditch }) => ({ from, to, ditch })), fits], fits };
+}
+/** He let go of the mouse: that is where it goes. */
+function place() {
+  const planned = plan();
+  if (!planned?.fits) { placing!.from = null; return announce(placing!.building === 'bridge' ? 'A bridge has to go over the river' : 'There is no room for it here'); }
+  orderSelected(planned.command, chosen().filter(isSapper).map((f) => f.recruit.id));
+  announce(placing!.building === 'bridge' ? 'Your sappers are going to build a bridge' : 'Your sappers are going to build an earth wall', 'good');
+  field.sound.order('roll', ownNation());
+  openBuildMenu(false);
+}
 const armed = (f: Figure) => f.recruit.role === 'gun' || (isMusketeer(f.recruit.type) && f.recruit.role === 'soldier');
 
 /** Selects your general and brings the camera to him. */
@@ -710,17 +772,12 @@ function perform(action: Action) {
   if (isFormation(action)) orderSelected({ kind: 'form', formation: action });
   else if (action === 'atWill') orderSelected({ kind: 'atWill', on: !allAtWill(chosen().filter(armed)) });
   else if (action === 'stop' || action === 'face' || action === 'ready' || action === 'aim' || action === 'fire' || action === 'reload' || action === 'charge') orderSelected({ kind: action });
-  else if (action === 'dig') {
-    const sappers = chosen().filter(isSapper);
-    if (!sappers.length) return;
-    if (!canBuild(sappers)) return announce('These sappers have used up their tools and timber');
-    orderSelected({ kind: 'dig' });
-  }
+  else if (action === 'build') openBuildMenu(!!$('build-menu').hidden);
   // The men's own guns answer the rest of the drill.
   const canCharge = () => field.seesEnemies(side) && chosen().some((f) => !isBattery(f.recruit.type) && f.recruit.type !== 'band');
   if (action === 'fire') field.sound.order(action, ownNation());
   else if (action === 'charge') { if (canCharge()) soundCharge(); }
-  else if (isFormation(action) || action === 'stop' || action === 'face' || action === 'dig') field.sound.order('roll', ownNation());
+  else if (isFormation(action) || action === 'stop' || action === 'face') field.sound.order('roll', ownNation());
 }
 
 /** Lists who is selected and lights up the next step of the drill. */
@@ -749,15 +806,16 @@ function showSelection() {
   ].filter(([n]) => n).map(([n, name]) => `${n} ${name}`);
   const doing = (['ready', 'aim', 'empty', 'reload'] as const).map((pose) => [guns.filter((f) => f.pose === pose).length, { ready: 'ready', aim: 'aiming', empty: 'need to reload', reload: 'reloading' }[pose]] as const)
     .filter(([n]) => n).map(([n, name]) => `${n} ${name}`);
-  $('chosen').textContent = men.length === 1 && men[0].recruit.role === 'leader' ? 'You, the general. Your bodyguards follow you.' : men.length === 1 ? aboutOne(men[0]) + groundUnder(men) : men.length ? parts.join(', ') + (doing.length ? `: ${doing.join(', ')}` : '') + groundUnder(men) + (men.some((f) => f.recruit.type === 'mortars') ? '. Shift + right-click the ground to shell it' : '') + (men.every(isSapper) ? field.ground.spec.river ? '. Right-click the river to build a bridge, or a wall to break it' : '. Right-click a wall to break it' : '') : 'Drag to select soldiers. Click a flag bearer to select his whole legion.';
+  $('chosen').textContent = men.length === 1 && men[0].recruit.role === 'leader' ? 'You, the general. Your bodyguards follow you.' : men.length === 1 ? aboutOne(men[0]) + groundUnder(men) : men.length ? parts.join(', ') + (doing.length ? `: ${doing.join(', ')}` : '') + groundUnder(men) + (men.some((f) => f.recruit.type === 'mortars') ? '. Shift + right-click the ground to shell it' : '') + (men.every(isSapper) ? '. Press Build to choose what they build, or right-click a wall to break it' : '') : 'Drag to select soldiers. Click a flag bearer to select his whole legion.';
   $('help').hidden = men.length > 0;
   const most = (pose: string) => guns.length > 0 && guns.filter((f) => f.pose === pose).length > guns.length / 2;
   const next: Action | null = most('march') ? 'ready' : most('ready') ? 'aim' : most('aim') ? 'fire' : most('empty') ? 'reload' : null;
   for (const [action, button] of buttons) {
     button.disabled = men.length === 0 && action !== 'general';
     button.classList.toggle('next', action === next);
-    if (action === 'dig') button.hidden = !men.some(isSapper);
+    if (action === 'build') button.hidden = !men.some(isSapper);
   }
+  if (!men.some(isSapper)) openBuildMenu(false);
   buttons.get('atWill')!.setAttribute('aria-pressed', String(allAtWill(guns)));
 }
 showSelection();
@@ -789,7 +847,7 @@ function sapperWork(x: number, y: number): Extract<Command, { kind: 'break' | 'b
 function sendSappers(event: PointerEvent): boolean {
   const work = sapperWork(event.clientX, event.clientY), sappers = chosen().filter(isSapper), others = chosen().filter((f) => !isSapper(f));
   if (!work) return false;
-  if (work.kind === 'bridge' && !canBuild(sappers)) { announce('These sappers have used up their tools and timber'); return true; }
+  if (work.kind === 'bridge' && !buildsLeft(sappers)) { announce('These sappers have used up their tools and timber'); return true; }
   orderSelected(work, sappers.map((f) => f.recruit.id));
   orderSelected({ kind: 'move', x: work.x, z: work.z }, others.map((f) => f.recruit.id));
   announce(work.kind === 'bridge' ? 'Your sappers are going to build a bridge' : 'Your sappers are going to break the wall', 'good');
@@ -801,6 +859,11 @@ addEventListener('pointerdown', () => field.sound.start());
 canvas.addEventListener('pointerdown', (event) => {
   Object.assign(mouse, { x: event.clientX, y: event.clientY });
   if (!battle || battle.winner) return;
+  if (placing) {
+    if (event.button === 0) { placing.from = field.groundAt(event.clientX, event.clientY); canvas.setPointerCapture(event.pointerId); }
+    else if (event.button === 2) { placing = null; showBuildMenu(); }
+    return;
+  }
   if (event.button === 0) {
     dragStart = { x: event.clientX, y: event.clientY };
     canvas.setPointerCapture(event.pointerId);
@@ -849,6 +912,7 @@ addEventListener('pointermove', (event) => {
   Object.assign(dragBox.style, { left: `${r.left}px`, top: `${r.top}px`, width: `${r.right - r.left}px`, height: `${r.bottom - r.top}px` });
 });
 addEventListener('pointerup', (event) => {
+  if (event.button === 0 && placing?.from) return place();
   if (event.button !== 0 || !dragStart) return;
   let men: Figure[];
   if (isDrag()) {
@@ -887,6 +951,7 @@ addEventListener('keydown', (event) => {
     return;
   }
   if (event.ctrlKey || event.metaKey || event.altKey) return;
+  if (key === 'ESCAPE') openBuildMenu(false);
   if (key === 'M') field.sound.toggle();
   if (key === 'H') callReinforcements();
   if (key === 'Y') offerTruce();
@@ -913,6 +978,13 @@ function frame(now: number) {
     pan.z = Math.sign(edge.z + held('s', 'arrowdown') - held('w', 'arrowup'));
     spin = held('q') - held('e');
   }
+  if (placing) {
+    const planned = battle && !battle.winner ? plan() : null;
+    field.showPlan(planned?.site ?? null);
+    canvas.classList.add('placing');
+    canvas.classList.toggle('unfit', !planned?.fits);
+    if (!battle || battle.winner) openBuildMenu(false);
+  }
   title.play(dt);
   field.render(dt, now / 1000, selected, pan, spin);
   const fighting = battle && !battle.winner;
@@ -923,7 +995,7 @@ function frame(now: number) {
     if (now > nextLook) { // crossed swords over an enemy you could attack
       nextLook = now + 120;
       const under = selected.size && mouse.inside && !dragStart ? field.figureAt(mouse.x, mouse.y) : null;
-      canvas.classList.toggle('building', !under && selected.size > 0 && mouse.inside && !dragStart && sapperWork(mouse.x, mouse.y) !== null);
+      canvas.classList.toggle('building', !placing && !under && selected.size > 0 && mouse.inside && !dragStart && sapperWork(mouse.x, mouse.y) !== null);
       canvas.classList.toggle('attacking', !!under && under.recruit.side !== side);
       canvas.classList.toggle('crewing', !!under && field.obeys(under.recruit) && field.needsCrew(under) && chosen().some(canCrew));
     }

@@ -5,11 +5,11 @@ import { Army, type Blow, type Detail, type Figure } from './army';
 import { blow, turnWind } from './flags';
 import { FogOfWar } from './fog';
 import { Shine } from './shine';
-import { buildLandscape, drawTrees, groundHeight, letFall, driftFalling, scar, setGround, showWorks, addFinery, type Landscape, swingDoors } from './landscape';
+import { buildLandscape, planned, drawTrees, groundHeight, letFall, driftFalling, scar, setGround, showWorks, addFinery, type Landscape, swingDoors } from './landscape';
 import { lightOf, type Light } from './light';
 import { buildMist } from './mist';
 import type { MapId } from './battlefields';
-import { MAP, WALL_CLICK, groundOf, type Ground, type Mark, type Point } from './map';
+import { MAP, TREE, WALL_CLICK, groundOf, type Ground, type Mark, type Point } from './map';
 import type { BattleView, Nation, Recruit } from './protocol';
 import { GUN_CREW, JUMP, SHELL, carriesTorch, isMounted, isMusketeer, type Side, type UnitType } from './sim';
 import { clarity, stormKind } from './weather';
@@ -417,7 +417,7 @@ export class Field {
         if (mark) marks.delete(mark);
         this.army.flinch(x, z);
         this.feelCannon(shot.x, shot.z);
-        this.smoke.cannonball(muzzle, new THREE.Vector3(x, groundHeight(x, z) + 0.3, z), () => { if (mark) this.leaveMark(mark); });
+        this.smoke.cannonball(muzzle, new THREE.Vector3(x, groundHeight(x, z) + (this.ground.trees.some((t) => Math.hypot(t.x - x, t.z - z) < TREE.wide + 0.1) ? 1.4 : 0.3), z), () => { if (mark) this.leaveMark(mark); });
         this.sound.gunshot('cannon', shot.x, shot.z);
       } else this.sound.gunshot(shooter?.recruit.type === 'riflemen' ? 'rifle' : 'musket', shot.x, shot.z);
     }
@@ -633,6 +633,21 @@ export class Field {
     const camera = this.sun.shadow.camera;
     Object.assign(camera, { left: -reach, right: reach, top: reach, bottom: -reach, near: 1, far: 190 });
     camera.updateProjectionMatrix();
+  }
+
+  private plan: { shown: THREE.Group; key: string } | null = null;
+  /** Shows what sappers would build, or nothing. It is only made anew when it moves. */
+  showPlan(site: Parameters<typeof planned> | null) {
+    const key = JSON.stringify(site);
+    if (key === (this.plan?.key ?? 'null')) return;
+    if (this.plan) { this.scene.remove(this.plan.shown); for (const mesh of this.plan.shown.children) (mesh as THREE.Mesh).geometry.dispose(); }
+    this.plan = site && { shown: planned(...site), key };
+    if (this.plan) this.scene.add(this.plan.shown);
+  }
+  /** The nearest enemy anyone of yours can see from here. */
+  nearestEnemy(side: Side, p: Point): Figure | undefined {
+    const away = (f: Figure) => Math.hypot(f.x - p.x, f.z - p.z);
+    return this.living().filter((f) => f.recruit.side !== side && f.recruit.role !== 'gun').sort((a, b) => away(a) - away(b))[0];
   }
 
   /** The map position under a screen point, or null if it is off the map. */

@@ -819,6 +819,15 @@ function bridgeOfTimber({ from, to }: { from: Point; to: Point }, material: THRE
   mesh.userData.bridge = { x: (from.x + to.x) / 2, z: (from.z + to.z) / 2 };
   return mesh;
 }
+const PLAN = { fits: new THREE.MeshLambertMaterial({ color: 0x7fd07a, emissive: 0x1f4a1c, transparent: true, opacity: 0.55 }), not: new THREE.MeshLambertMaterial({ color: 0xe0513f, emissive: 0x5a1410, transparent: true, opacity: 0.55 }) };
+/** Something sappers could build, see-through, before the order is given. */
+export function planned(bridge: { from: Point; to: Point } | null, bank: { from: Point; to: Point; ditch: Point }[], fits: boolean): THREE.Group {
+  const material = fits ? PLAN.fits : PLAN.not, plan = new THREE.Group();
+  if (bridge) plan.add(bridgeOfTimber(bridge, material));
+  for (const { from, to, ditch } of bank) plan.add(earthwork({ from, to, earth: true }, ditch, material));
+  for (const mesh of plan.children) mesh.castShadow = mesh.receiveShadow = false;
+  return plan;
+}
 const SUNK = { bank: 1.15, bridge: 1.9 }; // how deep it starts, so that nothing of it shows
 /** Shows what sappers are still working on. It rises slowly out of the ground, or out of the river. */
 export function showWorks(landscape: Landscape, works: { bridge: boolean; from: Point; to: Point; ditch: Point; done: number }[]) {
