@@ -1139,7 +1139,7 @@ function melee(battle: Battle, s: Soldier, grid: Grid, wound: (s: Soldier) => vo
   events.clashes.push({ x: s.x, z: s.z });
   // The first blow of a charge lands with the weight of the run behind it, above all a lance.
   const lance = s.type === 'lancers';
-  const impact = s.through ? (isMounted(enemy.type) ? (lance ? SHOCK.lanceOnHorse : SHOCK.saberOnHorse) : lance ? SHOCK.lance : SHOCK.impact) : s.charging && s.momentum >= FULL_TILT ? (lance ? 2.6 : 1.8) : 1;
+  const impact = s.through ? (isMounted(enemy.type) ? (lance ? SHOCK.lanceOnHorse : SHOCK.saberOnHorse) : lance ? SHOCK.lance : SHOCK.impact) : s.charging && s.momentum >= FULL_TILT ? (isMounted(enemy.type) ? (lance ? 2 : 2.1) : lance ? 2.6 : 1.8) : 1;
   const heart = 1 - SHAKEN.blows * fearOf(battle, s);
   if (battle.random() < meleeChance(battle, s, enemy) * impact * heart * fromAbove(battle, s, enemy, HIGH_BLOW)) wound(enemy);
   else if (canParry(enemy) && Math.cos(headingTo(enemy, s) - enemy.heading) > 0.3) events.parries.push(enemy.id); // he sees it coming
@@ -1162,7 +1162,7 @@ function meleeChance(battle: Battle, s: Soldier, enemy: Soldier): number {
     if (holdsSquare(enemy)) return s.type === 'lancers' ? 0.045 : 0.08;
     const skill = s.type === 'sabers' ? 1 : 0.8;
     const exposed = isMusketeer(enemy.type) && enemy.formation === 'skirmish' ? RIDDEN_DOWN : 1;
-    return skill * exposed * (isMounted(enemy.type) ? 0.25 : isBattery(enemy.type) ? 0.8 : 0.45);
+    return skill * exposed * (isMounted(enemy.type) ? (s.type === 'sabers' ? 0.33 : 0.25) : isBattery(enemy.type) ? 0.8 : 0.45);
   }
   const skill = BAYONET[isMusketeer(s.type) ? s.type : 'infantry'];
   if (isMounted(enemy.type)) return holdsSquare(s) ? 0.55 : skill.mounted;

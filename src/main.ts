@@ -197,7 +197,7 @@ const KINDS: Record<SlotType, { name: string; about: string }> = {
   infantry: { name: 'Infantry', about: '24 muskets with bayonets' },
   riflemen: { name: 'Riflemen', about: '16 rifles. Shoot far and straight, load slowly' },
   mercenaries: { name: 'Mercenaries', about: '12 foreign veterans. Quick to reload, hard to scare, and hard to spot in the woods' },
-  sabers: { name: 'Sword cavalry', about: '12 riders. Best in a long fight' },
+  sabers: { name: 'Sword cavalry', about: '12 riders. The best against other cavalry' },
   lancers: { name: 'Lancers', about: '12 spears. Best on the charge' },
   artillery: { name: 'Artillery', about: '2 cannon, 8 crew. Hit hard from far away' },
   mortars: { name: 'Mortars', about: '2 mortars, 8 crew. Shoot over walls, but slow and wild' },
