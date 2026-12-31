@@ -90,6 +90,7 @@ export interface Battle {
   firstBanner: number;
   casualties: Record<Side, number>;
   soldiers: Soldier[];
+  lastId: number; // of the newest soldier, so nobody ever gets the number of a dead man
   crowd: Grid; // where everyone was when this step began
   fallenFlags: (Point & { from: number; regiment: number; at: number })[]; // lying on the ground, and when someone notices
   regiments: Map<number, Regiment>;
@@ -242,7 +243,7 @@ export function emptyBattle(seed = 1, map: MapId = 'forest', mapSeed?: number): 
   const bearing = (seed * 2.4) % (Math.PI * 2);
   return {
     night: false, wind: { bearing, next: bearing, shiftsAt: 25 }, smoke: [], truce: { offer: null, until: 0, next: 0 }, surrender: null, shells: [],
-    weather: CLEAR, firstBanner: seed % 997, casualties: { west: 0, east: 0 }, soldiers: [], crowd: new Grid([]), fallenFlags: [], regiments: new Map(), seen: { west: new Set(), east: new Set() }, ground: groundOf(map, mapSeed).fresh(),
+    weather: CLEAR, firstBanner: seed % 997, casualties: { west: 0, east: 0 }, soldiers: [], lastId: 0, crowd: new Grid([]), fallenFlags: [], regiments: new Map(), seen: { west: new Set(), east: new Set() }, ground: groundOf(map, mapSeed).fresh(),
     reserves: { west: [], east: [] }, countdown: 0, time: 0, leaders: { west: [], east: [] }, oneNation: { west: false, east: false }, absent: { west: [], east: [] }, winner: null, reason: '', random: randomFrom(seed),
   };
 }
@@ -333,7 +334,7 @@ export function addRegiment(
     'flag',
   ];
   const men = roles.map((role): Soldier => ({
-    id: battle.soldiers.reduce((max, s) => Math.max(max, s.id), 0) + 1,
+    id: ++battle.lastId,
     side, type, role, regiment: id, seat, banner, x, z, heading,
     height: role === 'gun' || role === 'crew' ? 1 : // gunners all fit their gun
       0.91 + battle.random() * 0.18,
@@ -342,7 +343,6 @@ export function addRegiment(
     drill: 'march', wanted: 'march', stageLeft: 0, fireIn: null, atWill: false,
     loaded: true, reloadLeft: 0, strikeLeft: 0, striking: 0, post: null, glance: 0, stumble: 0, fatigue: 0, firedAt: -Infinity, heard: null,
   }));
-  men.forEach((s, i) => { s.id += i; });
   const guns = men.filter((s) => s.role === 'gun');
   men.filter((s) => s.role === 'crew').forEach((s, i) => { s.serves = guns[i % guns.length].id; });
   if (type === 'general') for (const s of men.slice(1)) s.serves = men[0].id;
@@ -613,8 +613,8 @@ function startCharge(men: Soldier[], regiment: number) {
   for (const s of men) {
     s.chase = regiment;
     s.charging = true;
-    // A general who charges takes his guards with him; guards sent alone leave him.
-    if (s.role === 'guard' || (s.role === 'flag' && s.type === 'general')) s.serves = men.find((m) => m.role === 'leader')?.id ?? null;
+    // A general who charges takes his own guards with him, but not a fallen teammate's; guards sent alone leave him.
+    if (s.role === 'guard' || (s.role === 'flag' && s.type === 'general')) s.serves = men.find((m) => m.role === 'leader' && m.regiment === s.regiment)?.id ?? null;
   }
 }
 
@@ -1235,7 +1235,7 @@ function attend(battle: Battle, instantly: boolean) {
     const isGun = post.role === 'gun', hauling = isGun && post.goal !== null;
     crewOf(battle, post).forEach((s, i) => {
       const work = isGun ? (hauling ? HAULING : post.reloadLeft > 0 && post.type !== 'mortars' ? LOADING : STANDING_BY)[i] : null;
-      const [side, ahead] = work?.place ?? (isGun ? SPARE_HANDS[i % SPARE_HANDS.length] : GUARD_PLACES[i]);
+      const [side, ahead] = work?.place ?? (isGun ? SPARE_HANDS[i % SPARE_HANDS.length] : GUARD_PLACES[i % GUARD_PLACES.length]);
       const heading = post.heading + (work?.turn ?? 0);
       const place = {
         x: post.x + Math.sin(post.heading) * ahead + Math.cos(post.heading) * side,
