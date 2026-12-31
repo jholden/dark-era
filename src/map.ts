@@ -489,12 +489,12 @@ export class Ground {
   }
   /** Walls one can shoot over, within `reach` of `p`. */
   lowWalls(p: Point, reach: number): Wall[] { return this.walls.filter((w) => !w.rampart && distanceToLine(p, w.from, w.to) < reach); }
-  /** Places for men to lean on the low walls within `reach` of `p`, on the side away from `enemy`. City walls have a bank to stand on instead. */
-  wallPlaces(p: Point, reach: number, enemy: Point): (Point & { heading: number })[] {
+  /** Places for men to lean on the low walls within `reach` of `p`, on the side away from `enemy`. City walls have a bank to stand on instead. A wall at `p` that someone has `chosen` will do whichever way it runs. */
+  wallPlaces(p: Point, reach: number, enemy: Point, chosen = false): (Point & { heading: number })[] {
     return this.lowWalls(p, reach).flatMap(({ from, to }) => {
       const length = distance(from, to), along = { x: (to.x - from.x) / length, z: (to.z - from.z) / length }, beyond = (enemy.x - from.x) * -along.z + (enemy.z - from.z) * along.x > 0 ? 1 : -1;
       const out = { x: -along.z * beyond, z: along.x * beyond }, off = distance(enemy, from) || 1;
-      if (((enemy.x - from.x) * out.x + (enemy.z - from.z) * out.z) / off < 0.4) return []; // it runs toward him, and hides nobody
+      if (((enemy.x - from.x) * out.x + (enemy.z - from.z) * out.z) / off < 0.4 && !(chosen && distanceToLine(p, from, to) < 1.5)) return []; // it runs toward him, and hides nobody
       return Array.from({ length: Math.floor((length - 0.4) / LEANING.apart) }, (_, i) => {
         const t = 0.4 + (i + 0.5) * LEANING.apart;
         return { x: from.x + along.x * t - out.x * LEANING.back, z: from.z + along.z * t - out.z * LEANING.back, heading: Math.atan2(out.x, out.z) };

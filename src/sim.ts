@@ -78,6 +78,7 @@ export type Command =
   | { kind: 'move'; x: number; z: number }
   | { kind: 'attack'; regiment: number }
   | { kind: 'bombard'; x: number; z: number } // breaks down a city wall there
+  | { kind: 'man'; x: number; z: number } // foot soldiers line the low wall there
   | { kind: 'enter'; x: number; z: number } // foot soldiers go into the house there
   | { kind: 'crew'; gun: number } // foot soldiers take over a cannon that has lost its men
   | { kind: 'form'; formation: Formation }
@@ -393,7 +394,7 @@ export function addRegiment(
 // --- Commands
 
 /** Orders that bring men out of a house. Until then they hold it and fire at will. */
-const CALLS_OUT = new Set<Command['kind']>(['move', 'attack', 'charge', 'enter', 'crew']);
+const CALLS_OUT = new Set<Command['kind']>(['move', 'attack', 'charge', 'man', 'enter', 'crew']);
 /** Carries out a command at once for the listed soldiers, skipping any this side may not command. */
 export function command(battle: Battle, side: Side, ids: number[], order: Command, seats = ALL_SEATS) {
   if (battle.winner) return;
@@ -444,6 +445,8 @@ export function command(battle: Battle, side: Side, ids: number[], order: Comman
     lineWalls(battle, side, men);
   } else if (order.kind === 'dig') {
     digIn(battle, side, men);
+  } else if (order.kind === 'man') {
+    lineWalls(battle, side, men, order);
   } else if (order.kind === 'enter') {
     enterHouse(battle, side, men, order);
   } else if (order.kind === 'break') {
@@ -615,12 +618,12 @@ function faceEnemy(battle: Battle, side: Side, men: Soldier[]) {
 
 const WALL_REACH = 24; // how far men go to find a wall
 const RESTED_AIM = 1.2; // a musket resting on a wall doesn't waver
-/** Every legion on foot spreads out along the low walls near it, on the side away from the enemy. Those who find no room stand behind the others. */
-function lineWalls(battle: Battle, side: Side, men: Soldier[]) {
+/** Every legion on foot spreads out along the low walls near it, or near a wall that it is sent to, on the side away from the enemy. Those who find no room stand behind the others. */
+function lineWalls(battle: Battle, side: Side, men: Soldier[], sentTo?: Point) {
   const ordered = new Set(men), taken: Point[] = battle.soldiers.filter((s) => s.side === side && !ordered.has(s)).map((s) => s.goal ?? s);
   for (const group of byRegiment(men.filter((s) => isMusketeer(s.type)))) {
-    const at = middle(group), way = averageHeading(group), enemy = nearestSeen(battle, side, at) ?? { x: at.x + Math.sin(way) * 40, z: at.z + Math.cos(way) * 40 };
-    const free = battle.ground.wallPlaces(at, WALL_REACH, enemy).filter((spot) => taken.every((t) => distance(t, spot) > 0.6)).sort((a, b) => distance(a, at) - distance(b, at));
+    const here = middle(group), at = sentTo ?? here, way = sentTo ? headingTo(here, sentTo) : averageHeading(group), beyond = { x: at.x + Math.sin(way) * 40, z: at.z + Math.cos(way) * 40 };
+    const free = battle.ground.wallPlaces(at, WALL_REACH, nearestSeen(battle, side, at) ?? beyond, !!sentTo).filter((spot) => taken.every((t) => distance(t, spot) > 0.6)).sort((a, b) => distance(a, at) - distance(b, at));
     const soldiers = group.filter((s) => s.role === 'soldier'), front = free.slice(0, soldiers.length);
     if (!front.length) continue; // no wall here
     const willing = group.map((s) => s.atWill);
