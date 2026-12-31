@@ -549,11 +549,12 @@ function showTruce({ truce, countdown, winner, surrendered }: BattleView) {
   truceButton.disabled = surrendered !== null || countdown > 0 || left > 0 || offer === 'yours' || (offer === null && !ready);
   truceButton.classList.toggle('asked', offer === 'theirs');
   truceButton.title = 'Both armies stop fighting for 30 seconds, step apart and catch their breath. The enemy has to agree';
-  const text = left > 0 ? `Truce: ${Math.ceil(left)}` : offer === 'theirs' ? 'Accept the truce' : offer === 'yours' ? 'Waiting for an answer' : 'Offer a truce', label = truceButton.querySelector('span')!;
-  if (label.textContent !== text) label.textContent = text;
-  if (winner || surrendered) return letter.clear();
-  if (offer && offer !== was.offer) { const [from, to] = offer === 'yours' ? [side, otherSide(side)] : [otherSide(side), side]; letter.open(writer(from), writer(to), `after ${$('clock').textContent}`, offer === 'yours'); }
+  if (winner || surrendered) letter.clear();
+  else if (offer && offer !== was.offer) { const [from, to] = offer === 'yours' ? [side, otherSide(side)] : [otherSide(side), side]; letter.open(writer(from), writer(to), `after ${$('clock').textContent}`, offer === 'yours'); }
   else if (was.offer && !offer) letter.stamp(left > 0);
+  const text = left > 0 ? `Truce: ${Math.ceil(left)}` : offer === 'theirs' ? (letter.isFolded ? 'Open the letter' : 'Accept the truce') : offer === 'yours' ? 'Waiting for an answer' : 'Offer a truce', label = truceButton.querySelector('span')!;
+  if (label.textContent !== text) label.textContent = text;
+  if (winner) return;
   if (left > 0 && was.left === 0) { announce('A truce. Hold your fire', 'sky'); field.sound.horn(); }
   else if (left === 0 && was.left > 0) { announce('The truce is over'); field.sound.horn(); }
 }
@@ -625,6 +626,7 @@ reinforce.onclick = () => { callReinforcements(); reinforce.blur(); };
 const truceButton = labelled('truce', 'truce', 'Offer a truce', 'Y');
 function offerTruce() {
   if (!battle || battle.winner || truceButton.disabled) return;
+  if (letter.isFolded) return letter.unfold(); // read it first
   send({ type: 'command', ids: [], command: { kind: 'truce' } });
 }
 truceButton.onclick = () => { offerTruce(); truceButton.blur(); };
