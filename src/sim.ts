@@ -63,7 +63,7 @@ export interface Soldier extends Point {
 export interface Regiment { id: number; side: Side; seat: number; type: UnitType; size: number; morale: number; routing: boolean; calmFor: number; lostFlag: boolean; steady: boolean }
 
 /** Orders that carry no details. */
-export const PLAIN_ORDERS = ['stop', 'face', 'ready', 'aim', 'fire', 'reload', 'charge', 'reinforce', 'truce', 'refuse'] as const; // `truce` offers one, or accepts the enemy's
+export const PLAIN_ORDERS = ['stop', 'face', 'wall', 'ready', 'aim', 'fire', 'reload', 'charge', 'reinforce', 'truce', 'refuse'] as const; // `truce` offers one, or accepts the enemy's
 export type Command =
   | { kind: 'move'; x: number; z: number }
   | { kind: 'attack'; regiment: number }
@@ -413,6 +413,8 @@ export function command(battle: Battle, side: Side, ids: number[], order: Comman
     release(men);
   } else if (order.kind === 'face') {
     faceEnemy(battle, side, men);
+  } else if (order.kind === 'wall') {
+    lineWalls(battle, side, men);
   } else if (order.kind === 'atWill') {
     for (const s of men) if (hasGun(s)) s.atWill = order.on;
   } else if (order.kind !== 'truce' && order.kind !== 'refuse') {
@@ -575,6 +577,35 @@ function faceEnemy(battle: Battle, side: Side, men: Soldier[]) {
     group.forEach((s, i) => { s.atWill = willing[i]; });
   }
 }
+
+const WALL_REACH = 24; // how far men go to find a wall
+const RESTED_AIM = 1.2; // a musket resting on a wall doesn't waver
+/** Every legion on foot spreads out along the low walls near it, on the side away from the enemy. Those who find no room stand behind the others. */
+function lineWalls(battle: Battle, side: Side, men: Soldier[]) {
+  const ordered = new Set(men), taken: Point[] = battle.soldiers.filter((s) => s.side === side && !ordered.has(s)).map((s) => s.goal ?? s);
+  for (const group of byRegiment(men.filter((s) => isMusketeer(s.type)))) {
+    const at = middle(group), way = averageHeading(group), enemy = nearestSeen(battle, side, at) ?? { x: at.x + Math.sin(way) * 40, z: at.z + Math.cos(way) * 40 };
+    const free = battle.ground.wallPlaces(at, WALL_REACH, enemy).filter((spot) => taken.every((t) => distance(t, spot) > 0.6)).sort((a, b) => distance(a, at) - distance(b, at));
+    const soldiers = group.filter((s) => s.role === 'soldier'), front = free.slice(0, soldiers.length);
+    if (!front.length) continue; // no wall here
+    const willing = group.map((s) => s.atWill);
+    release(group);
+    const waiting = new Set(soldiers);
+    const post = (spot: Point & { heading: number }, back: number, rank: number) => {
+      const place = { x: spot.x - Math.sin(spot.heading) * back, z: spot.z - Math.cos(spot.heading) * back, heading: spot.heading }, man = closest(place, waiting);
+      if (!man) return;
+      waiting.delete(man);
+      Object.assign(man, { goal: { ...clampToMap(place), heading: place.heading }, formation: 'line', rank } satisfies Partial<Soldier>);
+      taken.push(place);
+    };
+    for (let rank = 0; waiting.size; rank++) for (const spot of front) post(spot, rank * 1.3, rank);
+    const center = middle(front), out = averageHeading(soldiers.map((s) => ({ ...s, heading: s.goal!.heading })));
+    for (const flag of group.filter((s) => s.role === 'flag')) sendTo(flag, center, out, { ahead: -FLAG_BEHIND.line - 1.3 * Math.floor((soldiers.length - 1) / front.length), side: 0, turn: 0, rank: 1 }, 'line');
+    group.forEach((s, i) => { s.atWill = willing[i]; });
+  }
+}
+/** Whether he rests his musket on a wall. */
+const isLeaning = (battle: Battle, s: Soldier) => isMusketeer(s.type) && s.role === 'soldier' && !s.goal && s.chase === null && battle.ground.isLeaning(s, s.heading);
 
 const FACES_WITHIN = 45; // men who march to a spot this near an enemy they can see end up facing him, whichever way they came
 function march(battle: Battle, men: Soldier[], to: Point) {
@@ -998,7 +1029,7 @@ function workGun(battle: Battle, s: Soldier, dt: number, wound: (s: Soldier) => 
   else {
     const d = target ? distance(s, target) : STATS[s.type].range;
     const { hit, lost } = MARKSMANSHIP[s.type as Musketeer];
-    if (target && battle.random() < hit * (1 - lost * (d / STATS[s.type].range)) * (1 - TIRED.aim * s.fatigue) * aimAt(battle, s, target)) wound(target);
+    if (target && battle.random() < hit * (1 - lost * (d / STATS[s.type].range)) * (1 - TIRED.aim * s.fatigue) * (isLeaning(battle, s) ? RESTED_AIM : 1) * aimAt(battle, s, target)) wound(target);
     events.shots.push({ from: s.id, kind: 'musket', x: s.x, z: s.z, heading: s.heading, reach: d });
   }
   s.fireIn = null;
@@ -1121,6 +1152,8 @@ function melee(battle: Battle, s: Soldier, grid: Grid, wound: (s: Soldier) => vo
 const holdsSquare = (m: Soldier) => isMusketeer(m.type) && m.formation === 'square' && !m.goal && !m.charging;
 /** His part in a square: 1 if he kneels in front with his bayonet out, 2 if he stands behind with his musket leveled over them, 0 if neither. */
 export const squareDuty = (s: Soldier) => (holdsSquare(s) && s.role === 'soldier' ? (s.rank === 0 ? 1 : 2) : 0);
+/** The same, or 3 for a man who leans on a wall. */
+export const dutyOf = (battle: Battle, s: Soldier) => squareDuty(s) || (isLeaning(battle, s) ? 3 : 0);
 function meleeChance(battle: Battle, s: Soldier, enemy: Soldier): number {
   if (s.role === 'crew' || s.role === 'flag' || s.type === 'band') return 0.1;
   if (s.role === 'leader' || s.role === 'guard') return holdsSquare(enemy) ? 0.1 : isMounted(enemy.type) ? 0.27 : 0.45; // a little better than other horsemen

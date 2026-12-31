@@ -31,6 +31,8 @@ const smooth = (t: number) => { const k = Math.max(0, Math.min(1, t)); return k 
 
 export const MAP = { halfWidth: 90, halfDepth: 60 };
 const TRUNK_RADIUS = 0.45;
+/** How men stand at a low wall: so far behind the middle of it, and so far from each other. */
+const LEANING = { back: 0.82, apart: 0.85 };
 export const WALL_SHELTER = 1.8; // how close behind a wall a man must stand to be covered by it
 const SIGHT_OPEN = 55;
 const SIGHT_INTO_WOODS = 24;
@@ -432,6 +434,28 @@ export class Ground {
   /** Stone walls within `reach` of `p`. */
   wallsNear(p: Point, reach: number): Wall[] {
     return this.nearFarm(p) || this.spec.walls.length ? this.walls.filter(({ from, to }) => distanceToLine(p, from, to) < reach) : [];
+  }
+  /** Walls one can shoot over, within `reach` of `p`. */
+  lowWalls(p: Point, reach: number): Wall[] { return this.walls.filter((w) => !w.rampart && distanceToLine(p, w.from, w.to) < reach); }
+  /** Places for men to lean on the low walls within `reach` of `p`, on the side away from `enemy`. City walls have a bank to stand on instead. */
+  wallPlaces(p: Point, reach: number, enemy: Point): (Point & { heading: number })[] {
+    return this.lowWalls(p, reach).flatMap(({ from, to }) => {
+      const length = distance(from, to), along = { x: (to.x - from.x) / length, z: (to.z - from.z) / length }, beyond = (enemy.x - from.x) * -along.z + (enemy.z - from.z) * along.x > 0 ? 1 : -1;
+      const out = { x: -along.z * beyond, z: along.x * beyond }, off = distance(enemy, from) || 1;
+      if (((enemy.x - from.x) * out.x + (enemy.z - from.z) * out.z) / off < 0.4) return []; // it runs toward him, and hides nobody
+      return Array.from({ length: Math.floor((length - 0.4) / LEANING.apart) }, (_, i) => {
+        const t = 0.4 + (i + 0.5) * LEANING.apart;
+        return { x: from.x + along.x * t - out.x * LEANING.back, z: from.z + along.z * t - out.z * LEANING.back, heading: Math.atan2(out.x, out.z) };
+      });
+    }).filter((spot) => distance(spot, p) < reach && !this.trunkAt(spot) && distance(this.outside(spot, 0.48), spot) < 0.05);
+  }
+  /** Whether a man here stands close enough to a low wall, and faces it, to rest his musket on top. */
+  isLeaning(p: Point, heading: number): boolean {
+    return this.wallsNear(p, LEANING.back + 0.3).some(({ from, to, rampart }) => {
+      if (rampart) return false;
+      const length = distance(from, to), nx = -(to.z - from.z) / length, nz = (to.x - from.x) / length, side = (p.x - from.x) * nx + (p.z - from.z) * nz > 0 ? -1 : 1;
+      return (Math.sin(heading) * nx + Math.cos(heading) * nz) * side > 0.5;
+    });
   }
   /** Whether a man at `p` has a stone wall between him and someone shooting from `from`. */
   isBehindWall(p: Point, from: Point): boolean {

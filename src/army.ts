@@ -44,6 +44,9 @@ const BITE = poseSlot('bite'), POUR = poseSlot('reload'), RAM_UP = poseSlot('ram
 const STRIKE = poseSlot('strike');
 const KNEEL = poseSlot('kneel'), KNEEL_AIM = poseSlot('kneelAim');
 /** Poses with the musket held out in both hands. On the way there from the shoulder, or back, he takes it across his chest first, so his hands can move along it. */
+const MARCH = poseSlot('march');
+/** How far a man at a wall goes down toward his knee, in each pose. */
+const LEAN: Record<number, number> = { [MARCH]: 0.2, [READY]: 0.35, [AIM]: 0.48 };
 const LEVELED = [AIM, KICK, KNEEL, KNEEL_AIM, STRIKE, poseSlot('charge')];
 const HALFWAY = 0.2;
 /** Crewmen at work borrow poses of the musket drill, which they never do themselves. See RAMMER in figures.ts. */
@@ -65,6 +68,7 @@ export interface Figure {
   routing: boolean;
   atWill: boolean;
   kneeling: boolean; // in the front rank of a square
+  leaning: boolean; // on a wall, with his musket over the top
   covering: boolean; // in the rank behind it, musket leveled
   visible: boolean;
   weights: Float32Array;
@@ -359,7 +363,7 @@ export class Army {
     }
     this.figures.set(recruit.id, {
       recruit, nation, squad, slot: -1, mix, flag, x: NaN, y: 0, z: 0, heading: 0, toX: 0, toZ: 0, toHeading: 0, pose: 'march',
-      routing: false, atWill: false, kneeling: false, covering: false, visible: false, weights: new Float32Array(BLENDED),
+      routing: false, atWill: false, kneeling: false, leaning: false, covering: false, visible: false, weights: new Float32Array(BLENDED),
       horse: squad.horse && { weights: new Float32Array(HORSE_WEIGHTS), motion: { cycle: (recruit.id * 0.37) % 1, rise: 0, pitch: 0 }, dent: 0, lean: 0 }, flagTurn: NaN, stride: recruit.id * 1.7, speed: 0,
       deadFor: null, parry: 0, struck: false, fall: null, horseAt: null, settled: false, recoil: 0, grip: 0, rolled: 0, loading: 0, lifted: 0, kick: 0, ducking: 0, idle: 0, glance: 0, bow: 0, runaway: null,
     });
@@ -403,7 +407,7 @@ export class Army {
     for (const [id, atX, atZ, heading, pose, routing, atWill, duty] of men) {
       const f = this.figures.get(id)!, room = f.horse ? horseRoom({ x: atX, z: atZ }, heading) : 0, x = atX + Math.sin(heading) * room, z = atZ + Math.cos(heading) * room;
       if (Number.isNaN(f.x) || Math.hypot(f.x - x, f.z - z) > 8) { f.x = x; f.z = z; f.heading = heading; }
-      Object.assign(f, { toX: x, toZ: z, toHeading: heading, pose: POSES[pose], routing: routing === 1, atWill: atWill === 1, kneeling: duty === 1, covering: duty === 2, visible: true });
+      Object.assign(f, { toX: x, toZ: z, toHeading: heading, pose: POSES[pose], routing: routing === 1, atWill: atWill === 1, kneeling: duty === 1, covering: duty === 2, leaning: duty === 3, visible: true });
     }
   }
 
@@ -590,6 +594,8 @@ export class Army {
     const musketeer = isMusketeer(f.recruit.type) && !f.flag, pose = musketeer && f.kick === 0 ? byWayOfReady(f, wanted) : wanted;
     const ramming = pose === RAM_UP ? 0.5 + 0.5 * Math.cos(((f.loading - RAM_AT) / RAM_STROKE) * Math.PI * 2) : 0; // 1 with the rod drawn up
     const kicked = f.deadFor === null && f.kick > 0 ? Math.sin(Math.min(1, (KICK_SECONDS - f.kick) / 0.1) * Math.PI / 2) * (f.kick / KICK_SECONDS) : 0;
+    // At a wall he bends his knees until his musket lies on top of it.
+    const low = !f.leaning || f.deadFor !== null || f.speed > 0.4 ? 0 : LEAN[pose] ?? 0, lowered = pose === AIM ? KNEEL_AIM : KNEEL;
     const crouch = f.ducking > 0 && musketeer && (pose === READY || pose === AIM) && f.speed < 0.4 ? FLINCH.crouch : 0;
     const blend = 1 - Math.exp(-dt * (musketeer ? 14 : 9));
     for (let i = 0; i < BLENDED; i++) {
@@ -606,9 +612,9 @@ export class Army {
       } else if (cheers) f.weights[i] += ((i === CHEER ? 0.6 + 0.4 * cheer : 0) - f.weights[i]) * blend;
       else if (i === LEFT) f.weights[i] = Math.max(0, swing);
       else if (i === RIGHT) f.weights[i] = Math.max(0, -swing);
-      else if (f.kick > 0 && f.deadFor === null && !f.kneeling) f.weights[i] = i === KICK ? kicked : i === AIM ? 1 - kicked : 0;
+      else if (f.kick > 0 && f.deadFor === null && !f.kneeling) f.weights[i] = i === KICK ? kicked * (1 - low) : i === AIM ? (1 - kicked) * (1 - low) : low && i === KNEEL_AIM ? low : 0;
       else {
-        const goal = pose === RAM_UP ? (i === RAM_UP ? ramming : i === RAM_DOWN ? 1 - ramming : 0) : i === pose ? 1 : f.flag ? tiltOf(f.recruit.id, i) : 0;
+        const goal = pose === RAM_UP ? (i === RAM_UP ? ramming : i === RAM_DOWN ? 1 - ramming : 0) : i === pose ? 1 - low : low && i === lowered ? low : f.flag ? tiltOf(f.recruit.id, i) : 0;
         f.weights[i] += (goal * (1 - crouch) + (i === KNEEL ? crouch : 0) - f.weights[i]) * (pose === RAM_UP ? 1 - Math.exp(-dt * 18) : blend);
       }
     }

@@ -15,7 +15,7 @@ export interface Recruit { id: number; side: Side; type: UnitType; role: Role; r
 
 export const POSES = ['march', 'ready', 'aim', 'reload', 'empty', 'strike', 'charge', 'haul', 'lift', 'wheel', 'trail', 'stumble'] as const;
 export type Pose = (typeof POSES)[number];
-/** id, x, z, heading, index into POSES, 1 if running away, 1 if firing at will, his duty in a square (see squareDuty) */
+/** id, x, z, heading, index into POSES, 1 if running away, 1 if firing at will, his duty in a square or at a wall (see dutyOf) */
 export type Sighting = [number, number, number, number, number, number, number, number];
 
 /** How many generals fight on each side. In a 2 v 1 the pair may be on either. */
