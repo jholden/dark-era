@@ -741,7 +741,7 @@ function enterHouse(battle: Battle, side: Side, men: Soldier[], at: Point) {
 }
 const heldAt = (battle: Battle, house: number): Held => battle.houses.get(house) ?? battle.houses.set(house, { breakIn: 0, hits: 0, door: 0, busy: 0, last: null }).get(house)!;
 /** Men go through a front door one after another. The first pushes it open, and the last one in shuts it. */
-const DOORWAY = { near: 1.8, pace: 1.7, swing: 0.8, turn: 0.45, inside: -0.75, waits: -1.15, arm: 0.5, shuts: [0.72, 0.42] };
+const DOORWAY = { near: 1.8, pace: 1.7, swing: 0.8, turn: 0.45, inside: -1.9, waits: -2.1, arm: 0.46, shuts: [1.1, 0.55] }; // `arm` is how far from it he can push it, and `shuts` where he stands behind it to shut it: from its hinge, and from its boards
 /** Takes a man in by the door, or out when he has been called away. Returns whether that is all he does now. */
 function useDoor(battle: Battle, s: Soldier, dt: number): boolean {
   const house = s.doorway?.house ?? s.within ?? s.house, { ground } = battle;
@@ -779,10 +779,9 @@ function useDoor(battle: Battle, s: Soldier, dt: number): boolean {
     else way.ahead += step;
     if (way.ahead >= 0.9) { s.doorway = null; if (isLost) s.house = null; return false; }
   } else {
-    // While it opens he follows it in, with his hand on it.
-    const leaf = -DOOR.deep - DOOR.half * Math.tan(Math.min(1.05, held.door * DOOR.opens)) + DOORWAY.arm, least = held.door < 1 ? leaf : DOORWAY.inside;
-    if (held.door < 1 && way.ahead < leaf + 0.08) held.door = Math.min(1, held.door + dt / DOORWAY.swing);
-    way.ahead = Math.max(Math.min(least, way.ahead), way.ahead - step);
+    // He gives it a push at arm's length, and waits until it is out of his way.
+    if (held.door < 1 && way.ahead <= DOORWAY.arm) held.door = Math.min(1, held.door + dt / DOORWAY.swing);
+    else way.ahead = Math.max(held.door < 1 ? DOORWAY.arm : DOORWAY.inside, way.ahead - step);
     if (way.ahead <= DOORWAY.inside) { Object.assign(s, { within: house, goal: null, doorway: null } satisfies Partial<Soldier>); held.last = s.id; return true; }
   }
   Object.assign(s, { ...ground.atDoor(building, way.ahead), heading: building.turn + (way.out ? 0 : Math.PI) } satisfies Partial<Soldier>);
@@ -1449,8 +1448,8 @@ function melee(battle: Battle, s: Soldier, grid: Grid, wound: (s: Soldier) => vo
 const holdsSquare = (m: Soldier) => isMusketeer(m.type) && m.formation === 'square' && !m.goal && !m.charging;
 /** His part in a square: 1 if he kneels in front with his bayonet out, 2 if he stands behind with his musket leveled over them, 0 if neither. */
 export const squareDuty = (s: Soldier) => (holdsSquare(s) && s.role === 'soldier' ? (s.rank === 0 ? 1 : 2) : 0);
-/** The same, or 3 for a man who leans on a wall, 4 or 5 for one at a window downstairs or upstairs, 6 for one deep inside a house, and 7 for one at its door. */
-export const dutyOf = (battle: Battle, s: Soldier) => (s.doorway?.ahead != null || s.shutting ? 7 : s.within !== null ? (s.window === null ? 6 : 4 + battle.ground.postsIn(battle.ground.buildings[s.within])[s.window].floor) : squareDuty(s) || (isLeaning(battle, s) ? 3 : 0));
+/** The same, or 3 for a man who leans on a wall, 4 or 5 for one at a window downstairs or upstairs, 6 for one deep inside a house, 7 for one who goes through its door, 8 for one who opens it and 9 for one who shuts it. */
+export const dutyOf = (battle: Battle, s: Soldier) => (s.shutting ? 9 : s.doorway?.ahead != null ? (battle.houses.get(s.doorway.house)!.door < 1 ? 8 : 7) : s.within !== null ? (s.window === null ? 6 : 4 + battle.ground.postsIn(battle.ground.buildings[s.within])[s.window].floor) : squareDuty(s) || (isLeaning(battle, s) ? 3 : 0));
 function meleeChance(battle: Battle, s: Soldier, enemy: Soldier): number {
   if (s.role === 'crew' || s.role === 'flag' || s.type === 'band') return 0.1;
   if (s.role === 'leader' || s.role === 'guard') return holdsSquare(enemy) ? 0.1 : isMounted(enemy.type) ? 0.27 : 0.45; // a little better than other horsemen

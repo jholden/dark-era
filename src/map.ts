@@ -11,7 +11,7 @@ export interface Opening { wall: 0 | 1 | 2 | 3; along: number; floor: 0 | 1 }
 export interface Post extends Point { heading: number; floor: 0 | 1 }
 export const FLOOR_HEIGHT = 2.25;
 /** A front door: how wide and high it is, how far behind the outside of the wall it hangs, and how far it opens. Its hinge is on the left as one sees it from inside. */
-export const DOOR = { half: 0.475, high: 2.1, deep: 0.1, opens: 1.4 };
+export const DOOR = { half: 0.475, high: 2.1, deep: 0.1, opens: 1.52 };
 const AT_WINDOW = 0.42; // how far behind the outside of the wall he stands
 /** Something that stands beside a building. Nobody can walk through the ones with a size. */
 export interface Prop extends Point { kind: 'woodpile' | 'barrel' | 'well' | 'haystack' | 'cart' | 'loadedCart' | 'graves'; turn: number }

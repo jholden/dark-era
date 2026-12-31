@@ -632,10 +632,10 @@ function hollowWalls({ halfWidth: w, halfDepth: d }: Building, openings: Opening
     slab(-long, long, low, tall);
     return pieces.map((piece) => piece.rotateY([0, Math.PI, Math.PI / 2, -Math.PI / 2][wall]));
   });
-  return [...parts, box([0, tall / 2 - 0.2, -0.2], [w * 2 - 2, tall, d * 2 - 2.4], PANE), ...doorway(d), ...(openings.some(({ floor }) => floor) ? [box([0, FLOOR_HEIGHT - 0.1, 0], [w * 2 - thick * 2, 0.14, d * 2 - thick * 2], 0x3a2a1c)] : [])];
+  return [...parts, box([0, tall / 2 - 0.2, -0.35], [w * 2 - 2, tall, d * 2 - 2.7], PANE), ...doorway(d), ...(openings.some(({ floor }) => floor) ? [box([0, FLOOR_HEIGHT - 0.1, 0], [w * 2 - thick * 2, 0.14, d * 2 - thick * 2], 0x3a2a1c)] : [])];
 }
 /** The frame of a front door. */
-const doorway = (d: number) => [...[-1, 1].map((s) => box([s * (DOOR.half + 0.05), DOOR.high / 2, d - 0.05], [0.1, DOOR.high, 0.3], TIMBER)), box([0, DOOR.high + 0.05, d - 0.05], [DOOR.half * 2 + 0.2, 0.1, 0.3], TIMBER)];
+const doorway = (d: number) => [...[-1, 1].map((s) => box([s * (DOOR.half + 0.04), DOOR.high / 2, d - 0.05], [0.1, DOOR.high, 0.3], TIMBER)), box([0, DOOR.high + 0.04, d - 0.05], [DOOR.half * 2 + 0.2, 0.1, 0.3], TIMBER)];
 /** What a house stands on: stones all around, open at the door, and a floor. */
 function footing(w: number, d: number, out: number, top: number, color: number): THREE.BufferGeometry[] {
   const deep = 1.1, thick = 0.24 + out, y = (top - deep) / 2, high = top + deep, side = w + out - DOOR.half - 0.1;

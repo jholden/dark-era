@@ -97,7 +97,8 @@ export interface Figure {
   kneeling: boolean; // in the front rank of a square
   leaning: number; // how far he bends his knees at a wall, from 0 to 1, until his musket lies on top of it
   fence: number | null; // how far ahead of his horse one is, below 0 behind it
-  atDoor: boolean; // going through the front door of a house, or shutting it
+  atDoor: boolean; // the front door of a house: he goes through it, opens it or shuts it
+  ducks: boolean; // under its frame
   floor: 0 | 1 | null; // of the house he is in
   unseen: boolean; // away from its windows
   covering: boolean; // in the rank behind it, musket leveled
@@ -428,7 +429,7 @@ export class Army {
     }
     this.figures.set(recruit.id, {
       recruit, nation, squad, slot: -1, mix, flag, x: NaN, y: 0, z: 0, heading: 0, toX: 0, toZ: 0, toHeading: 0, pose: 'march',
-      routing: false, atWill: false, kneeling: false, leaning: 0, fence: null, atDoor: false, floor: null, unseen: false, covering: false, visible: false, weights: new Float32Array(BLENDED),
+      routing: false, atWill: false, kneeling: false, leaning: 0, fence: null, atDoor: false, ducks: false, floor: null, unseen: false, covering: false, visible: false, weights: new Float32Array(BLENDED),
       horse: squad.horse && { weights: new Float32Array(HORSE_WEIGHTS), motion: { cycle: (recruit.id * 0.37) % 1, rise: 0, pitch: 0 }, dent: 0, lean: 0 }, flagTurn: NaN, stride: recruit.id * 1.7, speed: 0,
       deadFor: null, parry: 0, struck: false, fall: null, horseAt: null, settled: false, recoil: 0, grip: 0, rolled: 0, loading: 0, lifted: 0, kick: 0, ducking: 0, ball: null, emptyHanded: false, idle: 0, glance: 0, bow: 0, runaway: null,
     });
@@ -472,8 +473,8 @@ export class Army {
     for (const [id, atX, atZ, heading, pose, routing, atWill, duty] of men) {
       const f = this.figures.get(id)!, room = f.horse ? horseRoom({ x: atX, z: atZ }, heading) : 0, x = atX + Math.sin(heading) * room, z = atZ + Math.cos(heading) * room;
       if (Number.isNaN(f.x) || Math.hypot(f.x - x, f.z - z) > 8) { f.x = x; f.z = z; f.heading = heading; }
-      if (duty === 7 && f.floor !== null) { f.x = x; f.z = z; } // nobody sees how he gets to the door
-      Object.assign(f, { toX: x, toZ: z, toHeading: heading, pose: POSES[pose], routing: routing === 1, atWill: atWill === 1, kneeling: duty === 1, covering: duty === 2, leaning: duty === 3 ? bendAtWall(x, z, heading, f.recruit.height) : 0, atDoor: duty === 7, floor: duty === 5 ? 1 : duty === 4 || duty === 6 ? 0 : null, unseen: duty === 6, visible: true });
+      if ((duty === 7 && f.floor !== null) || (duty === 9 && f.pose === 'door' && f.ducks)) { f.x = x; f.z = z; } // nobody sees how he gets to the door
+      Object.assign(f, { toX: x, toZ: z, toHeading: heading, pose: POSES[pose], routing: routing === 1, atWill: atWill === 1, kneeling: duty === 1, covering: duty === 2, leaning: duty === 3 ? bendAtWall(x, z, heading, f.recruit.height) : 0, atDoor: duty >= 7, ducks: duty === 7, floor: duty === 5 ? 1 : duty === 4 || duty === 6 ? 0 : null, unseen: duty === 6, visible: true });
     }
   }
 
@@ -649,7 +650,7 @@ export class Army {
     f.kick = Math.max(0, f.kick - dt);
     f.parry = Math.max(0, f.parry - dt);
     f.ducking = Math.max(0, f.ducking - dt);
-    f.bow += ((f.pose === 'stumble' ? TRIPPED_BOW : f.atDoor ? DUCKS : f.ducking > 0 ? FLINCH.bow : loadingBow(f)) - f.bow) * (1 - Math.exp(-dt * 11));
+    f.bow += ((f.pose === 'stumble' ? TRIPPED_BOW : f.ducks ? DUCKS : f.ducking > 0 ? FLINCH.bow : loadingBow(f)) - f.bow) * (1 - Math.exp(-dt * 11));
     if (f.recruit.role === 'gun') f.lifted += ((f.speed > 0.4 ? 1 : 0) - f.lifted) * (1 - Math.exp(-dt * 5));
 
     this.idle(f, dt);
