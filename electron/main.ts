@@ -33,7 +33,7 @@ const isInvite = (link: string) => {
 app.commandLine.appendSwitch('ignore-gpu-blocklist');
 app.commandLine.appendSwitch('force_high_performance_gpu');
 
-const DOWNLOADS = 'https://github.com/jholden/dark-era/releases/latest';
+const MAC_DOWNLOAD = 'https://github.com/jholden/dark-era/releases/latest/download/Dark-Era-mac-universal.dmg'; // always the newest one
 /** Fetches new versions in the background, and tells the menu about it. A new one is installed when the player asks for it, or else when he closes the game. */
 function keepUpToDate(window: BrowserWindow, home: string) {
   if (!app.isPackaged) return;
@@ -52,7 +52,7 @@ function keepUpToDate(window: BrowserWindow, home: string) {
   ipcMain.on('update-act', () => {
     if (!isHome()) return;
     if (state.step === 'ready') autoUpdater.quitAndInstall();
-    else if (state.step === 'download') void shell.openExternal(DOWNLOADS);
+    else if (state.step === 'download') void shell.openExternal(MAC_DOWNLOAD);
     else if (state.step === 'latest' || state.step === 'failed') check();
   });
   check();
