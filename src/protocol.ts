@@ -83,7 +83,7 @@ export type ServerMessage =
 export function poseOf(s: Soldier): Pose {
   if (s.striking > 0) return 'strike';
   if (isDown(s)) return 'stumble';
-  if (s.window !== null && s.loaded) return 'aim'; // upright, his bayonet would go through the ceiling
+  if (s.within !== null) return 'aim'; // in any other pose his musket would go through a wall, a windowsill or the ceiling; he loads out of sight
   if (s.charging) return 'charge';
   if (s.digs && !s.goal) return 'dig';
   if (s.role === 'crew' && s.serves !== null && s.task) return s.task === 'ram' ? 'reload' : s.task;

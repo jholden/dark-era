@@ -627,7 +627,7 @@ export class Army {
     // At a wall he bends his knees until his musket lies on top of it.
     const low = !f.leaning || f.deadFor !== null || f.speed > 0.4 ? 0 : LEAN[pose] ?? 0, lowered = pose === AIM ? KNEEL_AIM : KNEEL;
     const crouch = f.ducking > 0 && musketeer && (pose === READY || pose === AIM) && f.speed < 0.4 ? FLINCH.crouch : 0;
-    const blend = 1 - Math.exp(-dt * (musketeer ? 14 : 9)), blow = f.pose === 'dig' ? digBlow(f) : 0;
+    const blend = f.floor === null ? 1 - Math.exp(-dt * (musketeer ? 14 : 9)) : 1, blow = f.pose === 'dig' ? digBlow(f) : 0;
     for (let i = 0; i < BLENDED; i++) {
       if (f.fall) {
         // Limbs flail on the way down, then come to rest in his own mixture of poses.
