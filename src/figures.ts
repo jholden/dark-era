@@ -389,6 +389,15 @@ function rammer(hold: Hold): THREE.BufferGeometry[] {
   ];
 }
 
+/** Marked in `finish`: what a sapper lays aside to chop a tree, and the axe he takes up. The shader shows one or the other. */
+const LAID_ASIDE = 32, TAKEN_UP = 64;
+const marked = (parts: THREE.BufferGeometry[], mark: number) => { for (const { attributes: { finish } } of parts) for (let i = 0; i < finish.count; i++) finish.setX(i, finish.getX(i) + mark); return parts; };
+/** For a picture of a sapper that isn't drawn with that shader. */
+export function withoutAxe(man: THREE.BufferGeometry): THREE.BufferGeometry {
+  const { position, finish } = man.attributes;
+  for (let i = 0; i < finish.count; i++) if (finish.getX(i) >= TAKEN_UP) position.setXYZ(i, 0, 1, 0);
+  return man;
+}
 /** Each look has a tool of its own: a pickaxe, an axe, a sledgehammer or a shovel. The head stands in the plane of the blow. */
 function sapperTool(hold: Hold, look: number): THREE.BufferGeometry[] {
   const way = vec(hold.along).normalize(), side = vec([1, 0, 0]).addScaledVector(way, -way.x).normalize(), across = side.clone().cross(way), at = (d: number, out: number): V3 => vec(along(hold, d)).addScaledVector(across, out).toArray() as V3;
@@ -396,16 +405,18 @@ function sapperTool(hold: Hold, look: number): THREE.BufferGeometry[] {
   const plate = (corners: [number, number][], out: THREE.Vector3, thick: number) => paint(new THREE.ExtrudeGeometry(new THREE.Shape(corners.map(([d, o]) => new THREE.Vector2(d, o))), { depth: thick, bevelEnabled: false }).translate(0, 0, -thick / 2)
     .applyMatrix4(new THREE.Matrix4().makeBasis(way, out, way.clone().cross(out)).setPosition(...hold.butt)), GUN_STEEL);
   const metal = (points: [number, number][], radii: number[], flatten = 1) => limb(points.map(([d, out]) => at(d, out)), radii, GUN_STEEL, { sides: 8, rings: 9, flatten });
+  const heads = [
+    () => [metal([[0.8, -0.32], [0.89, -0.17], [0.92, 0], [0.89, 0.17], [0.8, 0.32]], [0.005, 0.02, 0.03, 0.022, 0.012])],
+    () => [metal([[0.9, 0.05], [0.9, -0.05]], [0.034, 0.03]), plate([[0.93, -0.04], [0.99, -0.2], [0.9, -0.225], [0.77, -0.2], [0.86, -0.04]], across, 0.014)],
+    () => [metal([[0.9, -0.13], [0.9, -0.125], [0.9, 0.125], [0.9, 0.13]], [0.035, 0.056, 0.056, 0.035])],
+    () => [plate([[0.92, -0.09], [0.92, 0.09], [1.12, 0.095], [1.21, 0], [1.12, -0.095]], side, 0.012)],
+  ], own = look % heads.length;
   return [
     limb([along(hold, 0), along(hold, 0.5), along(hold, 0.96)], [0.016, 0.017, 0.02], WOOD, { sides: 7, rings: 4 }),
-    ...[
-      () => [metal([[0.8, -0.32], [0.89, -0.17], [0.92, 0], [0.89, 0.17], [0.8, 0.32]], [0.005, 0.02, 0.03, 0.022, 0.012])],
-      () => [metal([[0.9, 0.05], [0.9, -0.05]], [0.034, 0.03]), plate([[0.93, -0.04], [0.99, -0.2], [0.9, -0.225], [0.77, -0.2], [0.86, -0.04]], across, 0.014)],
-      () => [metal([[0.9, -0.13], [0.9, -0.125], [0.9, 0.125], [0.9, 0.13]], [0.035, 0.056, 0.056, 0.035])],
-      () => [plate([[0.92, -0.09], [0.92, 0.09], [1.12, 0.095], [1.21, 0], [1.12, -0.095]], side, 0.012)],
-    ][look % 4](),
+    ...(own === AXE ? heads[AXE]() : [...marked(heads[own](), LAID_ASIDE), ...marked(heads[AXE](), TAKEN_UP)]),
   ];
 }
+const AXE = 1;
 /** The top of a leather apron, up to the chest, and the string around the neck. */
 const bib = (color: number) => [limb([onChest(0, 0.93, 0.012), onChest(0, 1.1, 0.014), onChest(0, 1.27, 0.012)], [0.15, 0.13, 0.1], color, { sides: 10, rings: 6, flatten: 0.12 })];
 

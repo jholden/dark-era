@@ -3,13 +3,14 @@ import type { Formation } from './formation';
 import type { Plan } from './battlefields';
 import { MAP, clampToMap, distance, type Point } from './map';
 import {
-  CORNER, PAIR_SLOTS, SLOTS, STATS, commandedBy, atTruce, closest, crewOf, giveOrder, hasGun, armyMorale, isBattery, isMounted, isMusketeer, isRouting, middle,
+  CORNER, PAIR_SLOTS, SLOTS, STATS, commandedBy, atTruce, closest, crewOf, giveOrder, hasGun, armyMorale, isBattery, isMounted, isMusketeer, isRoomy, isRouting, middle,
   type Battle, type Command, type Loadout, type Side, type Soldier, type UnitType,
 } from './sim';
 
 export const AI_LOADOUTS: Loadout[] = [
+  ['infantry', 'infantry', 'infantry', 'sappers', 'artillery', 'lancers', 'sabers', 'band'],
+  ['infantry', 'infantry', 'artillery', 'sappers', 'infantry', 'sabers', 'band', 'riflemen'],
   ['infantry', 'infantry', 'infantry', 'mercenaries', 'sabers', 'lancers', 'artillery', 'band'],
-  ['infantry', 'infantry', 'infantry', 'infantry', 'band', 'sabers', 'artillery', 'riflemen'],
   ['infantry', 'infantry', 'infantry', 'infantry', 'sabers', 'sabers', 'lancers', 'lancers'],
 ];
 
@@ -92,6 +93,7 @@ export function commandArmy(battle: Battle, side: Side, difficulty: Difficulty =
     if (battle.ground.spec.siege && besiege(battle, side, group, army, enemies, give)) continue;
     if (battle.ground.spec.mountain && !battle.ground.spec.uneven?.plan && storm(battle, side, group, army, enemies, give)) continue;
     if (battle.ground.spec.uneven?.plan && keepTo(battle, battle.ground.spec.uneven.plan, side, group, army, enemies, give)) continue;
+    if (group.type === 'sappers' && army.length > 1) { commandSappers(battle, side, group, army, enemies, infantry, give); continue; }
     const target = pickTarget(battle, skill, group, enemies, infantry);
     const moving = group.men.filter((s) => s.goal).length > group.men.length / 3;
 
@@ -123,7 +125,9 @@ export function commandArmy(battle: Battle, side: Side, difficulty: Difficulty =
       else if (most((s) => !s.loaded && s.reloadLeft === 0)) give({ kind: 'reload' });
       else if (most((s) => s.wanted === 'ready' && s.loaded)) give({ kind: 'aim' });
     } else if (!moving) {
-      if (target && away <= STATS[group.type].range * 0.75) give({ kind: 'move', ...target.at }); // around whatever is in the way
+      const spot = group.type === 'artillery' && target && away < GUN_SPOT.worth ? clearSpot(battle, group, target, enemies) : null;
+      if (spot) give({ kind: 'move', ...spot });
+      else if (target && away <= STATS[group.type].range * 0.75) give({ kind: 'move', ...target.at }); // around whatever is in the way
       else if (target) {
         give({ kind: 'attack', regiment: target.id });
         give({ kind: 'atWill', on: false }); // it works through the drill itself, as fast as its skill allows
@@ -264,8 +268,60 @@ function commandGeneral(battle: Battle, general: Group, army: Group[], infantry:
   if (distance(leader, post) > 6 && (!leader.goal || distance(leader.goal, post) > 8)) give({ kind: 'move', ...post });
 }
 
-/** Whether enough of these men can shoot at the target without a building in the way. */
-const hasClearShot = (battle: Battle, guns: Soldier[], target: Group) => guns.filter((s) => !battle.ground.isBlocked(s, target.at)).length >= guns.length / 3;
+/** Whether enough of these men can shoot at the target without a building in the way, or for a cannon, a tree. */
+const hasClearShot = (battle: Battle, guns: Soldier[], target: Group) => guns.filter((s) => isClearFrom(battle, s, target, s.type === 'artillery')).length >= guns.length / 3;
+const isClearFrom = ({ ground }: Battle, p: Point, target: Group, trees: boolean) => !ground.isBlocked(p, target.at) && !(trees && ground.treesBetween(p, target.at).length);
+/** Where a battery looks for a clear shot: so far around it, no closer to an enemy than `safe`, and only at a target within `worth`. */
+const GUN_SPOT = { near: 8, far: 36, safe: 26, worth: 75 };
+function clearSpot(battle: Battle, group: Group, target: Group, enemies: Group[]): Point | null {
+  const { ground } = battle, spots: Point[] = [];
+  for (let out = GUN_SPOT.near; out <= GUN_SPOT.far && !spots.length; out += 7) for (let i = 0; i < 12; i++) {
+    const p = { x: group.at.x + Math.sin((i / 12) * Math.PI * 2) * out, z: group.at.z + Math.cos((i / 12) * Math.PI * 2) * out };
+    if (distance(p, clampToMap(p)) > 0.1 || ground.outside(p, 2) !== p || ground.inWoods(p) || ground.marshDepth(p) < 1) continue;
+    if (distance(p, target.at) > STATS.artillery.range * 0.72 || enemies.some((e) => distance(e.at, p) < GUN_SPOT.safe)) continue;
+    if (isClearFrom(battle, p, target, true)) spots.push(p);
+  }
+  return closest(target.at, spots);
+}
+
+/** What a computer's sappers do: a second way over a river, stakes in front of its guns, and trees for more timber. Otherwise they keep behind the others. */
+const TOILS = { danger: 20, calm: 45, bridges: 2, apart: 22, toRiver: 100, reach: 60, stakes: [7, 9.5, 5.5], guarded: 11, trees: 30 };
+function commandSappers(battle: Battle, side: Side, group: Group, army: Group[], enemies: Group[], infantry: Group[], give: (what: Command) => void) {
+  const { ground } = battle, left = battle.regiments.get(group.id)!.works, close = (p: Point, reach: number) => enemies.some((e) => distance(e.at, p) < reach);
+  const home = CORNER[side], back = (from: Point, far: number) => { const d = distance(from, home) || 1; return clampToMap({ x: from.x + ((home.x - from.x) / d) * far, z: from.z + ((home.z - from.z) / d) * far }); };
+  if (close(group.at, TOILS.danger)) { // nobody builds under their swords
+    const away = back(group.at, 22);
+    if (!group.men.some((s) => s.goal && !s.digs)) give({ kind: 'move', ...away });
+    return;
+  }
+  if (group.men.some((s) => s.digs)) return;
+  if (left > 0) {
+    const crossings = ground.reaches.filter((r) => r.kind === 'bridge'), middles = crossings.map((r) => middle([r.from, r.to]));
+    if (crossings.filter((r) => r.timber).length < TOILS.bridges) {
+      const sites = ground.reaches.filter((r) => r.kind === 'deep').flatMap(({ from, to }) => [0.2, 0.5, 0.8].map((t) => ({ x: from.x + (to.x - from.x) * t, z: from.z + (to.z - from.z) * t })))
+        .filter((p) => middles.every((m) => distance(m, p) > TOILS.apart) && distance(p, group.at) < TOILS.toRiver && !close(p, TOILS.calm * 0.7) && ground.bridgeSite(p, group.at));
+      const site = closest(group.at, sites);
+      if (site) return give({ kind: 'bridge', x: site.x, z: site.z });
+    }
+    for (const guns of army.filter((g) => g.type === 'artillery' && distance(g.at, group.at) < TOILS.reach && g.men.filter((s) => s.goal).length < 3)) {
+      const enemy = nearest(guns.at, enemies)?.at ?? lastSeen.get(battle)?.[side];
+      if (!enemy || distance(enemy, guns.at) < TOILS.calm * 0.6) continue;
+      if (ground.walls.some((w) => w.stakes && distance(middle([w.from, w.to]), guns.at) < TOILS.guarded)) continue;
+      const heading = Math.atan2(enemy.x - guns.at.x, enemy.z - guns.at.z);
+      for (const ahead of TOILS.stakes) {
+        const p = { x: guns.at.x + Math.sin(heading) * ahead, z: guns.at.z + Math.cos(heading) * ahead };
+        if (isRoomy(ground.bankSite(p, heading))) return give({ kind: 'dig', ...p, heading, stakes: true });
+      }
+    }
+  } else {
+    const tree = !close(group.at, TOILS.calm) && ground.treeNear(group.at, TOILS.trees);
+    if (tree) return give({ kind: 'chop', x: tree.x, z: tree.z });
+  }
+  const others = army.filter((g) => g.type === 'artillery').concat(infantry), lead = others[0];
+  if (!lead) return;
+  const post = back(lead.at, 9);
+  if (distance(group.at, post) > 9 && !group.men.some((s) => s.goal)) give({ kind: 'move', ...post });
+}
 
 /** Whether a general rides with these men, and not just the guards of one who fell. */
 const isLed = (group: Group) => group.men.some((s) => s.role === 'leader');

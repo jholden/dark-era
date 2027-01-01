@@ -50,6 +50,7 @@ To play with a friend anywhere, one player creates a party in the lobby and the 
 - **Cavalry:** horsemen charge in a curve and come in from the side, unless they start close or something is in the way.
 - **Replay:** when a battle is over, watch it again from any side, with both armies in sight.
 - **Letters:** generals offer a truce or surrender by letter. Click a folded one to break its seal.
+- **Computer generals:** their sappers bridge rivers, plant stakes in front of their cannons and chop trees for timber. Their gunners look for a clear shot.
 - **Canister:** cannon fire a spread of small shot at anyone who comes close.
 
 ## Morale

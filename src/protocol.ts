@@ -13,7 +13,7 @@ export type Nation = keyof typeof NATIONS;
 /** What never changes about a man. Sent once, the first time a player sees him. */
 export interface Recruit { id: number; side: Side; type: UnitType; role: Role; regiment: number; seat: number; banner: number; height: number }
 
-export const POSES = ['march', 'ready', 'aim', 'reload', 'empty', 'strike', 'charge', 'haul', 'lift', 'wheel', 'trail', 'fetch', 'carry', 'load', 'wait', 'ears', 'stumble', 'dig', 'door'] as const;
+export const POSES = ['march', 'ready', 'aim', 'reload', 'empty', 'strike', 'charge', 'haul', 'lift', 'wheel', 'trail', 'fetch', 'carry', 'load', 'wait', 'ears', 'stumble', 'dig', 'chop', 'door'] as const;
 export type Pose = (typeof POSES)[number];
 /** id, x, z, heading, index into POSES, 1 if running away, 1 if firing at will, his duty in a square, at a wall or in a house (see dutyOf) */
 export type Sighting = [number, number, number, number, number, number, number, number];
@@ -94,7 +94,7 @@ export function poseOf(s: Soldier): Pose {
   if (s.doorway?.ahead != null || s.shutting) return 'door';
   if (s.within !== null) return 'aim'; // in any other pose his musket would go through a wall, a windowsill or the ceiling; he loads out of sight
   if (s.charging) return 'charge';
-  if (s.digs && !s.goal) return 'dig';
+  if (s.digs && !s.goal) return s.digs.tree ? 'chop' : 'dig';
   if (s.role === 'crew' && s.serves !== null && s.task) return s.task === 'ram' ? 'reload' : s.task;
   if (s.reloadLeft > 0 && !s.goal) return 'reload';
   if (!s.loaded && !s.goal) return 'empty'; // his gun is, and he waits for the order to reload

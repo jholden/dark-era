@@ -170,10 +170,10 @@ export class FogOfWar {
           vShine = part > 1.5 && part < 2.5 ? 1.0 : 0.0;
           if (part > 0.5 && part < 1.5) vColor.rgb = person.rgb;
           if (vSkin > 0.5) vColor.rgb *= person.a;` : ''}`)
-        // Heads, marked in `finish`, turn to look around.
+        // Heads, marked in `finish`, turn to look around. So are the tools that sappers change when they chop a tree, which `glance` tells by being far too large.
         .replace('#include <morphnormal_vertex>', `#include <morphnormal_vertex>
-          ${extra.figure ? 'float look = finish > 8.0 ? glance : 0.0; mat2 looking = mat2(cos(look), -sin(look), sin(look), cos(look)); objectNormal.xz = looking * objectNormal.xz;' : ''}`)
-        .replace('#include <project_vertex>', `${extra.figure ? 'transformed.xz = looking * transformed.xz;' : ''}
+          ${extra.figure ? 'bool chops = glance > 5.0; float look = mod(finish, 32.0) > 8.0 && !chops ? glance : 0.0; mat2 looking = mat2(cos(look), -sin(look), sin(look), cos(look)); objectNormal.xz = looking * objectNormal.xz;' : ''}`)
+        .replace('#include <project_vertex>', `${extra.figure ? 'transformed.xz = looking * transformed.xz; if (chops ? finish > 31.0 && finish < 63.0 : finish > 63.0) transformed = vec3(0.0);' : ''}
           #include <project_vertex>
           vec4 fieldPosition = vec4(transformed, 1.0);
           #ifdef USE_INSTANCING

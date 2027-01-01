@@ -1434,18 +1434,20 @@ function fireCanister(battle: Battle, gun: Soldier, wound: (s: Soldier) => void,
   events.shots.push({ from: gun.id, kind: 'canister', x: gun.x, z: gun.z, heading: gun.heading, reach: CANISTER.reach });
 }
 
+const BEHIND_TREES = 20; // how much farther away a gunner would rather shoot than past a tree
 function findTarget(battle: Battle, s: Soldier): Soldier | null {
   if (isMusketeer(s.type) && s.rank > 1) return null; // men behind the second rank have no clear shot
-  const { range, minRange } = STATS[s.type];
+  const { range, minRange } = STATS[s.type], { ground } = battle;
   let best: Soldier | null = null;
-  let bestDistance = range;
+  let bestDistance = s.type === 'artillery' ? range + BEHIND_TREES * 4 : range;
   for (const enemy of battle.soldiers) {
     if (enemy.side === s.side || enemy.role === 'gun' || !battle.seen[s.side].has(enemy.id)) continue;
     // Spread fire along the enemy line instead of everyone picking the same man.
-    const d = distance(s, enemy) + ((enemy.id * 7 + s.id * 13) % 10) * 0.25;
-    if (d >= bestDistance || d < minRange) continue;
+    let d = distance(s, enemy) + ((enemy.id * 7 + s.id * 13) % 10) * 0.25;
+    if (d >= bestDistance || d >= range || d < minRange) continue;
     const off = headingTo(s, enemy) - s.heading;
     if (Math.abs(Math.atan2(Math.sin(off), Math.cos(off))) > FIRING_ARC || (s.type !== 'mortars' && battle.ground.isBlocked(s, enemy)) || isHidden(battle, s, enemy)) continue;
+    if (s.type === 'artillery') { d += ground.treesBetween(s, enemy).length * BEHIND_TREES; if (d >= bestDistance) continue; } // better a clear shot at someone farther away
     best = enemy;
     bestDistance = d;
   }

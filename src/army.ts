@@ -53,6 +53,7 @@ const WALKS = [
 const walkOf = ({ id, role }: Recruit) => WALKS[role === 'flag' || role === 'crew' ? 0 : Math.floor(((id * 0.618) % 1) * WALKS.length)];
 /** How far down a sapper's pickaxe is while he works, from 0 to 1: a slow lift and a quick blow, each man in his own time. */
 const digBlow = ({ recruit: { id } }: Figure) => { const t = (wind.time.value * (0.62 + (id % 7) * 0.02) + id * 0.37) % 1; return t < 0.6 ? 1 - THREE.MathUtils.smoothstep(t, 0.1, 0.6) : THREE.MathUtils.smoothstep(t, 0.72, 0.84); };
+const CHOPS = 10; // in place of a glance: he has an axe in his hands, whatever tool he carries
 const MARCH = poseSlot('march');
 /** How far a man at a wall goes down toward his knee, in each pose. */
 /** How much of that he does in each pose. */
@@ -672,7 +673,7 @@ export class Army {
     // At a wall he bends his knees until his musket lies on top of it.
     const low = !f.leaning || f.deadFor !== null || f.speed > 0.4 ? 0 : f.leaning * (LEAN[pose] ?? 0), lowered = pose === AIM ? KNEEL_AIM : KNEEL;
     const crouch = f.ducking > 0 && musketeer && (pose === READY || pose === AIM) && f.speed < 0.4 ? FLINCH.crouch : 0;
-    const blend = f.floor === null ? 1 - Math.exp(-dt * (musketeer ? 14 : 9)) : 1, blow = f.pose === 'dig' ? digBlow(f) : 0;
+    const blend = f.floor === null ? 1 - Math.exp(-dt * (musketeer ? 14 : 9)) : 1, works = f.pose === 'dig' || f.pose === 'chop', blow = works ? digBlow(f) : 0;
     for (let i = 0; i < BLENDED; i++) {
       if (f.fall) {
         // Limbs flail on the way down, then come to rest in his own mixture of poses.
@@ -685,7 +686,7 @@ export class Army {
         const pace = f.recruit.role === 'drummer' ? 13 : 2.2;
         f.weights[i] = 0.5 + 0.5 * Math.sin(wind.time.value * pace + (f.recruit.role === 'drummer' ? 0 : f.recruit.id));
       } else if (cheers) f.weights[i] += ((i === CHEER ? 0.6 + 0.4 * cheer : 0) - f.weights[i]) * blend;
-      else if (f.pose === 'dig' && f.deadFor === null && moving < 0.3) f.weights[i] = i === READY ? 1 - blow : i === STRIKE ? blow : f.weights[i] * (1 - blend);
+      else if (works && f.deadFor === null && moving < 0.3) f.weights[i] = i === READY ? 1 - blow : i === STRIKE ? blow : f.weights[i] * (1 - blend);
       else if (waved && (i === READY || i === AIM || i === POUR || i === KICK)) f.weights[i] += (Math.max(0, i === READY ? waved.sideways : i === AIM ? -waved.sideways : i === POUR ? waved.forward : -waved.forward) - f.weights[i]) * blend;
       else if (i === LEFT) f.weights[i] = Math.max(0, swing);
       else if (i === RIGHT) f.weights[i] = Math.max(0, -swing);
@@ -712,7 +713,7 @@ export class Army {
     const size = f.recruit.height;
     turn.setFromAxisAngle(UP, f.heading);
     position.set(f.x, f.y, f.z);
-    if (f.weights[STRIKE] > 0.01 && f.deadFor === null && f.pose !== 'dig' && !f.horse) {
+    if (f.weights[STRIKE] > 0.01 && f.deadFor === null && f.pose !== 'dig' && f.pose !== 'chop' && !f.horse) {
       const lunge = f.weights[STRIKE] * LUNGE;
       position.x += Math.sin(f.heading) * lunge; position.z += Math.cos(f.heading) * lunge;
     }
@@ -751,7 +752,7 @@ export class Army {
     if (f.unseen || (f.floor !== null && f.deadFor !== null)) matrix.scale(scale.setScalar(0)); // or something of him would stick out through a wall
     if (f.ball) this.holdBall(f, f.ball);
     mesh.setMatrixAt(f.slot, matrix);
-    f.squad.glances.setX(f.slot, f.glance);
+    f.squad.glances.setX(f.slot, f.pose === 'chop' && f.deadFor === null ? CHOPS : f.glance);
     if (f.recruit.role === 'gun') { slid[0] = f.recoil; setPose(mesh, f.slot, slid); } else setPose(mesh, f.slot, f.weights);
     if (horse) setPose(horse.mesh, f.slot, f.horse!.weights);
     if (f.flag) this.placeFlag(f, f.flag, size, fallen);
