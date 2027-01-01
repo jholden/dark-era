@@ -51,7 +51,7 @@ function keepUpToDate(window: BrowserWindow, home: string) {
     const release = await latestMacRelease();
     if (!isNewer(release.version, version)) return tell({ step: 'latest', version });
     tell({ step: 'downloading', version, percent: 0 });
-    await fetchMacUpdate(release, (percent) => tell({ step: 'downloading', version, percent }));
+    await fetchMacUpdate(release, (percent) => tell({ step: 'downloading', version, percent }), () => tell({ step: 'unpacking', version }));
     tell({ step: 'ready', version, next: release.version });
   };
   const check = () => {
