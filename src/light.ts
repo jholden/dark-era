@@ -17,6 +17,7 @@ const LIGHTS: Record<Exclude<MapId, 'random'>, Light> = {
   ridge: { sun: 0xeee2c4, sunlight: 3, from: [-60, 42, 20], sky: 0x8a9fbc, bounce: 0x41443a, daylight: 0.85, mist: 0x737f87, clouds: { cover: 0.66, shade: 0.4 } }, // sun breaking through a storm
   village: { sun: 0xff9c58, sunlight: 3.4, from: [-68, 27, 30], sky: 0x8fa3dc, bounce: 0x4f3f30, daylight: 0.85, mist: 0xa98c78, clouds: FAIR, lamps: true }, // warm evening
   city: { sun: 0xffd6a0, sunlight: 3.6, from: [-50, 52, 30], sky: 0xaec3ea, bounce: 0x6a6154, daylight: 1.02, mist: 0xaba394, clouds: FAIR, lamps: true }, // late afternoon over the roofs
+  bridge: { sun: 0xffc890, sunlight: 3.7, from: [-58, 40, -34], sky: 0xaac6ee, bounce: 0x4f6068, daylight: 1.05, mist: 0xa9b4bb, clouds: FAIR }, // morning over the water
   redoubt: { sun: 0xffd9a0, sunlight: 3.8, from: [-60, 46, 26], sky: 0xb9cbe6, bounce: 0x5d5232, daylight: 1, mist: 0xa79f8a, clouds: { cover: 0.58, shade: 0.58 } }, // late summer, hazy
   causeway: { sun: 0xf3ecc8, sunlight: 3, from: [-52, 44, -18], sky: 0xb4c8cc, bounce: 0x56603f, daylight: 1.1, mist: 0x9fada2, clouds: { cover: 0.6, shade: 0.62 } }, // damp and misty
   pass: { sun: 0xfff0d2, sunlight: 4, from: [-46, 62, 34], sky: 0xa9ccff, bounce: 0x6b5c3c, daylight: 1.05, mist: 0x9aabb8, clouds: FAIR }, // clear mountain air

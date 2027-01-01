@@ -580,7 +580,7 @@ function showTeam({ commands, winner }: BattleView) {
 }
 let lastTruce: BattleView['truce'] = { left: 0, offer: null, ready: false };
 let letters = 0; // which text the next offer of a truce has. It starts from the battle's seed and counts every offer, so both generals read the same
-const PLACES: Partial<Record<MapId, string>> = { village: 'in the streets', city: 'in the streets', stronghold: 'before the farm walls', redoubt: 'on the hill', ridge: 'on the ridges', pass: 'among the rocks' };
+const PLACES: Partial<Record<MapId, string>> = { village: 'in the streets', city: 'in the streets', stronghold: 'before the farm walls', redoubt: 'on the hill', ridge: 'on the ridges', pass: 'among the rocks', bridge: 'on the bridge' };
 /** Where the fallen lie, as a general would write it. */
 function whereTheyLie(): string {
   const { desert, ice, snowy, marshes, river } = field.ground.spec;

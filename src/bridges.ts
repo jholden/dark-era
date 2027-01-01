@@ -1,9 +1,9 @@
 // What stands over a river, and what sappers build: stone and timber bridges, and banks of earth held up by baskets and stakes.
 import * as THREE from 'three';
 import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import type { Wall } from './battlefields';
+import type { Span, Wall } from './battlefields';
 import { RIVER, archAt, distance, type Point } from './map';
-import { box, limb, paint, type V3 } from './shapes';
+import { ball, box, hoop, limb, paint, turned, type V3 } from './shapes';
 
 const shaded = (color: number, random: () => number, spread = 0.4) => new THREE.Color(color).multiplyScalar(1 - spread / 2 + random() * spread).getHex();
 const MORTAR = 0x6f685a, STONE = 0x8f8776, WORN = 0xa29a87, WOOD = 0x6a5238, PLANK = 0x9a7c54, ROPE = 0xb59a6a;
@@ -147,4 +147,72 @@ export function fieldwork({ from, to }: Wall, ditch: Point, stuff: keyof typeof 
   const stakes = Math.max(2, Math.round(long / 0.5));
   for (let i = 0; i < stakes; i++) { const lean = 0.42 + random() * 0.16, reach = 1.0 + random() * 0.2; put(limb([[0, 0.25, -0.2], [(random() - 0.5) * 0.1, 0.25 + Math.sin(lean) * reach, Math.cos(lean) * reach], [(random() - 0.5) * 0.1, 0.25 + Math.sin(lean) * (reach + 0.2), Math.cos(lean) * (reach + 0.2)]], [0.05, 0.045, 0.004], shaded(0x8a7048, random, 0.3), { sides: 6, rings: 5 }), ((i + 0.5) / stakes) * long, 0.42, 0.1); }
   return pieces;
+}
+
+/** The great bridge from below its roadway up: arches on pillars with pointed feet, walks along both sides, and lamps and statues on the walls. Across it is x, and along it z. `glass` is what glows. */
+export function greatBridge({ half, wider, middle }: Span, random: () => number): { stones: THREE.BufferGeometry[]; glass: THREE.BufferGeometry[] } {
+  const stones: THREE.BufferGeometry[] = [], glass: THREE.BufferGeometry[] = [], LONG = 135, PITCH = 15, ARCH = { half: 5.6, foot: -6.5, crown: -1.5 }, STONE = 0x9c927e, DARK = 0x23211e, IRON = 0x24282a;
+  const block = (x: number, y: number, z: number, wide: number, high: number, long: number, color = STONE, spread = 0.18) => stones.push(box([x, y, z], [wide, high, long], shaded(color, random, spread)));
+  /** One arch between two pillars, in the side of the bridge at `x`, which looks out to `side`. */
+  const arch = (x: number, side: number, z: number) => {
+    const face = new THREE.Shape([[-PITCH / 2, -11], [-PITCH / 2, -0.3], [PITCH / 2, -0.3], [PITCH / 2, -11], [ARCH.half, -11]].map(([a, b]) => new THREE.Vector2(a, b)));
+    for (let i = 0; i <= 20; i++) { const a = (Math.PI * i) / 20; face.lineTo(ARCH.half * Math.cos(a), ARCH.foot + (ARCH.crown - ARCH.foot) * Math.sin(a)); }
+    face.lineTo(-ARCH.half, -11);
+    stones.push(paint(new THREE.ExtrudeGeometry(face, { depth: 1.1, bevelEnabled: false }).translate(0, 0, -0.55).rotateY(-Math.PI / 2).translate(x, 0, z), 0x8a806d));
+    stones.push(box([x - side * 0.62, -5.6, z], [0.1, 10.6, PITCH], DARK)); // it is dark under there
+    for (let i = 0; i < 17; i++) { // wedge stones, the middle one larger
+      const a = (Math.PI * (i + 0.5)) / 17, key = i === 8 ? 1.35 : 1;
+      stones.push(box([0, 0, 0], [0.5, 0.8 * key, 1], shaded(WORN, random, 0.24)).rotateX(Math.atan2(Math.cos(a) / ARCH.half, Math.sin(a) / (ARCH.crown - ARCH.foot))).translate(x + side * 0.42, ARCH.foot + (ARCH.crown - ARCH.foot + 0.32) * Math.sin(a), z + (ARCH.half + 0.3) * Math.cos(a)));
+    }
+    for (let y = -5.2; y < -0.6; y += 0.52) for (const s of [-1, 1]) for (let d = PITCH / 2; d > 0.2; ) { // courses of blocks beside the arch
+      const long = 0.8 + random() * 0.7, at = d - long / 2, up = (y + 0.3 - ARCH.foot) / (ARCH.crown - ARCH.foot), open = up < 1 ? ARCH.half * Math.sqrt(1 - Math.max(0, up) ** 2) + 0.85 : 0;
+      if (at - long / 2 < open) break;
+      block(x + side * 0.56, y, z + s * at, 0.14, 0.49, long - 0.04, STONE, 0.3);
+      d -= long;
+    }
+  };
+  /** A pillar with a pointed foot that splits the water, and what stands on the wall above it. */
+  const pillar = (x: number, side: number, z: number, top: 'lamp' | 'statue') => {
+    const foot = new THREE.CylinderGeometry(2.1, 2.3, 7.4, 6).translate(x + side * 0.7, -7.3, z), cap = new THREE.ConeGeometry(2.25, 1.5, 6).translate(x + side * 0.7, -2.9, z);
+    stones.push(paint(foot, shaded(0x7d7464, random, 0.15)), paint(cap, shaded(WORN, random, 0.15)), paint(new THREE.CylinderGeometry(2.42, 2.42, 0.35, 6).translate(x + side * 0.7, -3.7, z), STONE));
+    block(x + side * 0.55, -1.7, z, 1, 3.4, 1.9); // it goes on up the side as a flat buttress
+    block(x - side * 0.35, 0.75, z, 1.1, 1.3, 1.3); block(x - side * 0.35, 1.45, z, 1.3, 0.16, 1.5, WORN); // the foot of the lamp or statue
+    const at = x - side * 0.35;
+    if (top === 'lamp') {
+      const post = (y: number, low: number, high: number, tall: number) => stones.push(paint(new THREE.CylinderGeometry(high, low, tall, 8).translate(at, y + tall / 2, z), IRON));
+      post(1.5, 0.2, 0.09, 0.45); post(1.95, 0.06, 0.05, 2.2); post(3.05, 0.1, 0.1, 0.08); post(4.15, 0.07, 0.19, 0.12);
+      for (const s of [-1, 1]) stones.push(box([at, 3.85, z + s * 0.27], [0.05, 0.05, 0.5], IRON));
+      glass.push(paint(new THREE.CylinderGeometry(0.2, 0.13, 0.42, 6).translate(at, 4.48, z), 0xffd79a));
+      stones.push(paint(new THREE.ConeGeometry(0.27, 0.26, 6).translate(at, 4.82, z), IRON), paint(new THREE.SphereGeometry(0.05, 6, 5).translate(at, 4.99, z), IRON));
+    } else { // a woman in a long robe who holds up a wreath, and looks down the bridge
+      const pale = 0xb9b2a2, looks = z < 0 ? -1 : 1, part = (...points: V3[]) => points.map(([a, b, c]): V3 => [at + a, 1.53 + b, z + c * looks]);
+      stones.push(
+        turned([[0.02, 0], [0.42, 0], [0.38, 0.35], [0.29, 0.95], [0.2, 1.35], [0.25, 1.62], [0.24, 1.8], [0.1, 1.95], [0.075, 2.05]], pale, { sides: 14, depth: 0.8 }).translate(at, 1.53, z),
+        ...Array.from({ length: 9 }, (_, i) => { const a = (i / 9) * 6.28; return limb(part([Math.cos(a) * 0.4, 0.02, Math.sin(a) * 0.32], [Math.cos(a) * 0.3, 0.8, Math.sin(a) * 0.24], [Math.cos(a) * 0.17, 1.34, Math.sin(a) * 0.14]), [0.05, 0.04, 0.015], pale, { sides: 5, rings: 5 }); }), // the folds of the robe
+        ball([at, 3.77, z], [0.125, 0.16, 0.14], pale), ball([at, 3.84, z - 0.07 * looks], [0.14, 0.13, 0.13], 0xa39b8a),
+        limb(part([0.22, 1.72, 0], [0.38, 2.05, 0.14], [0.3, 2.45, 0.28]), [0.075, 0.06, 0.04], pale, { sides: 7, rings: 6 }), limb(part([-0.22, 1.72, 0], [-0.34, 1.38, 0.05], [-0.2, 1.16, 0.22]), [0.075, 0.06, 0.04], pale, { sides: 7, rings: 6 }),
+        hoop([at + 0.3, 4.16, z + 0.3 * looks], 0.17, 0.035, pale, [Math.PI / 2, 0, 0]),
+      );
+    }
+  };
+  /** The walk, its kerb and the ledge under the wall. */
+  const walk = (x: number, side: number, from: number, to: number) => {
+    const long = (to - from) / Math.round((to - from) / 1.25);
+    for (let z = from + long / 2; z < to; z += long) for (const [wide, off] of [[0.32, -3.14], [1.28, -2.33], [1.28, -1.03]]) block(x + side * off, -0.25, z, wide - 0.02, 0.78, long - 0.025, wide < 1 ? WORN : STONE, 0.16);
+    block(x - side * 1.4, -0.3, (from + to) / 2, 3.7, 0.8, to - from, 0x5f584b, 0); // what shows in the gaps between the slabs
+    for (let z = from + long / 2; z < to; z += long) { block(x + side * 0.12, -0.2, z, 1.2, 0.68, long - 0.03, STONE, 0.14); block(x + side * 0.45, -0.42, z, 1.2, 0.26, long - 0.02, WORN, 0.2); }
+  };
+  for (const side of [-1, 1]) {
+    for (let z = middle + PITCH / 2; z < LONG; z += PITCH) for (const end of [-1, 1]) {
+      const count = Math.round((z - middle) / PITCH - 0.5);
+      arch(side * half, side, end * z);
+      pillar(side * half, side, end * (z + PITCH / 2), count % 2 ? 'lamp' : 'statue');
+    }
+    for (const end of [-1, 1]) { arch(side * wider, side, (end * PITCH) / 2); walk(side * half, side, end > 0 ? middle : -LONG, end > 0 ? LONG : -middle); pillar(side * wider, side, end * middle, 'lamp'); }
+    pillar(side * wider, side, 0, 'statue');
+    walk(side * wider, side, -middle, middle);
+    for (const end of [-1, 1]) block((side * (half + wider)) / 2, -5.6, end * (middle - 0.1), wider - half, 10.8, 0.9, 0x8a806d, 0); // where it grows wider
+    for (const end of [-1, 1]) block((side * (half + wider)) / 2 - side * 1.5, -0.25, end * (middle - 1.7), wider - half + 3.3, 0.782, 3.35, STONE, 0.1);
+  }
+  return { stones, glass };
 }

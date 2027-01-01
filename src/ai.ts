@@ -291,9 +291,9 @@ function advancePoint(battle: Battle, side: Side, group: Group, army: Group[], i
   }
   const peers = army.filter((g) => g.type === group.type);
   const place = (peers.indexOf(group) - (peers.length - 1) / 2) * 20;
-  // First take the nearest hill, then the enemy's corner. If he isn't there, search the other corners and the middle, with time to walk to each.
+  // First take the nearest hill, or the middle where there is none, then the enemy's corner. If he isn't there, search the other corners and the middle, with time to walk to each.
   const [hill, ...others] = battle.ground.spec.hills;
-  const height = others.reduce((best, h) => (distance(h, group.at) < distance(best, group.at) ? h : best), hill);
+  const height = !hill ? { x: 0, z: 0 } : others.reduce((best, h) => (distance(h, group.at) < distance(best, group.at) ? h : best), hill);
   if (battle.time < TAKES_HILL) return clampToMap({ x: height.x, z: height.z + place * 0.7 });
   const known = lastSeen.get(battle)?.[side];
   if (known) return clampToMap({ x: known.x, z: known.z + place * 0.5 });

@@ -306,6 +306,7 @@ export function createBattle(loadouts: Record<Side, Loadout[]>, seed = 1, map: M
 }
 
 const FARTHEST_START = 72; // from the middle, where no forest comes before it
+const SPAN_START = 50; // on the great bridge, which is too narrow for the usual rows
 /** Draws up legions in columns in their side's own corner of the forest, facing the middle of the map. */
 function deploy(battle: Battle, side: Side, slots: Posted[]) {
   // On an uneven map each side has a place of its own to start from. `toCorner` is then the way to its edge of the map.
@@ -313,17 +314,17 @@ function deploy(battle: Battle, side: Side, slots: Posted[]) {
   const toCorner = start ? { x: -Math.sin(heading), z: -Math.cos(heading) } : { x: CORNER[side].x / CORNER_DISTANCE, z: CORNER[side].z / CORNER_DISTANCE };
   const home = start?.at ?? { x: 0, z: 0 }, edge = start ? MAP.halfWidth - Math.abs(home.x) : CORNER_DISTANCE;
   // A very large army forms up wider where there is room, and otherwise farther forward.
-  const wider = start && slots.length > SLOTS ? 2 : 0;
+  const wider = start && slots.length > SLOTS ? 2 : 0, { span } = battle.ground.spec;
   let back = 0;
   const men: Soldier[] = [];
-  while (!start && back < FARTHEST_START && battle.ground.forestDepth({ x: toCorner.x * back, z: toCorner.z * back }) < 1.08) back++;
+  while (!start && back < (span ? SPAN_START : FARTHEST_START) && battle.ground.forestDepth({ x: toCorner.x * back, z: toCorner.z * back }) < 1.08) back++;
   if (slots.length > SLOTS) {
     const deep = DEPLOYMENT.reduce((sum, { types, abreast, depth }) => sum + Math.ceil(slots.filter(({ type }) => types.includes(type)).length / (abreast + wider)) * depth, 0);
     back = Math.min(back, edge - 14 - deep);
   }
   // Columns side by side: infantry in front, then horsemen, then guns and the band.
   for (const { types, abreast: usual, width, depth } of DEPLOYMENT) {
-    const legions = slots.filter(({ type }) => types.includes(type)), abreast = usual + wider; // in order of seat, so each general's stand together
+    const legions = slots.filter(({ type }) => types.includes(type)), abreast = span ? Math.max(1, Math.floor((span.half * 2 - 4) / width)) : usual + wider; // in order of seat, so each general's stand together
     for (let i = 0; i < legions.length; i += abreast) {
       const row = legions.slice(i, i + abreast);
       row.forEach(({ type, seat, banner }, k) => {

@@ -1,7 +1,7 @@
 // Draws the battlefields: rolling or frozen ground, swaying grass, trees, rocks and falling snow.
 import * as THREE from 'three';
 import { dressBuildings } from './dressing';
-import { fieldstone, fieldwork, stoneBridge, timberBridge } from './bridges';
+import { fieldstone, fieldwork, stoneBridge, timberBridge, greatBridge } from './bridges';
 import { buildLawn, leafed, type Lawn } from './lawn';
 import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { wind } from './flags';
@@ -9,7 +9,7 @@ import { buildBanks, buildFences, buildUndergrowth, buildYards } from './country
 import { Land } from './cover';
 import type { FogOfWar } from './fog';
 import { ACROSS, FORWARD, type Building, type Wall } from './battlefields';
-import { DOOR, FLOOR_HEIGHT, MAP, RAMPART, RIVER, distance, groundOf, randomFrom, type Ground, type Opening, type Point, type Mark } from './map';
+import { DOOR, FLOOR_HEIGHT, MAP, RAMPART, RIVER, SPAN, distance, groundOf, randomFrom, type Ground, type Opening, type Point, type Mark } from './map';
 import { simplified } from './simplify';
 import { box, hoop, limb, merge, paint, turned, type V3 } from './shapes';
 
@@ -48,13 +48,13 @@ export function buildLandscape(fog: FogOfWar, ground: Ground, lamps: boolean): L
   const group = new THREE.Group();
   const land = new Land(ground);
   const surface = buildSurface(fog, ground, land);
-  const { snowy, desert, town } = ground.spec, grass = new THREE.Group();
+  const { snowy, desert } = ground.spec, town = ground.spec.town || ground.spec.span, grass = new THREE.Group();
   if (!town) grass.add(buildGrass(fog, ground, land));
   if (!snowy && !desert && !town) grass.add(buildFlowers(fog, ground, land));
   if (!desert && !town) grass.add(...buildUndergrowth(fog, ground, land), ...buildBanks(fog, ground));
   const doors = buildDoors(fog, ground);
   const falling = snowy ? buildFlakes(new THREE.Color(1, 1, 1), 0.75, CALM_FLAKES) : desert ? buildFlakes(new THREE.Color(0.8, 0.6, 0.36), 0.5, 0) : buildRain();
-  group.add(surface, grass, ...buildTrees(fog, ground), ...(town ? [] : [buildRocks(fog, ground, land)]), ...buildFarms(fog, ground, lamps), ...buildRiver(fog, ground), ...(desert ? [] : buildFences(fog, ground, land)), ...(doors ? [doors.mesh] : []), falling);
+  group.add(surface, grass, ...buildTrees(fog, ground), ...(town ? [] : [buildRocks(fog, ground, land)]), ...buildFarms(fog, ground, lamps), ...buildRiver(fog, ground), ...buildSpan(fog, ground), ...(desert ? [] : buildFences(fog, ground, land)), ...(doors ? [doors.mesh] : []), falling);
   return { land, doors, group, surface, grass, falling, ground, scarred: false, toppling: [], sites: new Map(), lamps, chimneys: ground.buildings.filter((b) => b.kind === 'house' && b.look % 3 !== 2 && !desert).map(chimneyTop), built: fog.apply(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 }), { color: 'diffuseColor.rgb *= 0.65 + 0.6 * noise(vField.xz * 6.0 + vField.y * 5.0);' }) };
 }
 
@@ -65,7 +65,7 @@ export function addFinery(landscape: Landscape, fog: FogOfWar) {
     for (const mesh of dressBuildings(fog, ground, ground.spec.snowy ? SNOW_CAPS : undefined)) { mesh.userData.finery = true; group.add(mesh); }
     landscape.dressed = true;
   }
-  if (landscape.lawn || ground.spec.snowy || ground.spec.desert || ground.spec.town) return;
+  if (landscape.lawn || ground.spec.snowy || ground.spec.desert || ground.spec.town || ground.spec.span) return;
   landscape.lawn = buildLawn(fog, ground, surface, GRID.columns, GRID.rows, MAP.halfWidth * 2 + 60, MAP.halfDepth * 2 + 60, landscape.land);
   for (const mesh of landscape.lawn.meshes) { mesh.userData.finery = true; group.add(mesh); }
 }
@@ -193,7 +193,7 @@ const bumps = (pattern: string, strength: number) => `
 
 /** The streets of a town are paved with bricks: in rows, and around the great square in a zigzag. */
 const BRICKS = `
-    vec2 way = vec2(dot(vField.xz, vec2(${ACROSS.x}, ${ACROSS.z})), dot(vField.xz, vec2(${FORWARD.x}, ${FORWARD.z}))), laid = way * 3.0, brick, at; // at: where in its brick this is, two long and one wide
+    vec2 way = vec2(dot(vField.xz, vec2(${ACROSS.x}, ${ACROSS.z})), dot(vField.xz, vec2(${FORWARD.x}, ${FORWARD.z}))), laid = way * 2.0, brick, at; // at: where in its brick this is, two long and one wide
     bool square = abs(way.x) < 17.0 && abs(way.y) < 12.6;
     if (square) {
       laid = vec2(laid.x + laid.y, laid.y - laid.x) * 0.7071;
@@ -205,17 +205,24 @@ const BRICKS = `
       laid.x += mod(floor(laid.y), 2.0);
       brick = vec2(floor(laid.x * 0.5), floor(laid.y)); at = vec2(mod(laid.x, 2.0), fract(laid.y));
     }
-    float near = 1.0 - smoothstep(22.0, 70.0, length(vField - cameraPosition)); // too small to see from far away
-    float seam = (1.0 - smoothstep(0.03, 0.1, min(min(at.x, 2.0 - at.x), min(at.y, 1.0 - at.y)))) * near, tint = mix(0.5, fract(sin(dot(brick, vec2(12.99, 78.23))) * 437.58), 0.35 + 0.65 * near);
-    vec3 bricks = mix(vec3(0.215, 0.12, 0.092), vec3(0.365, 0.225, 0.17), tint);
+    float near = 1.0 - smoothstep(45.0, 130.0, length(vField - cameraPosition)); // too small to see from far away
+    float seam = (1.0 - smoothstep(0.03, 0.11, min(min(at.x, 2.0 - at.x), min(at.y, 1.0 - at.y)))) * near, tint = mix(0.5, fract(sin(dot(brick, vec2(12.99, 78.23))) * 437.58), 0.35 + 0.65 * near);
+    vec3 bricks = mix(vec3(0.19, 0.1, 0.078), vec3(0.38, 0.235, 0.175), tint);
     dirt = mix(bricks, vec3(0.17, 0.15, 0.13), seam * 0.8) * (0.85 + 0.2 * worn);`;
+/** The roadway of the great bridge: big worn slabs of stone. */
+const SLABS = `
+    vec2 laid = vec2(dot(vField.xz, vec2(${ACROSS.x}, ${ACROSS.z})) / 1.5, dot(vField.xz, vec2(${FORWARD.x}, ${FORWARD.z})) / 0.95);
+    laid.x += mod(floor(laid.y), 2.0) * 0.5;
+    vec2 at = fract(laid), off = min(at, 1.0 - at) * vec2(1.5, 0.95);
+    float near = 1.0 - smoothstep(30.0, 90.0, length(vField - cameraPosition)), tint = mix(0.5, fract(sin(dot(floor(laid), vec2(12.99, 78.23))) * 437.58), 0.4 + 0.6 * near);
+    dirt = mix(vec3(0.25, 0.238, 0.215), vec3(0.355, 0.338, 0.3), tint) * (0.8 + 0.3 * worn) * (1.0 - 0.6 * near * (1.0 - smoothstep(0.02, 0.06, min(off.x, off.y))));`;
 /** Roads with worn edges and wheel ruts, and fields in rows. `vCover` holds how much of each there is, then which way the rows run. A wheat field counts below zero. */
-const coverColor = (snowy: boolean, desert = false, paved = false) => `
+const coverColor = (snowy: boolean, desert = false, paving = '') => `
   {
     float worn = noise(vField.xz * 1.6) * 0.6 + noise(vField.xz * 5.0) * 0.4;
     float road = smoothstep(0.4, 0.62, vCover.x + (worn - 0.5) * 0.5);
     vec3 dirt = ${snowy ? 'vec3(0.36, 0.33, 0.31)' : desert ? 'vec3(0.5, 0.33, 0.16)' : 'vec3(0.27, 0.2, 0.125)'} * (0.72 + 0.55 * worn);
-    ${paved ? BRICKS : ''}
+    ${paving}
     diffuseColor.rgb = mix(diffuseColor.rgb, dirt, road * ${snowy ? '0.62' : desert ? '0.6' : '0.85'});
     float field = smoothstep(0.35, 0.6, abs(vCover.y) + (worn - 0.5) * 0.35);
     if (field > 0.0) {
@@ -324,7 +331,7 @@ function buildSurface(fog: FogOfWar, ground: Ground, land: Land): THREE.Mesh {
       float much = close * 0.55 * smoothstep(0.35, 0.65, noise(r * 0.12 + 5.0)) * (1.0 - smoothstep(0.2, 0.6, vCover.x));
       normal = normalize(normal - (viewMatrix * vec4(RIPPLE(r + e.xy) - RIPPLE(r - e.xy), 0.0, RIPPLE(r + e.yx) - RIPPLE(r - e.yx), 0.0)).xyz * much); } }`,
   } : {
-    declare: 'attribute vec4 cover; varying vec4 vCover;', vertex: 'vCover = cover;', declareFragment: 'varying vec4 vCover;', color: grassy + coverColor(false, false, !!ground.spec.town), relief: bumps('noise(p * 1.1) * 0.6 + noise(p * 3.7) * 0.4', 0.85) + PUDDLES,
+    declare: 'attribute vec4 cover; varying vec4 vCover;', vertex: 'vCover = cover;', declareFragment: 'varying vec4 vCover;', color: grassy + coverColor(false, false, ground.spec.town ? BRICKS : ground.spec.span ? SLABS : ''), relief: bumps('noise(p * 1.1) * 0.6 + noise(p * 3.7) * 0.4', 0.85) + PUDDLES,
   });
   const mesh = new THREE.Mesh(geometry, material);
   mesh.receiveShadow = true;
@@ -916,7 +923,7 @@ function buildFarms(fog: FogOfWar, ground: Ground, lamps: boolean): THREE.Mesh[]
   parts.push(...buildYards(ground));
   const random = randomFrom(31);
   let first = parts.reduce((sum, part) => sum + part.attributes.position.count, 0);
-  for (const { from, to, earth, rampart } of ground.walls) {
+  for (const { from, to, earth, rampart, parapet } of ground.walls) {
     if (rampart) { // big square blocks around a core of rubble, with battlements on top
       const length = distance(from, to), turn = Math.atan2(-(to.z - from.z), to.x - from.x), pieces = Math.round(length / 1.25), size = length / pieces, sin = Math.sin(turn), cos = Math.cos(turn), sideOut = ground.isInCity({ x: (from.x + to.x) / 2 + sin * 2, z: (from.z + to.z) / 2 + cos * 2 }) ? -1 : 1;
       const add = (part: THREE.BufferGeometry, x: number, z: number, up: number) => { parts.push(part.rotateY(turn).translate(x, groundHeight(from.x + sin * sideOut * 2, from.z + cos * sideOut * 2), z)); stones.push({ x, z, first, count: part.attributes.position.count, up }); first += part.attributes.position.count; };
@@ -925,6 +932,14 @@ function buildFarms(fog: FogOfWar, ground: Ground, lamps: boolean): THREE.Mesh[]
         add(paint(new THREE.BoxGeometry(size * 0.985, high * 0.98, RAMPART.half * 2 - row * 0.07 + random() * 0.08).translate(0, y, 0), new THREE.Color(0x9b9382).multiplyScalar(0.8 + random() * 0.34).getHex()), x, z, y);
       }
       for (let i = 0; i < pieces; i++) if (i % 2 === 0) { const t = (i + 0.5) / pieces; add(box([0, RAMPART.high + 0.28, sideOut * (RAMPART.half - 0.28)], [size * 0.92, 0.62, 0.5], new THREE.Color(0x9b9382).multiplyScalar(0.8 + random() * 0.3).getHex()), from.x + (to.x - from.x) * t, from.z + (to.z - from.z) * t, RAMPART.high); }
+      continue;
+    }
+    if (parapet) { // smooth blocks with a broad coping
+      const length = distance(from, to), turn = Math.atan2(-(to.z - from.z), to.x - from.x), pieces = Math.max(1, Math.round(length / 1.1)), size = length / pieces;
+      for (let i = 0; i < pieces; i++) for (const [up, high, deep, wide] of [[0.14, 0.2, 0.62, 1], [0.34, 0.5, 0.42, 0.97], [0.84, 0.2, 0.64, 0.99]]) {
+        const t = (i + 0.5) / pieces, x = from.x + (to.x - from.x) * t, z = from.z + (to.z - from.z) * t, part = box([0, up + high / 2, 0], [size * wide, high, deep], new THREE.Color(0xa89e8a).multiplyScalar(0.84 + random() * 0.24).getHex()).rotateY(turn).translate(x, 0, z);
+        parts.push(part); stones.push({ x, z, first, count: part.attributes.position.count }); first += part.attributes.position.count;
+      }
       continue;
     }
     if (earth) { // a bank of heaped earth, bare on top and steep
@@ -965,6 +980,32 @@ function buildFarms(fog: FogOfWar, ground: Ground, lamps: boolean): THREE.Mesh[]
 
 /** Which way the river runs. */
 const DOWNSTREAM = `vec2(${ACROSS.x}, ${ACROSS.z})`;
+/** Dark water with long streaks drawn out by the current. `bank` in the shape is -1 on one bank and 1 on the other. */
+function flowing(fog: FogOfWar, surface: THREE.BufferGeometry): THREE.Mesh {
+  const water = new THREE.Mesh(surface, fog.apply(new THREE.MeshStandardMaterial({ color: 0x2c474b, roughness: 0.16, side: THREE.DoubleSide }), {
+    declare: 'attribute float bank; varying float vBank;', vertex: 'vBank = bank;', declareFragment: 'varying float vBank; uniform float windTime;', mirror: true,
+    // Brown and shallow at the edges, dark in the middle, with long streaks drawn out by the current and a little foam along the banks.
+    color: `
+      float edge = smoothstep(0.35, 0.76, abs(vBank)), down = dot(vField.xz, ${DOWNSTREAM}), over = dot(vField.xz, vec2(${FORWARD.x}, ${FORWARD.z}));
+      float current = windTime * (0.95 - 0.55 * edge), streak = noise(vec2((down - current) * 0.28, over * 1.5)) * 0.6 + noise(vec2((down - current) * 0.9, over * 3.6)) * 0.4;
+      diffuseColor.rgb = mix(diffuseColor.rgb * (0.5 + 0.95 * streak), vec3(0.16, 0.135, 0.085) * (0.7 + 0.6 * streak), edge * 0.75);
+      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.62, 0.66, 0.64), smoothstep(0.66, 0.84, streak + 0.12 * edge) * (0.04 + 0.2 * edge));`,
+    relief: bumps(`noise((p - ${DOWNSTREAM} * windTime * 0.8) * 1.3) * 0.6 + noise((p - ${DOWNSTREAM} * windTime * 1.3) * 3.1) * 0.4`, 0.4),
+  }));
+  water.receiveShadow = true;
+  return water;
+}
+/** The great bridge below and beside its roadway, its lamps, and the water around it. */
+function buildSpan(fog: FogOfWar, ground: Ground): THREE.Mesh[] {
+  const { span } = ground.spec;
+  if (!span) return [];
+  const surface = new THREE.PlaneGeometry(900, 900).rotateX(-Math.PI / 2).translate(0, SPAN.water, 0);
+  surface.setAttribute('bank', new THREE.Float32BufferAttribute(new Float32Array(surface.attributes.position.count), 1));
+  const turn = Math.atan2(-ACROSS.z, ACROSS.x), { stones, glass } = greatBridge(span, randomFrom(53));
+  const bridge = new THREE.Mesh(merge(stones).rotateY(turn), fog.apply(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9 }), { color: 'diffuseColor.rgb *= 0.68 + 0.5 * noise(vField.xz * 2.3 + vField.y * 3.0) + 0.12 * noise(vField.zx * 11.0 + vField.y * 9.0);' }));
+  bridge.castShadow = bridge.receiveShadow = true;
+  return [flowing(fog, surface), bridge, new THREE.Mesh(merge(glass).rotateY(turn), fog.apply(new THREE.MeshStandardMaterial({ vertexColors: true, emissive: 0xffa040, emissiveIntensity: 0.9 }), {}))];
+}
 /** Dark, rippled water that flows, and stone bridges over it. */
 function buildRiver(fog: FogOfWar, ground: Ground): THREE.Mesh[] {
   const { reaches } = ground;
@@ -983,17 +1024,7 @@ function buildRiver(fog: FogOfWar, ground: Ground): THREE.Mesh[] {
   surface.setAttribute('normal', new THREE.Float32BufferAttribute(corners.map((_, i) => (i % 3 === 1 ? 1 : 0)), 3));
   surface.setAttribute('bank', new THREE.Float32BufferAttribute(banks, 1)); // -1 on one bank and 1 on the other
   surface.setIndex(faces);
-  const water = new THREE.Mesh(surface, fog.apply(new THREE.MeshStandardMaterial({ color: 0x2c474b, roughness: 0.16, side: THREE.DoubleSide }), {
-    declare: 'attribute float bank; varying float vBank;', vertex: 'vBank = bank;', declareFragment: 'varying float vBank; uniform float windTime;', mirror: true,
-    // Brown and shallow at the edges, dark in the middle, with long streaks drawn out by the current and a little foam along the banks.
-    color: `
-      float edge = smoothstep(0.35, 0.76, abs(vBank)), down = dot(vField.xz, ${DOWNSTREAM}), over = dot(vField.xz, vec2(${FORWARD.x}, ${FORWARD.z}));
-      float current = windTime * (0.95 - 0.55 * edge), streak = noise(vec2((down - current) * 0.28, over * 1.5)) * 0.6 + noise(vec2((down - current) * 0.9, over * 3.6)) * 0.4;
-      diffuseColor.rgb = mix(diffuseColor.rgb * (0.5 + 0.95 * streak), vec3(0.16, 0.135, 0.085) * (0.7 + 0.6 * streak), edge * 0.75);
-      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.62, 0.66, 0.64), smoothstep(0.66, 0.84, streak + 0.12 * edge) * (0.04 + 0.2 * edge));`,
-    relief: bumps(`noise((p - ${DOWNSTREAM} * windTime * 0.8) * 1.3) * 0.6 + noise((p - ${DOWNSTREAM} * windTime * 1.3) * 3.1) * 0.4`, 0.4),
-  }));
-  water.receiveShadow = true;
+  const water = flowing(fog, surface);
 
   const stones: THREE.BufferGeometry[] = [];
   const random = randomFrom(17);

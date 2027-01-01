@@ -30,7 +30,7 @@ To play with a friend anywhere, one player creates a party in the lobby and the 
 | Line, column, square, skirmish | L, C, Z, K |
 | Call in your reinforcements, once | H |
 | Find yourself | Space |
-| Sappers: build an earth wall or a bridge | Build (O), pick one, click where it goes. Drag to turn a wall |
+| Sappers: build an earth wall or a bridge | Build (O), pick one, click where it goes. R turns a wall, or drag |
 | Sappers: bridge a river, break a wall, chop a tree | Right-click it |
 | Stop | X |
 | Sound on or off | M |
@@ -44,7 +44,7 @@ To play with a friend anywhere, one player creates a party in the lobby and the 
 - **Marshes:** slow for everyone, above all horses and guns.
 - **Farms:** nobody can walk through a house, a barn or a stone wall, so the way in is by the four gates. Buildings stop bullets, and men close behind a wall are much harder to hit.
 - **Fences:** only horses can cross them. Everyone on foot, and every cannon, has to use the gate or go around.
-- **Houses:** men go in by the front door one after another, and shoot from the windows on their own, one man at each. A few cannonballs drive them out, and sappers break in quickly.
+- **Houses:** nobody can enter the three-floor houses of the city. Into the others, men go by the front door one after another, and shoot from the windows on their own, one man at each. A few cannonballs drive them out, and sappers break in quickly.
 - **Sappers:** each legion has timber to build four times, earth walls or bridges. Every tree they chop gives them timber for one more, up to four.
 - **Cavalry:** horsemen charge in a curve and come in from the side, unless they start close or something is in the way.
 - **Letters:** generals offer a truce or surrender by letter. Click a folded one to break its seal.

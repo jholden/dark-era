@@ -38,6 +38,8 @@ const FARMYARDS = [
 /** The river's size, and how long the gaps for its bridges are. */
 /** An earth wall that sappers throw up: how long it is, in how many parts, and how far in front of it they dig the ditch. */
 export const BANK = { long: 10, parts: 5, ditch: 1.8 };
+/** The great bridge: how wide the walks along its sides are and how high, and how deep the water around it lies and the ground below. */
+export const SPAN = { walk: 3.3, kerb: 0.14, water: -5.5, bed: -11 };
 export const RIVER = { half: 3.6, bridge: 5.6, timber: 3.6, water: -0.42 }; // `timber` is how wide a bridge that sappers build is
 const RIVER_END = 92, DEEP = 2.1, TIMBER_DECK = 0.35;
 /** How high a stone bridge rises above the plain, this far from the middle of the river. */
@@ -144,6 +146,7 @@ export class Ground {
       const keys = new Set([-1, 0, 1].flatMap((dx) => [-1, 0, 1].map((dz) => cellKey(tree.x + dx, tree.z + dz))));
       for (const key of keys) this.trunks.set(key, [...(this.trunks.get(key) ?? []), tree]);
     }
+    this.props.push(...(spec.props ?? []));
     if (!spec.desert) { this.furnish(); this.fences.push(...new Land(this).fences()); }
     this.gatherBlocks();
   }
@@ -199,7 +202,7 @@ export class Ground {
     const d = distance(from, p) || 1, on = (way: number): Point => ({ x: p.x + ((p.x - from.x) / d) * way, z: p.z + ((p.z - from.z) / d) * way });
     let breach: Point | null = null;
     for (let way = -4; way <= 2 && !breach; way += 0.4) if (this.toWall(on(way)) < 0.35 && !(this.spec.siege && this.toRampart(on(way)) < 0.5)) breach = on(way);
-    const soft = this.iceDepth(p) > 1.05 && this.toRiver(p) > RIVER.half + 2 && this.toBuilding(p) > 1 && !this.trees.some((t) => distance(t, p) < 2);
+    const soft = !this.spec.span && this.iceDepth(p) > 1.05 && this.toRiver(p) > RIVER.half + 2 && this.toBuilding(p) > 1 && !this.trees.some((t) => distance(t, p) < 2);
     if (!soft && !breach) return null;
     return { ...p, radius: 1.7 + size * 0.7, depth: soft ? 0.42 + size * 0.2 : 0, breach };
   }
@@ -247,7 +250,7 @@ export class Ground {
     this.gatherBlocks();
     if (city) this.openWays(ends);
   }
-  private gatherBlocks() { this.blocks.splice(0, Infinity, ...(this.spec.rows ?? this.buildings), ...this.wallBlocks(), ...this.cliffs(), ...this.deepWater(), ...this.obstacles(), ...this.fences.map(({ from, to }) => ({ ...blockAlong(from, to, FENCE_HALF), low: true }))); }
+  private gatherBlocks() { this.blocks.splice(0, Infinity, ...(this.spec.rows ?? this.buildings), ...this.wallBlocks(), ...this.cliffs(), ...this.deepWater(), ...this.besideSpan(), ...this.obstacles(), ...this.fences.map(({ from, to }) => ({ ...blockAlong(from, to, FENCE_HALF), low: true }))); }
   /** After the ground has changed so much that the old ways may no longer lead anywhere. They are worked out again when someone needs them. */
   private chartAgain() { this.gatherBlocks(); this.corners = new Map(); }
   private wallBlocks(): Block[] { return this.walls.map(({ from, to, rampart }) => blockAlong(from, to, rampart ? RAMPART.half : WALL_HALF_THICKNESS)); }
@@ -425,6 +428,19 @@ export class Ground {
     deep(s, RIVER_END);
   }
   private deepWater(): Block[] { return this.reaches.filter((reach) => reach.kind === 'deep').map(({ from, to }) => blockAlong(from, to, RIVER.half)); }
+  /** The water on both sides of the great bridge. */
+  private besideSpan(): Block[] {
+    const { span } = this.spec;
+    if (!span) return [];
+    const OUT = 120, END = 180, turn = Math.atan2(-ACROSS.z, ACROSS.x), water = (half: number, from: number, to: number) => [-1, 1].map((side): Block => { const a = (side * (half + OUT)) / 2, f = (from + to) / 2; return { x: ACROSS.x * a + FORWARD.x * f, z: ACROSS.z * a + FORWARD.z * f, halfWidth: (OUT - half) / 2, halfDepth: (to - from) / 2, turn }; });
+    const { half, wider, middle } = span, wall = 0.7; // from the inside of the wall, so nobody gets behind it
+    return [...water(half - wall, middle - wall, END), ...water(wider - wall, wall - middle, middle - wall), ...water(half - wall, -END, wall - middle)];
+  }
+  /** How far `p` is beyond the edge of the great bridge, below 0 on it. */
+  overWater({ x, z }: Point): number {
+    const { span } = this.spec;
+    return span ? Math.abs(x * ACROSS.x + z * ACROSS.z) - (Math.abs(x * FORWARD.x + z * FORWARD.z) < span.middle ? span.wider : span.half) : -Infinity;
+  }
   /** How far `p` is from the middle of the river. */
   toRiver(p: Point): number { return this.reaches.reduce((best, reach) => Math.min(best, distanceToLine(p, reach.from, reach.to)), Infinity); }
   /** Ground that slows men down. */
@@ -489,13 +505,14 @@ export class Ground {
     return this.buildings.some((b) => this.crosses(b, from, to, 0) && !(b.kind === 'tower' && (this.isOnWall(from) || this.isOnWall(to))) && this.toBlock(b, from) > 0 && this.toBlock(b, to) > 0) || (this.isWalledOff(from, to) && !this.isOnWall(from) && !this.isOnWall(to));
   }
   /** The nearest spot to `p` outside every building and wall, and out of deep water. A rider `jumps` fences, so they don't count for him. */
-  outside(p: Point, room: number, jumps = false): Point {
+  outside(p: Point, room: number, jumps = false, again = !!this.spec.span): Point {
     for (const b of this.blocks) {
       if (jumps && b.low) continue;
       const [across, along] = this.within(b, p), w = b.halfWidth + room, d = b.halfDepth + room;
       if (Math.abs(across) >= w || Math.abs(along) >= d) continue;
       const sideways = w - Math.abs(across) < d - Math.abs(along);
-      return this.outOf(b, sideways ? (across < 0 ? -w : w) : across, sideways ? along : along < 0 ? -d : d);
+      const out = this.outOf(b, sideways ? (across < 0 ? -w : w) : across, sideways ? along : along < 0 ? -d : d);
+      return again ? this.outside(out, room, jumps, false) : out; // in a corner of the great bridge the way out of one block leads into the next
     }
     return p;
   }
@@ -596,7 +613,7 @@ export class Ground {
   private canRaise(from: Point, to: Point): boolean {
     return [0, 0.25, 0.5, 0.75, 1].every((t) => {
       const p = { x: from.x + (to.x - from.x) * t, z: from.z + (to.z - from.z) * t };
-      return Math.abs(p.x) < MAP.halfWidth - 1 && Math.abs(p.z) < MAP.halfDepth - 1 && this.toBuilding(p) > 1.3 && this.toWall(p) > 0.75 && this.toRiver(p) > RIVER.half + 1 && this.iceDepth(p) > 1.05 && !this.trees.some((tree) => distance(tree, p) < 1);
+      return Math.abs(p.x) < MAP.halfWidth - 1 && Math.abs(p.z) < MAP.halfDepth - 1 && this.toBuilding(p) > 1.3 && this.toWall(p) > 0.75 && this.overWater(p) < -1 && this.toRiver(p) > RIVER.half + 1 && this.iceDepth(p) > 1.05 && !this.trees.some((tree) => distance(tree, p) < 1);
     });
   }
   /** Where sappers would bridge the deep water at `p`: the stretch of river, and the place to work from on the bank where the `men` are. */
@@ -702,6 +719,7 @@ export class Ground {
       const away = distanceToLine(p, bridge.from, bridge.to);
       return bridge.timber ? TIMBER_DECK * (1 - smooth((away - RIVER.half) / 1.6)) : away > RIVER.half ? Math.max(archAt(away), this.bed(x, z)) : archAt(away);
     }
+    if (this.spec.span) { const over = this.overWater(p); return over > 0.7 ? SPAN.bed : over > -SPAN.walk ? SPAN.kerb : 0; }
     return this.bed(x, z);
   }
   /** Height of the ground itself, with whatever craters are in it. */
@@ -711,6 +729,7 @@ export class Ground {
     const rolling = Math.sin(x * 0.07 + 1) * Math.cos(z * 0.09) * 1.15 + Math.sin(x * 0.045 - z * 0.06 + 2) * 1.05 + Math.sin(x * 0.17 + z * 0.13) * 0.22
       + Math.sin(x * 0.31 + Math.sin(z * 0.19) * 1.6) * Math.sin(z * 0.27 + Math.sin(x * 0.13) * 1.8) * 0.3 + Math.sin(x * 0.74 + z * 0.35) * Math.sin(z * 0.66 - x * 0.28 + 1) * 0.09;
     const p = { x, z }, rise = this.rise(p);
+    if (this.spec.span) return this.overWater(p) > -2 ? SPAN.bed : 0; // the edge itself is under the walks
     if (this.spec.ice) return rise + smooth((this.iceDepth(p) - 0.98) / 0.35) * (1.3 + rolling * this.spec.relief);
     if (!this.reaches.length) return rise + rolling * this.spec.relief;
     // The land flattens out toward the river, which has cut a bed into it.
