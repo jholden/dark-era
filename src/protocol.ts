@@ -50,7 +50,7 @@ export interface BattleView {
   storm: number; // how hard it rains or snows, from 0 to 1
   health: number; // your general's, from 0 to 1
   morale: number; // your army's, from 0 to 1
-  works: { bridge: boolean; from: { x: number; z: number }; to: { x: number; z: number }; ditch: { x: number; z: number }; done: number }[]; // what sappers are building
+  works: { bridge: boolean; stakes: boolean; from: { x: number; z: number }; to: { x: number; z: number }; ditch: { x: number; z: number }; done: number }[]; // what sappers are building
   doors: [house: number, open: number][]; // those that aren't shut, from 0 to 1
   legions: [id: number, morale: number, works: number][]; // your own, morale from 0 to 100, and how much more they can build
   reserves: number; // legions you can still call in
@@ -75,6 +75,7 @@ export type ClientMessage =
   | { type: 'loaded' } // everything the battle needs, so it may begin
   | { type: 'surrender' }
   | { type: 'command'; ids: number[]; command: Command }
+  | { type: 'replay' } // asks for the whole battle, once it is over
   | { type: 'rematch' };
 
 export type ServerMessage =
@@ -84,6 +85,7 @@ export type ServerMessage =
   }
   | { type: 'start'; side: Side; seat: number; armies: Muster[]; map: MapId; mapSeed: number; night: boolean }
   | { type: 'state'; view: BattleView }
+  | { type: 'replay'; part: string; last: boolean } // see `Recording`
   | { type: 'error'; message: string; fatal: boolean };
 
 export function poseOf(s: Soldier): Pose {

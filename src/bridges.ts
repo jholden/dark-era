@@ -123,6 +123,23 @@ function gabion(filling: number, random: () => number): THREE.BufferGeometry[] {
 
 /** The colors of a bank: its top, its foot, the lumps that fell off it and what is in the baskets. */
 const HEAPS = { earth: [0x66502f, 0x5b4729, 0x6b5434, 0x5b4730], sand: [0xc9a468, 0xba9459, 0xc39d64, 0xb48e55], snow: [0xdde6f0, 0xc9d5e4, 0xe4ebf3, 0xd3deea] };
+/** One stretch of sharpened stakes, driven into the ground so that they lean toward the enemy, with a log behind them to hold them up. Each has its own place, like the pieces of a bank. */
+export function stakeRow({ from, to }: Wall, ahead: Point, high: (x: number, z: number) => number, random: () => number): { part: THREE.BufferGeometry; x: number; z: number }[] {
+  const long = distance(from, to), dx = (to.x - from.x) / long, dz = (to.z - from.z) / long, front = (ahead.x - from.x) * -dz + (ahead.z - from.z) * dx > 0 ? 1 : -1, pieces: { part: THREE.BufferGeometry; x: number; z: number }[] = [];
+  /** A point so far along the row, toward the enemy and up. */
+  const at = (along: number, out: number, up: number): V3 => { const x = from.x + dx * along - dz * front * out, z = from.z + dz * along + dx * front * out; return [x, high(x, z) + up, z]; };
+  const plant = (along: number, points: V3[], radii: number[], color: number) => { const [x, , z] = at(along, 0, 0); pieces.push({ part: limb(points, radii, color, { sides: 7, rings: 7 }), x, z }); };
+  const count = Math.round(long / 0.36);
+  for (let i = 0; i < count; i++) {
+    const along = ((i + 0.5) / count) * long + (random() - 0.5) * 0.08, tip = 1.18 + random() * 0.24, out = 0.52 + random() * 0.14, sway = (random() - 0.5) * 0.16, bark = shaded(0x6b5136, random, 0.35);
+    const foot = at(along - sway, -0.5, -0.35), point = at(along + sway, out, tip), on = (t: number): V3 => [0, 1, 2].map((k) => foot[k] + (point[k] - foot[k]) * t) as V3;
+    plant(along, [foot, on(0.43), on(0.86)], [0.06, 0.056, 0.05], bark);
+    plant(along, [on(0.85), point], [0.052, 0.003], shaded(0xb8966a, random, 0.2)); // the fresh cut
+  }
+  plant(long / 2, [at(-0.12, -0.13, 0.33), at(long / 2, -0.1, 0.36), at(long + 0.12, -0.13, 0.33)], [0.07, 0.075, 0.066], shaded(0x5f4830, random, 0.2));
+  for (const along of [0.3, long - 0.3]) plant(along, [at(along, 0.28, -0.2), at(along, 0, 0.27), at(along, -0.2, 0.6)], [0.05, 0.048, 0.04], shaded(0x6b5136, random, 0.3)); // props
+  return pieces;
+}
 /** One stretch of a bank that sappers dig, seen from behind: earth, sand or snow heaped up toward the enemy, a row of baskets or blocks of packed snow to hold it, a bundle of brushwood on top, and stakes pointing out over the ditch. Each piece has its own place, so that a cannonball can scatter it. */
 export function fieldwork({ from, to }: Wall, ditch: Point, stuff: keyof typeof HEAPS, high: (x: number, z: number) => number, random: () => number): { part: THREE.BufferGeometry; x: number; z: number }[] {
   const long = distance(from, to), dx = (to.x - from.x) / long, dz = (to.z - from.z) / long, front = (ditch.x - from.x) * -dz + (ditch.z - from.z) * dx > 0 ? 1 : -1, turn = Math.atan2(-dz, dx), pieces: { part: THREE.BufferGeometry; x: number; z: number }[] = [];

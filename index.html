@@ -121,7 +121,16 @@
     <p id="tally"></p>
     <p id="bravest"></p>
     <details id="fallen" hidden><summary></summary><ul></ul></details>
+    <button id="watch">Watch the battle again</button>
     <button id="rematch">Back to the lobby</button>
+  </section>
+  <section id="replay" hidden>
+    <button id="replay-play" type="button">Pause</button>
+    <div id="replay-speeds" role="group" aria-label="Speed"></div>
+    <progress id="replay-progress" value="0"></progress>
+    <span id="replay-clock"></span>
+    <button id="replay-done" type="button">Done</button>
+    <small>WASD to move, Q and E to turn, wheel to zoom, Space to pause</small>
   </section>
   <section id="gallery" hidden>
     <canvas id="room"></canvas>

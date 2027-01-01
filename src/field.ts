@@ -91,6 +91,8 @@ export class Field {
   private zoomGoal = 30;
   private nextHearth = 0;
   private wasOver = new THREE.Vector3(); // the middle of the view a frame ago
+  spectating = false; // he watches a battle again, and sees both armies
+  tempo = 1; // how fast time goes
   private lookout: Side | 'everywhere' | null = null; // whose view the fog should show, if it needs redoing
 
   constructor(canvas: HTMLCanvasElement, map: MapId) {
@@ -355,6 +357,8 @@ export class Field {
 
   clear() {
     this.finale = null;
+    this.spectating = false;
+    this.tempo = 1;
     this.struck = [];
     this.action = [];
     this.sketch = { score: 0, at: 0, canvas: null };
@@ -384,9 +388,9 @@ export class Field {
     turnWind(view.wind);
     this.fog.clarity = clarity(stormKind(this.ground.spec), view.storm, this.night ? 'dark' : undefined);
     this.fog.torchClarity = clarity(stormKind(this.ground.spec), view.storm, this.night ? 'torch' : undefined);
-    this.lookout = view.winner ? 'everywhere' : side;
+    this.lookout = view.winner || this.spectating ? 'everywhere' : side;
 
-    if (!view.winner) this.watch(view);
+    if (!view.winner && !this.spectating) this.watch(view);
     showWorks(this.landscape, view.works);
     this.openDoors = view.doors;
     const marks = new Set(view.marks);
@@ -461,7 +465,7 @@ export class Field {
   render(dt: number, time: number, selected: Set<number>, pan: Point, spin = 0) {
     this.keepSmooth(dt);
     dt = Math.min(dt, 0.1);
-    const pace = dt * (this.scenic ? SLOW_MOTION : 1);
+    const pace = dt * (this.scenic ? SLOW_MOTION : this.tempo);
     this.clock += pace;
     this.landBlows(pace);
     blow(this.clock, pace);
@@ -676,7 +680,7 @@ export class Field {
     return house === null ? null : this.ground.buildings[house];
   }
   /** The low wall under the pointer, or the city wall. */
-  wallAt(screenX: number, screenY: number): (Point & { rampart: boolean }) | null {
+  wallAt(screenX: number, screenY: number): (Point & { rampart: boolean; stakes: boolean }) | null {
     const wallNear = (rampart: boolean) => (p: Point) => { const wall = this.ground.nearestWall(p, WALL_CLICK); return wall?.rampart === rampart ? wall : null; };
     return this.under(screenX, screenY, 1, wallNear(false)) ?? this.under(screenX, screenY, 4, wallNear(true));
   }

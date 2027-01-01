@@ -11,7 +11,7 @@ export interface Block extends Point { halfWidth: number; halfDepth: number; tur
 /** Shots can't pass through a building either. `look` picks its colors and shape, which don't matter in a fight. */
 export interface Building extends Block { kind: 'house' | 'barn' | 'church' | 'mill' | 'tower' | 'pyramid'; look: number; storeys?: number; blind?: (2 | 3)[] } // `blind` are its walls without windows, because another house stands against them
 /** A dry stone wall, or a bank of earth thrown up by soldiers. Both give cover, and cannonballs break both. A rampart is a city wall: too high to shoot or see over, except from the bank behind it, and it takes several hits to breach. */
-export interface Wall { from: Point; to: Point; earth?: boolean; rampart?: boolean; parapet?: boolean } // a parapet is made of smooth blocks
+export interface Wall { from: Point; to: Point; earth?: boolean; rampart?: boolean; parapet?: boolean; stakes?: boolean } // a parapet is made of smooth blocks, and `stakes` only keep men and horses out: they give no cover
 /** A map where one side has a stronghold to defend, with a `gate` into it. Each side has a place of its own to start from. */
 export interface Uneven { defender: 'west' | 'east'; gate: Point; starts: Record<'west' | 'east', { at: Point; heading: number }>; plan?: Plan }
 /** What a computer does on an uneven map: the `holder` waits at his posts for so many seconds, and the other side comes by these ways, some legions on each. Guns of both sides have posts. */

@@ -30,7 +30,7 @@ To play with a friend anywhere, one player creates a party in the lobby and the 
 | Line, column, square, skirmish | L, C, Z, K |
 | Call in your reinforcements, once | H |
 | Find yourself | Space |
-| Sappers: build an earth wall or a bridge | Build (O), pick one, click where it goes. R turns a wall, or drag |
+| Sappers: build an earth wall, stakes or a bridge | Build (O), pick one, click where it goes. R turns a wall, or drag |
 | Sappers: bridge a river, break a wall, chop a tree | Right-click it |
 | Stop | X |
 | Sound on or off | M |
@@ -46,7 +46,9 @@ To play with a friend anywhere, one player creates a party in the lobby and the 
 - **Fences:** only horses can cross them. Everyone on foot, and every cannon, has to use the gate or go around.
 - **Houses:** nobody can enter the three-floor houses of the city. Into the others, men go by the front door one after another, and shoot from the windows on their own, one man at each. A few cannonballs drive them out, and sappers break in quickly.
 - **Sappers:** each legion has timber to build four times, earth walls or bridges. Every tree they chop gives them timber for one more, up to four.
+- **Stakes:** nobody gets through them, on foot or on horseback, but they don't stop bullets. Cannonballs smash them, and sappers can take them down.
 - **Cavalry:** horsemen charge in a curve and come in from the side, unless they start close or something is in the way.
+- **Replay:** when a battle is over, watch it again from any side, with both armies in sight.
 - **Letters:** generals offer a truce or surrender by letter. Click a folded one to break its seal.
 - **Canister:** cannon fire a spread of small shot at anyone who comes close.
 

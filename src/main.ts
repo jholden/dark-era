@@ -23,6 +23,7 @@ import {
 import { chartPicture } from './chart';
 import { Letter, type Writer } from './letter';
 import { LegionCards, WarMap } from './panels';
+import { Replay } from './replay';
 import { joinParty, openParty, readCode, type Line } from './party';
 import { readSaved, save } from './saved';
 import { FIRST_MAP, TitleShow } from './title';
@@ -88,7 +89,7 @@ const groups = new Map<string, number[]>(); // Ctrl+number selections
 let nameOf = namesFor(0);
 const army = new Map<number, Recruit>(), kills = new Map<number, number>(), fallen: Recruit[] = [];
 let leaving = false, lobbyWaits = false; // on your way out of a finished battle, and whether the lobby is open again already
-let battleMap: MapId = 'forest', battleSeed = 0;
+let battleMap: MapId = 'forest', battleSeed = 0, battleNight = false;
 let fatalError = false;
 let justStarted = false;
 
@@ -103,6 +104,7 @@ function receive(text: string) {
     leaving = lobbyWaits = false;
     battleMap = message.map;
     battleSeed = message.mapSeed;
+    battleNight = message.night;
     side = message.side;
     seat = message.seat;
     armies = message.armies;
@@ -151,7 +153,8 @@ function receive(text: string) {
     warMap.addMarks(battle.marks);
     legionCards.show(field.living().filter((f) => field.obeys(f.recruit)), selected, new Map(battle.legions.map(([id, morale]) => [id, morale])), (f) => portraits(f.nation)[f.recruit.type as SlotType], KINDS);
     showSelection();
-  } else {
+  } else if (message.type === 'replay') replay?.add(message.part, message.last);
+  else {
     $('status').textContent = message.message;
     fatalError ||= message.fatal;
   }
@@ -391,7 +394,55 @@ $('join').onsubmit = (event) => {
   else $('status').textContent = 'That is not a Dark Era invite.';
 };
 $('ready').onclick = () => send(ready ? { type: 'unready' } : { type: 'ready', nation, loadout, reserves });
-$('rematch').onclick = () => (field.bestMoment && $('result').classList.contains('won') ? showGallery(field.bestMoment) : backToLobby());
+let painted: HTMLCanvasElement | null = null; // the best moment, kept while he watches the battle again
+$('rematch').onclick = () => { const moment = painted ?? field.bestMoment; if (moment && $('result').classList.contains('won')) showGallery(moment); else backToLobby(); };
+
+// --- The battle again
+let replay: Replay | null = null;
+const SPEEDS = [1, 2, 4, 8];
+const speedButtons = SPEEDS.map((speed) => {
+  const button = Object.assign(document.createElement('button'), { type: 'button', textContent: `${speed}×`, title: speed === 1 ? 'As fast as it was' : `${speed} times as fast` });
+  button.onclick = () => { if (replay) replay.speed = speed; button.blur(); showReplay(); };
+  return { speed, button };
+});
+$('replay-speeds').append(...speedButtons.map(({ button }) => button));
+/** Puts the battlefield back as it was before the first shot. */
+function setTheScene() {
+  field.clear();
+  field.setMap(battleMap, battleSeed, battleNight);
+  field.spectating = true;
+  opening = true;
+}
+let opening = false; // it begins with your general, as the battle did
+$('watch').onclick = () => {
+  painted ??= field.bestMoment;
+  $('result').hidden = true;
+  $('replay').hidden = false;
+  if (replay) replay.restart(); else { replay = new Replay(); send({ type: 'replay' }); } // he may have watched it before
+  setTheScene();
+  showReplay();
+};
+function showReplay() {
+  if (!replay) return;
+  $('replay-play').textContent = replay.isOver ? 'Watch again' : replay.paused ? 'Play' : 'Pause';
+  $<HTMLProgressElement>('replay-progress').value = replay.progress;
+  const seconds = Math.floor(replay.seconds), clock = replay.isReady ? `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}` : 'Loading…';
+  if ($('replay-clock').textContent !== clock) $('replay-clock').textContent = clock;
+  for (const { speed, button } of speedButtons) button.setAttribute('aria-pressed', String(speed === replay.speed));
+}
+function playOrPause() {
+  if (replay?.isOver) { replay.restart(); setTheScene(); } else if (replay) replay.paused = !replay.paused;
+  showReplay();
+}
+$('replay-play').onclick = () => { playOrPause(); $('replay-play').blur(); };
+/** Back to how the battle ended. */
+function stopReplay() {
+  $('replay').hidden = true;
+  $('result').hidden = false;
+  field.tempo = 0;
+}
+$('replay-done').onclick = stopReplay;
+const isWatching = () => !$('replay').hidden;
 /** Each player leaves the end of the battle in his own time. */
 function backToLobby() {
   if (lobbyWaits) return returnToLobby();
@@ -399,6 +450,8 @@ function backToLobby() {
   send({ type: 'rematch' });
 }
 function returnToLobby() {
+  replay = painted = null;
+  $('replay').hidden = true;
   leaving = lobbyWaits = false;
   battle = null;
   selected.clear();
@@ -645,6 +698,7 @@ function showFinale(winner: Side, b: BattleView) {
   $('hud').hidden = $('orders').hidden = $('general-orders').hidden = $('war-map').hidden = $('legions').hidden = true;
   field.celebrate(winner, side);
   showResult(winner === side ? 'Victory' : 'Defeat', b.reason);
+  $('watch').hidden = false;
   $('result').classList.add('finale');
   $('result').classList.toggle('won', winner === side);
   $('tally').textContent = `${$('clock').textContent} fought  ·  Your casualties: ${b.casualties.yours}  ·  Enemy casualties: ${b.casualties.theirs}`;
@@ -654,7 +708,7 @@ function showFinale(winner: Side, b: BattleView) {
 function showResult(outcome: string, reason: string) {
   $('result').className = 'panel';
   $('tally').textContent = $('bravest').textContent = '';
-  $('fallen').hidden = true;
+  $('fallen').hidden = $('watch').hidden = true;
   $('rematch').textContent = 'Back to the lobby';
   $('outcome').textContent = outcome;
   $('reason').textContent = reason;
@@ -738,13 +792,15 @@ const buildsLeft = (sappers: Figure[]) => (battle?.legions ?? []).reduce((left, 
 const OUT_OF_TIMBER = 'These sappers are out of timber. Right-click a tree to chop it';
 /** What they heap up a wall of here. */
 const heap = () => (field.ground.spec.snowy ? 'snow' : field.ground.spec.desert ? 'sand' : 'earth');
-const GOING = { dig: 'Your sappers are going to build a wall', bridge: 'Your sappers are going to build a bridge', break: 'Your sappers are going to break the wall', chop: 'Your sappers are going to chop trees for timber' };
-type Building = 'dig' | 'bridge' | 'chop';
+const GOING = { dig: 'Your sappers are going to build a wall', stakes: 'Your sappers are going to plant stakes', bridge: 'Your sappers are going to build a bridge', break: 'Your sappers are going to break the wall', chop: 'Your sappers are going to chop trees for timber' };
+type Building = 'dig' | 'stakes' | 'bridge' | 'chop';
 const BUILDINGS: { building: Building; label: string; about: string }[] = [
   { building: 'dig', label: 'Earth wall', about: 'Cover from bullets, with a ditch in front. R turns it' },
+  { building: 'stakes', label: 'Sharpened stakes', about: 'No horse or man gets through, but bullets do. R turns them' },
   { building: 'bridge', label: 'Bridge', about: 'A timber bridge over the river' },
   { building: 'chop', label: 'Chop trees', about: 'Each tree gives timber to build one more thing' },
 ];
+const isTurned = (building: Building) => building === 'dig' || building === 'stakes';
 /** What he is choosing a place for, where he pressed the mouse to turn it, and which way he turned it with R. */
 let placing: { building: Building; from: Point | null; heading?: number } | null = null;
 const buildingButtons = BUILDINGS.map(({ building, label, about }) => {
@@ -766,7 +822,7 @@ function openBuildMenu(open: boolean) {
 function showBuildMenu() {
   if (!$('build-menu').hidden) {
     const left = buildsLeft(chosen().filter(isSapper));
-    buildsNote.textContent = placing ? `Click ${placing.building === 'chop' ? 'a tree' : 'where it goes'}${placing.building === 'dig' ? ', R to turn it' : ''}. Right-click or Esc to cancel` : !left ? 'Out of timber. Chop trees to build more' : `They can build ${left} more ${left === 1 ? 'thing' : 'things'}`;
+    buildsNote.textContent = placing ? `Click ${placing.building === 'chop' ? 'a tree' : 'where it goes'}${isTurned(placing.building) ? ', R to turn it' : ''}. Right-click or Esc to cancel` : !left ? 'Out of timber. Chop trees to build more' : `They can build ${left} more ${left === 1 ? 'thing' : 'things'}`;
     for (const { building, button } of buildingButtons) {
       button.setAttribute('aria-pressed', String(placing?.building === building));
       button.hidden = (building === 'bridge' && !field.ground.spec.river) || (building === 'chop' && !field.ground.trees.length);
@@ -795,7 +851,7 @@ function plan(): { command: Command; site: Parameters<typeof field.showPlan>[0];
   const { x, z } = placing.from ?? at, turned = placing.from && Math.hypot(at.x - x, at.z - z) > 1.5, enemy = field.nearestEnemy(side, { x, z });
   const [from, to] = turned ? [{ x, z }, at] : enemy ? [{ x, z }, enemy] : [men, { x, z }], heading = (!turned && placing.heading) || Math.atan2(to.x - from.x, to.z - from.z);
   const bank = ground.bankSite({ x, z }, heading), fits = isRoomy(bank);
-  return { command: { kind: 'dig', x, z, heading }, site: [null, bank.filter((part) => part.fits || !fits).map(({ from, to, ditch }) => ({ from, to, ditch })), fits], fits };
+  return { command: { kind: 'dig', x, z, heading, stakes: placing.building === 'stakes' }, site: [null, bank.filter((part) => part.fits || !fits).map(({ from, to, ditch }) => ({ from, to, ditch })), fits, placing.building === 'stakes'], fits };
 }
 /** He let go of the mouse: that is where it goes. */
 function place() {
@@ -955,7 +1011,7 @@ canvas.addEventListener('pointerdown', (event) => {
       else if (sendSappers(event)) return;
       else {
         // Foot soldiers line a low wall. Whoever else is selected goes there as usual.
-        const wall = field.wallAt(event.clientX, event.clientY), toWall = wall && !wall.rampart ? chosen().filter((f) => isMusketeer(f.recruit.type)) : [];
+        const wall = field.wallAt(event.clientX, event.clientY), toWall = wall && !wall.rampart && !wall.stakes ? chosen().filter((f) => isMusketeer(f.recruit.type)) : [];
         if (toWall.length) orderSelected({ kind: 'man', x: wall!.x, z: wall!.z }, toWall.map((f) => f.recruit.id));
         orderSelected({ kind: 'move', ...destination }, chosen().filter((f) => !toWall.includes(f)).map((f) => f.recruit.id));
       }
@@ -997,13 +1053,19 @@ addEventListener('keyup', (event) => keys.delete(event.key.toLowerCase()));
 addEventListener('keydown', (event) => {
   if (event.target instanceof HTMLInputElement) return;
   if (!event.ctrlKey && !event.metaKey) keys.add(event.key.toLowerCase());
-  if (placing?.building === 'dig' && event.key.toLowerCase() === 'r') { // a bit at a time, or smoothly while he holds it
+  if (placing && isTurned(placing.building) && event.key.toLowerCase() === 'r') { // a bit at a time, or smoothly while he holds it
     const now = plan()?.command;
     if (now?.kind === 'dig') placing.heading = now.heading + (event.repeat ? 0.07 : Math.PI / 12);
     return;
   }
   if (event.repeat) return;
   const key = event.key === ' ' ? 'SPACE' : event.key.toUpperCase();
+  if (isWatching()) {
+    if (key === 'SPACE') { event.preventDefault(); playOrPause(); }
+    else if (key === 'ESCAPE') stopReplay();
+    else if (key === 'M') field.sound.toggle();
+    return;
+  }
   if (/^[1-9]$/.test(key) && battle) {
     if (event.ctrlKey || event.metaKey) { groups.set(key, [...selected]); event.preventDefault(); }
     else if (groups.has(key)) {
@@ -1048,6 +1110,13 @@ function frame(now: number) {
     canvas.classList.add('placing');
     canvas.classList.toggle('unfit', !planned?.fits);
     if (!battle || battle.winner) openBuildMenu(false);
+  }
+  if (replay && isWatching()) {
+    replay.advance(Math.min(dt, 0.1), (view) => field.show(view, side, nations, seat));
+    field.tempo = replay.tempo;
+    const you = opening && field.leader(side);
+    if (you) { field.lookAt(you, 40); opening = false; }
+    showReplay();
   }
   title.play(dt);
   field.render(dt, now / 1000, selected, pan, spin);

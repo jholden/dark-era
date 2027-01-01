@@ -109,6 +109,7 @@ const cellKey = (x: number, z: number) => Math.floor(x / CELL) * 1000 + Math.flo
 
 /** Corners men can turn at, and the shortest way from each to every other, for men who need so much room. */
 interface Corners { room: number; jumps: boolean; corners: Point[]; ways: number[][] }
+const STAKES_HALF = 0.7; // how deep a row of stakes is, half of it
 const FENCE_HALF = 0.06; // its thickness
 export class Ground {
   readonly reaches: Reach[] = [];
@@ -253,7 +254,7 @@ export class Ground {
   private gatherBlocks() { this.blocks.splice(0, Infinity, ...(this.spec.rows ?? this.buildings), ...this.wallBlocks(), ...this.cliffs(), ...this.deepWater(), ...this.besideSpan(), ...this.obstacles(), ...this.fences.map(({ from, to }) => ({ ...blockAlong(from, to, FENCE_HALF), low: true }))); }
   /** After the ground has changed so much that the old ways may no longer lead anywhere. They are worked out again when someone needs them. */
   private chartAgain() { this.gatherBlocks(); this.corners = new Map(); }
-  private wallBlocks(): Block[] { return this.walls.map(({ from, to, rampart }) => blockAlong(from, to, rampart ? RAMPART.half : WALL_HALF_THICKNESS)); }
+  private wallBlocks(): Block[] { return this.walls.map(({ from, to, rampart, stakes }) => blockAlong(from, to, rampart ? RAMPART.half : stakes ? STAKES_HALF : WALL_HALF_THICKNESS)); }
 
   private cliffs(): Block[] { return (this.spec.mountain?.cliffs ?? []).flatMap((line) => line.slice(1).map((to, i) => blockAlong(line[i], to, CLIFF.half))); }
   /** How high the mountain and the ramps up to it lift this spot. */
@@ -583,10 +584,10 @@ export class Ground {
   private dug = false; // sappers threw up an earth wall, which can be far from any farm
   /** Walls within `reach` of `p`. */
   wallsNear(p: Point, reach: number): Wall[] {
-    return this.nearFarm(p) || this.spec.walls.length || this.dug ? this.walls.filter(({ from, to }) => distanceToLine(p, from, to) < reach) : [];
+    return this.nearFarm(p) || this.spec.walls.length || this.dug ? this.walls.filter(({ from, to, stakes }) => !stakes && distanceToLine(p, from, to) < reach) : [];
   }
   /** Walls one can shoot over, within `reach` of `p`. */
-  lowWalls(p: Point, reach: number): Wall[] { return this.walls.filter((w) => !w.rampart && distanceToLine(p, w.from, w.to) < reach); }
+  lowWalls(p: Point, reach: number): Wall[] { return this.walls.filter((w) => !w.rampart && !w.stakes && distanceToLine(p, w.from, w.to) < reach); }
   /** Places for men to lean on the low walls within `reach` of `p`, on the side away from `enemy`. City walls have a bank to stand on instead. The wall at `p` will do whichever way it runs. */
   wallPlaces(p: Point, reach: number, enemy: Point): (Point & { heading: number })[] {
     return this.lowWalls(p, reach).flatMap(({ from, to, earth }) => {
@@ -631,11 +632,11 @@ export class Ground {
     return best;
   }
   /** The nearest spot on any wall within `reach`, city walls included. */
-  nearestWall(p: Point, reach: number): (Point & { rampart: boolean }) | null {
-    let best: (Point & { rampart: boolean }) | null = null, nearest = reach;
-    for (const { from, to, rampart } of this.walls) {
+  nearestWall(p: Point, reach: number): (Point & { rampart: boolean; stakes: boolean }) | null {
+    let best: (Point & { rampart: boolean; stakes: boolean }) | null = null, nearest = reach;
+    for (const { from, to, rampart, stakes } of this.walls) {
       const dx = to.x - from.x, dz = to.z - from.z, t = Math.max(0.1, Math.min(0.9, ((p.x - from.x) * dx + (p.z - from.z) * dz) / (dx * dx + dz * dz))), at = { x: from.x + dx * t, z: from.z + dz * t }, away = distance(at, p);
-      if (away < nearest) { nearest = away; best = { ...at, rampart: !!rampart }; }
+      if (away < nearest) { nearest = away; best = { ...at, rampart: !!rampart, stakes: !!stakes }; }
     }
     return best;
   }

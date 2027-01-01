@@ -1,7 +1,7 @@
 // Draws the battlefields: rolling or frozen ground, swaying grass, trees, rocks and falling snow.
 import * as THREE from 'three';
 import { dressBuildings } from './dressing';
-import { fieldstone, fieldwork, stoneBridge, timberBridge, greatBridge } from './bridges';
+import { fieldstone, fieldwork, stoneBridge, timberBridge, greatBridge, stakeRow } from './bridges';
 import { buildLawn, leafed, type Lawn } from './lawn';
 import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { wind } from './flags';
@@ -864,7 +864,8 @@ function heaps(from: { x: number; z: number }, to: { x: number; z: number }, ran
 }
 /** What sappers have put up in the middle of a battle, whole or as far as they have come. `done` runs from 0 to 1. */
 function earthwork(wall: Wall, ditch: Point, material: THREE.Material): THREE.Mesh {
-  const pieces = fieldwork(wall, ditch, current.spec.snowy ? 'snow' : current.spec.desert ? 'sand' : 'earth', groundHeight, randomFrom(Math.round((wall.from.x * 13 + wall.from.z * 7) * 10))), stones: Stone[] = [];
+  const random = randomFrom(Math.round((wall.from.x * 13 + wall.from.z * 7) * 10));
+  const pieces = wall.stakes ? stakeRow(wall, ditch, groundHeight, random) : fieldwork(wall, ditch, current.spec.snowy ? 'snow' : current.spec.desert ? 'sand' : 'earth', groundHeight, random), stones: Stone[] = [];
   let first = 0;
   for (const { part, x, z } of pieces) { stones.push({ x, z, first, count: part.attributes.position.count }); first += part.attributes.position.count; }
   const mesh = new THREE.Mesh(merge(pieces.map(({ part }) => part)), material);
@@ -880,29 +881,29 @@ function bridgeOfTimber({ from, to }: { from: Point; to: Point }, material: THRE
 }
 const PLAN = { fits: new THREE.MeshLambertMaterial({ color: 0x7fd07a, emissive: 0x1f4a1c, transparent: true, opacity: 0.55 }), not: new THREE.MeshLambertMaterial({ color: 0xe0513f, emissive: 0x5a1410, transparent: true, opacity: 0.55 }) };
 /** Something sappers could build, see-through, before the order is given. */
-export function planned(bridge: { from: Point; to: Point } | null, bank: { from: Point; to: Point; ditch: Point }[], fits: boolean): THREE.Group {
+export function planned(bridge: { from: Point; to: Point } | null, bank: { from: Point; to: Point; ditch: Point }[], fits: boolean, stakes = false): THREE.Group {
   const material = fits ? PLAN.fits : PLAN.not, plan = new THREE.Group();
   if (bridge) plan.add(bridgeOfTimber(bridge, material));
-  for (const { from, to, ditch } of bank) plan.add(earthwork({ from, to, earth: true }, ditch, material));
+  for (const { from, to, ditch } of bank) plan.add(earthwork({ from, to, stakes }, ditch, material));
   for (const mesh of plan.children) mesh.castShadow = mesh.receiveShadow = false;
   return plan;
 }
-const SUNK = { bank: 1.15, bridge: 1.9 }; // how deep it starts, so that nothing of it shows
+const SUNK = { bank: 1.15, stakes: 1.5, bridge: 1.9 }; // how deep it starts, so that nothing of it shows
 /** Shows what sappers are still working on. It rises slowly out of the ground, or out of the river. */
-export function showWorks(landscape: Landscape, works: { bridge: boolean; from: Point; to: Point; ditch: Point; done: number }[]) {
+export function showWorks(landscape: Landscape, works: { bridge: boolean; stakes: boolean; from: Point; to: Point; ditch: Point; done: number }[]) {
   const { group, built, sites } = landscape, seen = new Set<string>();
-  for (const { bridge, from, to, ditch, done } of works) {
+  for (const { bridge, stakes, from, to, ditch, done } of works) {
     const key = [bridge, from.x.toFixed(1), from.z.toFixed(1)].join(' ');
     seen.add(key);
     let mesh = sites.get(key);
     if (!mesh) {
-      mesh = bridge ? bridgeOfTimber({ from, to }, built) : earthwork({ from, to, earth: true }, ditch, built);
+      mesh = bridge ? bridgeOfTimber({ from, to }, built) : earthwork({ from, to, stakes }, ditch, built);
       delete mesh.userData.stones; delete mesh.userData.bridge; // it can't be shot to pieces before it stands
       sites.set(key, mesh);
       group.add(mesh);
       landscape.scarred = true;
     }
-    mesh.position.y = -(bridge ? SUNK.bridge : SUNK.bank) * (1 - done);
+    mesh.position.y = -(bridge ? SUNK.bridge : stakes ? SUNK.stakes : SUNK.bank) * (1 - done);
   }
   for (const [key, mesh] of sites) if (!seen.has(key)) { group.remove(mesh); mesh.geometry.dispose(); sites.delete(key); }
 }

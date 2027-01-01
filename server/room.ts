@@ -1,4 +1,5 @@
 import type { WebSocket } from 'ws';
+import { Recording } from './recording';
 import { DIFFICULTIES, commandArmy, pickArmy, pickReserves, thinksNow, type Difficulty } from '../src/ai';
 import { FORMATIONS } from '../src/formation';
 import { MAPS, MAP_IDS, type MapId } from '../src/battlefields';
@@ -26,6 +27,8 @@ interface Player {
 export class Room {
   private players: Player[] = []; // the first one is the host
   private battle: Battle | null = null;
+  private recording = new Recording(); // of this battle, or of the last one
+  private audience = new Set<number>(); // the men it has shown already
   private timer: NodeJS.Timeout | undefined;
   private loading = new Set<Player>(); // who the battle still waits for
   private ticks = 0;
@@ -117,6 +120,11 @@ export class Room {
       if (leaveArmy(this.battle, player.side, player.seat)) return; // his teammate takes over
       surrender(this.battle, player.side, `${player.name || NATIONS[player.nation].name} has surrendered.`);
       if (this.battle.winner) this.endBattle(QUIET);
+      return;
+    }
+    if (message.type === 'replay') {
+      if (this.battle && !this.battle.winner) return; // it would show where the enemy is
+      this.recording.all.forEach((part, i, { length }) => send(player, { type: 'replay', part, last: i === length - 1 }));
       return;
     }
     if (message.type === 'rematch') {
@@ -215,6 +223,8 @@ export class Room {
     this.battle.night = this.night;
     this.battle.weather = forecastWeather(this.forecast, Math.random);
     for (const p of this.players) p.introduced.clear();
+    this.recording = new Recording();
+    this.audience.clear();
     const armies = this.players.map(({ side, seat, name, nation, choice }): Muster => ({ side, seat, name, nation, types: [...new Set([...choice!.loadout, ...choice!.reserves].filter((slot) => slot !== null))] }));
     for (const p of this.players) send(p, { type: 'start', side: p.side, seat: p.seat, armies, map: this.map, mapSeed, night: this.night });
     this.loading = new Set(this.players.filter((p) => p.socket));
@@ -242,6 +252,7 @@ export class Room {
   }
 
   private sendState(events: Events) {
+    if (this.battle!.countdown === 0) this.recording.add(viewFor(this.battle!, { side: 'west', seat: 0, introduced: this.audience }, events, true));
     for (const p of this.players) if (p.socket) send(p, { type: 'state', view: viewFor(this.battle!, p, events) });
   }
 
@@ -275,9 +286,9 @@ function parse(raw: string): ClientMessage | null {
   }
 }
 
-/** Only what this player's men can see. Hidden enemies never leave the server. */
-function viewFor(battle: Battle, player: Player, events: Events): BattleView {
-  const visible = battle.soldiers.filter((s) => s.side === player.side || battle.seen[player.side].has(s.id));
+/** Only what this player's men can see, or everything for the recording. Hidden enemies never leave the server before the battle is over. */
+function viewFor(battle: Battle, player: Pick<Player, 'side' | 'seat' | 'introduced'>, events: Events, everything = false): BattleView {
+  const visible = battle.soldiers.filter((s) => everything || s.side === player.side || battle.seen[player.side].has(s.id));
   const recruits = visible.filter((s) => !player.introduced.has(s.id));
   for (const s of recruits) player.introduced.add(s.id);
   const ids = new Set(visible.map((s) => s.id)), own = new Set(visible.filter((s) => s.side === player.side).map((s) => s.id));
@@ -309,7 +320,7 @@ function isValidCommand(value: unknown): value is Command {
   if (typeof value !== 'object' || value === null) return false;
   const c = value as Command;
   if (c.kind === 'move' || c.kind === 'bombard' || c.kind === 'enter' || c.kind === 'man' || c.kind === 'break' || c.kind === 'bridge' || c.kind === 'chop') return Number.isFinite(c.x) && Number.isFinite(c.z);
-  if (c.kind === 'dig') return [c.x, c.z, c.heading].every(Number.isFinite);
+  if (c.kind === 'dig') return [c.x, c.z, c.heading].every(Number.isFinite) && typeof c.stakes === 'boolean';
   if (c.kind === 'attack') return Number.isInteger(c.regiment);
   if (c.kind === 'crew') return Number.isInteger(c.gun);
   if (c.kind === 'form') return FORMATIONS.includes(c.formation);
