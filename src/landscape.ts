@@ -53,7 +53,7 @@ export function buildLandscape(fog: FogOfWar, ground: Ground, lamps: boolean): L
   if (!snowy && !desert && !town) grass.add(buildFlowers(fog, ground, land));
   if (!desert && !town) grass.add(...buildUndergrowth(fog, ground, land), ...buildBanks(fog, ground));
   const doors = buildDoors(fog, ground);
-  const falling = snowy ? buildFlakes(new THREE.Color(1, 1, 1), 0.75, CALM_FLAKES) : desert ? buildFlakes(new THREE.Color(0.8, 0.6, 0.36), 0.5, 0) : buildRain();
+  const falling = snowy ? buildFlakes(new THREE.Color(1, 1, 1), 0.75, BLIZZARD_FLAKES, CALM_FLAKES) : desert ? buildFlakes(new THREE.Color(0.8, 0.6, 0.36), 0.5, SAND_GRAINS, 0) : buildRain();
   group.add(surface, grass, ...buildTrees(fog, ground), ...(town ? [] : [buildRocks(fog, ground, land)]), ...buildFarms(fog, ground, lamps), ...buildRiver(fog, ground), ...buildSpan(fog, ground), ...(desert ? [] : buildFences(fog, ground, land)), ...(doors ? [doors.mesh] : []), falling);
   return { land, doors, group, surface, grass, falling, ground, scarred: false, toppling: [], sites: new Map(), lamps, chimneys: ground.buildings.filter((b) => b.kind === 'house' && b.look % 3 !== 2 && !desert).map(chimneyTop), built: fog.apply(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 }), { color: 'diffuseColor.rgb *= 0.65 + 0.6 * noise(vField.xz * 6.0 + vField.y * 5.0);' }) };
 }
@@ -390,11 +390,11 @@ function buildRain(): Falling {
   lines.frustumCulled = false;
   return lines;
 }
-const FLAKES = 15000, CALM_FLAKES = 2600;
-/** Snowflakes, or grains of sand in the wind. `always` is how many there are in calm weather. */
-function buildFlakes(color: THREE.Color, thick: number, always: number): Falling {
+const BLIZZARD_FLAKES = 90000, SAND_GRAINS = 15000, CALM_FLAKES = 2600;
+/** Snowflakes, or grains of sand in the wind. `most` is how many there are in the thick of a storm, and `always` is how many there are in calm weather. */
+function buildFlakes(color: THREE.Color, thick: number, most: number, always: number): Falling {
   const random = randomFrom(3);
-  const flakes = Array.from({ length: FLAKES * 3 }, () => random());
+  const flakes = Array.from({ length: most * 3 }, () => random());
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(flakes, 3));
   const material = new THREE.ShaderMaterial({

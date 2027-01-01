@@ -25,12 +25,13 @@ export function stormAt({ from, until }: Weather, time: number): number {
 /** What a storm at full strength does to a battle. */
 export const STORM = {
   rain: { misfire: 0.15, sight: 0.25, foot: 0.08, horse: 0.15, gun: 0.25 },
-  snow: { misfire: 0.06, sight: 0.38, foot: 0.12, horse: 0.12, gun: 0.2 },
+  snow: { misfire: 0.06, sight: 0.6, foot: 0.12, horse: 0.12, gun: 0.2 },
   sand: { misfire: 0.08, sight: 0.42, foot: 0.08, horse: 0.1, gun: 0.16 },
 };
 export const stormKind = ({ snowy, desert }: { snowy: boolean; desert?: boolean }): keyof typeof STORM => (snowy ? 'snow' : desert ? 'sand' : 'rain');
 /** How far men see at night: in the `dark`, by the light of a `torch` they carry themselves, or when what they look at is `lit` by one. Snow helps a little. */
 export type NightEyes = 'dark' | 'torch' | 'lit';
 const NIGHT_SIGHT = { rain: { dark: 0.16, torch: 0.34, lit: 0.42 }, snow: { dark: 0.22, torch: 0.4, lit: 0.48 }, sand: { dark: 0.2, torch: 0.36, lit: 0.44 } };
+const BLINDEST = 0.11; // even a blizzard at night leaves them this much
 /** Share of the usual distance that men can see. */
-export const clarity = (kind: keyof typeof STORM, storm: number, night?: NightEyes) => (1 - STORM[kind].sight * storm) * (night ? NIGHT_SIGHT[kind][night] : 1);
+export const clarity = (kind: keyof typeof STORM, storm: number, night?: NightEyes) => Math.max(BLINDEST, (1 - STORM[kind].sight * storm) * (night ? NIGHT_SIGHT[kind][night] : 1));

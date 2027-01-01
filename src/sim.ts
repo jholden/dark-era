@@ -600,9 +600,9 @@ function release(men: Soldier[]) {
 function bombard(battle: Battle, men: Soldier[], at: Point) {
   const { ground } = battle;
   for (const group of byRegiment(men.filter((s) => s.type === 'mortars'))) {
-    const from = middle(group), away = distance(from, at), reach = STATS.mortars.range - 4;
+    const from = middle(group), away = distance(from, at) || 1, reach = Math.max(STATS.mortars.minRange + 4, Math.min(STATS.mortars.range - 4, away));
     release(group);
-    if (away > reach) formLine(group, { x: at.x + ((from.x - at.x) * reach) / away, z: at.z + ((from.z - at.z) * reach) / away }, headingTo(from, at));
+    if (away !== reach) formLine(group, { x: at.x + ((from.x - at.x) * reach) / away, z: at.z + ((from.z - at.z) * reach) / away }, headingTo(from, at));
     for (const s of group) if (s.role === 'gun') s.bombard = { x: at.x, z: at.z };
   }
   if (!ground.spec.siege || ground.toRampart(at) > BOMBARD.near) return;
@@ -1296,7 +1296,7 @@ function workGun(battle: Battle, s: Soldier, dt: number, wound: (s: Soldier) => 
   if (s.bombard) {
     s.wanted = 'aim';
     s.heading = headingTo(s, s.bombard);
-    if (s.drill === 'aim') s.fireIn ??= battle.random() * 0.8;
+    if (s.drill === 'aim' && distance(s, s.bombard) >= STATS[s.type].minRange) s.fireIn ??= battle.random() * 0.8;
   } else if (s.atWill) {
     if (findTarget(battle, s)) {
       s.wanted = 'aim';
@@ -1359,11 +1359,13 @@ function fromAbove(battle: Battle, s: Soldier, enemy: Soldier, gain: typeof HIGH
 }
 
 /** Roundshot flies past the point of aim, so deep formations suffer most. */
-export const SHELL = { flight: 2.4, reach: 3.2, hit: 0.65, spread: 2, spreadPerMeter: 0.07 };
+/** `unseen`: how much wilder it lands where no enemy is in sight, since nobody can tell the crew how far off it was. */
+export const SHELL = { flight: 2.4, reach: 3.2, hit: 0.38, spread: 2, spreadPerMeter: 0.07, unseen: 2.4, watched: 8 };
 /** A mortar throws its shell high over walls, houses and woods. It takes a while to come down, and never quite where it should. */
 function lobShell(battle: Battle, mortar: Soldier, target: Soldier | null, events: Events) {
   const aim = mortar.bombard ?? target ?? { x: mortar.x + Math.sin(mortar.heading) * STATS.mortars.range, z: mortar.z + Math.cos(mortar.heading) * STATS.mortars.range };
-  const turn = battle.random() * Math.PI * 2, off = Math.sqrt(battle.random()) * (SHELL.spread + distance(mortar, aim) * SHELL.spreadPerMeter);
+  const turn = battle.random() * Math.PI * 2, isWatched = battle.soldiers.some((s) => s.side !== mortar.side && battle.seen[mortar.side].has(s.id) && distance(s, aim) < SHELL.watched);
+  const off = Math.sqrt(battle.random()) * (SHELL.spread + distance(mortar, aim) * SHELL.spreadPerMeter) * (isWatched ? 1 : SHELL.unseen);
   const down = { x: aim.x + Math.sin(turn) * off, z: aim.z + Math.cos(turn) * off };
   battle.shells.push({ ...down, at: battle.time + SHELL.flight, by: mortar.id });
   events.shots.push({ from: mortar.id, kind: 'shell', x: mortar.x, z: mortar.z, heading: headingTo(mortar, down), reach: distance(mortar, down) });

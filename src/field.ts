@@ -498,7 +498,9 @@ export class Field {
     );
     this.camera.position.y = Math.max(this.camera.position.y, groundHeight(this.camera.position.x, this.camera.position.z) + 0.9);
     this.camera.lookAt(this.focus.x, height, this.focus.z);
-    this.fog.setHaze(this.zoom * 1.05, this.scenic ? 0 : HAZE + 0.35 * this.storm.now);
+    // A blizzard swallows the distance: it starts closer, and little shows through.
+    const white = this.ground.spec.snowy ? this.storm.now : 0;
+    this.fog.setHaze(this.zoom * (1.05 - 0.75 * white), this.scenic ? 0 : HAZE + 0.35 * this.storm.now + 0.11 * white);
     this.weather(pace);
     this.tremble(dt);
     this.camera.updateMatrixWorld();
