@@ -9,7 +9,7 @@ export interface Farm extends Point { turn: number; yard?: number; look?: number
 /** Something solid that nobody can walk through. */
 export interface Block extends Point { halfWidth: number; halfDepth: number; turn: number; low?: boolean } // `low` ones, horses jump over
 /** Shots can't pass through a building either. `look` picks its colors and shape, which don't matter in a fight. */
-export interface Building extends Block { kind: 'house' | 'barn' | 'church' | 'mill' | 'tower' | 'pyramid'; look: number }
+export interface Building extends Block { kind: 'house' | 'barn' | 'church' | 'mill' | 'tower' | 'pyramid'; look: number; storeys?: number; blind?: (2 | 3)[] } // `blind` are its walls without windows, because another house stands against them
 /** A dry stone wall, or a bank of earth thrown up by soldiers. Both give cover, and cannonballs break both. A rampart is a city wall: too high to shoot or see over, except from the bank behind it, and it takes several hits to breach. */
 export interface Wall { from: Point; to: Point; earth?: boolean; rampart?: boolean }
 /** A map where one side has a stronghold to defend, with a `gate` into it. Each side has a place of its own to start from. */
@@ -27,6 +27,8 @@ export interface MapSpec {
   ice?: Oval; river?: River; hills: Hill[]; farms: Farm[]; buildings: Building[]; walls: Wall[]; copses: Oval[]; marshes: Oval[];
   roads: Point[][]; // only for looks
   uneven?: Uneven;
+  town?: boolean; // paved all over
+  rows?: Block[]; // what the houses of a town add up to where they stand side by side, which is quicker to find a way around
   siege?: Siege;
   mountain?: Mountain;
 }
@@ -39,7 +41,7 @@ const ALONG_THE_MIDDLE = Math.atan2(-ACROSS.z, ACROSS.x), TOWARD_THE_ENEMY = Mat
 const twins = <T extends Point>(thing: T): T[] => [thing, { ...thing, x: -thing.x, z: -thing.z, ...('turn' in thing ? { turn: (thing.turn as number) + Math.PI } : {}) }];
 const oval = (halfWidth: number, halfDepth: number, at: Point = { x: 0, z: 0 }): Oval => ({ ...at, halfWidth, halfDepth });
 
-export const MAP_IDS = ['forest', 'snow', 'lake', 'river', 'ridge', 'village', 'redoubt', 'causeway', 'pass', 'stronghold', 'retreat', 'siege', 'fort', 'bridgehead', 'trail', 'swamp', 'desert', 'random'] as const;
+export const MAP_IDS = ['forest', 'snow', 'lake', 'river', 'ridge', 'village', 'city', 'redoubt', 'causeway', 'pass', 'stronghold', 'retreat', 'desert', 'random'] as const;
 export type MapId = (typeof MAP_IDS)[number];
 const plain = { snowy: false, treeSpacing: 4.6, relief: 1, hills: [], farms: [], buildings: [], walls: [], copses: [], marshes: [], roads: [] };
 /** A road and its twin, through these places across and forward from the middle. */
@@ -76,134 +78,30 @@ const village = {
   walls: GARDENS.flatMap(([a, f, a2, f2]) => [1, -1].map((side): Wall => ({ from: spot(a * side, f * side), to: spot(a2 * side, f2 * side) }))),
 };
 
-/** The walled city: its walls run from one edge of the map to the other, with a tower at every bend and one gate. */
-const siege = ((): Pick<MapSpec, 'uneven' | 'siege' | 'walls' | 'buildings' | 'roads'> => {
-  const gate = { x: 21, z: 0 }, upper = [[21, 4.6], [21, 19], [29, 40], [36, 66]].map(([x, z]) => ({ x, z })), lower = upper.map(({ x, z }) => ({ x, z: -z }));
-  const along = (line: Point[]): Wall[] => line.slice(1).map((to, i) => ({ from: line[i], to, rampart: true }));
-  const houses: [number, number, number, number, number, Building['kind']][] = [
-    [36, 13, 3.4, 2.4, 0.05, 'house'], [38, 23, 4, 2.6, -0.04, 'house'], [49, 23.5, 4.4, 2.6, 0.03, 'house'], [76, 24, 4.2, 2.7, -0.05, 'house'], [85.5, 17, 2.6, 3.8, 0.04, 'house'],
-    [42, 34, 3.6, 2.5, 0.12, 'house'], [53, 35, 4.6, 2.5, -0.06, 'barn'], [65, 35.5, 3.6, 2.4, 0.08, 'house'], [77, 35, 4, 2.6, 0, 'house'],
-    [48, 46, 3.4, 2.4, -0.1, 'house'], [60, 47, 4.2, 2.6, 0.06, 'house'], [72, 46.5, 3.8, 2.5, 0.02, 'barn'], [83, 47, 3.4, 2.4, -0.08, 'house'],
-  ];
+/** Nothing but city: tall houses, two and two, along streets that run on past the edges of the map. In the middle is a square with a church, and each army starts on a parade ground in its corner. */
+const city = ((): Pick<MapSpec, 'town' | 'buildings' | 'rows' | 'walls'> => {
+  const UP = 0, RIGHT = Math.PI / 2, DOWN = Math.PI, LEFT = -Math.PI / 2, HALF_WIDTH = 4.7, HALF_DEPTH = 3.1, EDGE = 24;
+  const looks = Array.from({ length: 70 }, (_, i) => i * 3 + 1).filter((look) => look % 7 !== 2 && look % 7 !== 6); // two floors or more, and no straw roofs
+  const columns = [-86.4, -62.4, -38.4, -14.4, 14.4, 38.4, 62.4, 86.4];
+  const rows = ([[7.1, DOWN], [15.9, DOWN], [25.5, UP], [38.5, DOWN], [48.1, UP], [61.1, DOWN], [70.7, UP], [83.7, DOWN], [93.3, UP], [106.3, DOWN]] as const).flatMap(([forward, faces], i) => columns.flatMap((across) => {
+    const inner = Math.abs(across) < 20, { x, z } = spot(across, forward);
+    if ((inner && (i === 0 || forward > 44)) || (across === -38.4 && (i === 1 || i === 2)) || Math.abs(x) > 90 + EDGE || Math.abs(z) > 60 + EDGE) return []; // the squares, and what nobody would see
+    return [{ across, forward, faces: i === 1 && !inner ? UP : faces, houses: [-HALF_WIDTH, HALF_WIDTH], halfWidth: HALF_WIDTH }];
+  }));
+  const beside = [[20.3, LEFT], [-20.3, RIGHT]].map(([across, faces]) => ({ across, forward: 7.1, faces, houses: [0], halfWidth: 3.7 })); // on either side of the great square
+  const all = [...rows, ...beside].map((row) => ({ ...row, turn: ALONG_THE_MIDDLE + row.faces, at: spot(row.across, row.forward) }));
+  const church: Building = { x: 0, z: 0, halfWidth: 7.4, halfDepth: 3.3, turn: ALONG_THE_MIDDLE, kind: 'church', look: 0 };
   return {
-    siege: { heart: { x: 66, z: 0 }, ring: [...lower.slice().reverse(), ...upper] },
-    uneven: { defender: 'east', gate, starts: { west: { at: { x: -50, z: 0 }, heading: Math.PI / 2 }, east: { at: { x: 50, z: 0 }, heading: -Math.PI / 2 } } },
-    walls: [...along(upper), ...along(lower)],
-    buildings: [
-      ...[...upper.slice(0, 3), ...lower.slice(0, 3)].map((p, i): Building => ({ ...p, halfWidth: 2, halfDepth: 2, turn: 0, kind: 'tower', look: i % 3 === 0 ? 1 : 0 })),
-      { x: 64, z: 24, halfWidth: 6.4, halfDepth: 2.9, turn: 0, kind: 'church', look: 0 },
-      // Both halves of the city have the same streets, but different houses.
-      ...houses.flatMap(([x, z, halfWidth, halfDepth, turn, kind], i) => [1, -1].map((half): Building => ({ x, z: z * half, halfWidth, halfDepth, turn: turn * half, kind, look: i * 2 + (half > 0 ? 3 : 10) }))),
-      { x: 63, z: -24, halfWidth: 4.6, halfDepth: 2.8, turn: 0.04, kind: 'house', look: 7 },
-    ],
-    roads: [[[-100, -4], [-80, 3], [-62, 0], [-44, -7], [-30, 3], [-12, 1], [21, 0], [46, 0], [100, 0]].map(([x, z]) => ({ x, z })), [[30, -52], [28, 0], [30, 52]].map(([x, z]) => ({ x: x + 14, z }))],
+    town: true,
+    buildings: [church, ...all.flatMap(({ turn, at, houses, halfWidth }, i) => houses.flatMap((along, k) => twins({
+      x: at.x + Math.cos(turn) * along, z: at.z - Math.sin(turn) * along, halfWidth, halfDepth: HALF_DEPTH - ((i + k) % 3) * 0.07, turn, kind: 'house' as const, look: 0, storeys: (i * 2 + k) % 5 === 2 ? 2 : 3,
+      blind: along ? [along > 0 ? 3 as const : 2 as const] : [],
+    })))].map((building, i) => (i ? { ...building, look: looks[(i * 7) % looks.length] } : building)),
+    rows: [church, ...all.filter(({ at }) => Math.abs(at.x) < 102 && Math.abs(at.z) < 72).flatMap(({ turn, at, houses, halfWidth }) => twins({ ...at, halfWidth: halfWidth * houses.length, halfDepth: HALF_DEPTH, turn }))],
+    walls: wallsAt(false, [-31, 15, -36, 15], [-40, 15, -45, 15], [-34, 24, -43, 24]), // on the market squares
   };
 })();
-/** The mountain fort: a road winds up to its gate, and a goat path that horses and cannons can't take leads up behind it. */
-const fort = ((): Pick<MapSpec, 'uneven' | 'mountain' | 'walls' | 'buildings' | 'roads'> => {
-  const line = (...places: [number, number][]): Point[] => places.map(([x, z]) => ({ x, z })), ramp = (...places: [number, number, number][]) => places.map(([x, z, up]) => ({ x, z, up }));
-  const north = line([125, -34], [96, -34], [76.85, -32.5]), northwest = line([75.15, -32.4], [60, -31], [44, -24], [35, -5], [35, 2.5]), south = line([35, 13.5], [36, 17], [46, 28], [62, 33], [96, 34], [125, 34]);
-  const road: [number, number, number][] = [[-8, -18, 0], [12, -19, 2.4], [22, -6, 5.6], [25, 6, 8], [39, 8, 11]], goats: [number, number, number][] = [[64, -53, 0], [75, -45, 4.5], [76, -31, 11]];
-  const besideRoad = [
-    line([7.7, -12.5], [15.8, -2.5], [18.4, 9.5], [23, 14.2], [35, 15.5]), line([19.3, -21.5], [29, -8.5], [31.2, -1], [35, 2.5]),
-    line([69.1, -44.7], [71.4, -43], [72.2, -32.3]), line([73.5, -50.7], [78.6, -46.8], [79.7, -32.5]),
-  ];
-  const onFoot = (places: [number, number, number][]) => places.map(([x, z]) => ({ x, z }));
-  return {
-    uneven: { defender: 'east', gate: { x: 35, z: 8 }, starts: { west: { at: { x: -50, z: 0 }, heading: Math.PI / 2 }, east: { at: { x: 49, z: 4 }, heading: -Math.PI / 2 } } },
-    mountain: { height: 11, edge: [...north, ...northwest, ...south], cliffs: [north, northwest, south, ...besideRoad], ramps: [{ line: ramp(...road), half: 5 }, { line: ramp(...goats), half: 1.8 }] },
-    walls: [[47.5, -21, 40, -4.5], [40, -4.5, 40, -1.2], [40, 17.2, 49, 25.5]].map(([x, z, x2, z2]) => ({ from: { x, z }, to: { x: x2, z: z2 } })),
-    buildings: [
-      ...[1, 15].map((z, look): Building => ({ x: 40, z, halfWidth: 2, halfDepth: 2, turn: 0, kind: 'tower', look })),
-      { x: 82, z: 24, halfWidth: 4.4, halfDepth: 2.6, turn: 0.05, kind: 'house', look: 8 }, { x: 70, z: 26, halfWidth: 4, halfDepth: 2.5, turn: -0.06, kind: 'barn', look: 3 }, { x: 86, z: -24, halfWidth: 3.6, halfDepth: 2.4, turn: 0.1, kind: 'house', look: 13 },
-    ],
-    roads: [[...line([-100, -3], [-66, 2], [-34, -8]), ...onFoot(road), ...line([52, 7], [100, 4])], [...line([30, -58], [48, -58]), ...onFoot(goats), { x: 76, z: -24 }]],
-  };
-})();
-const places = (...list: [number, number][]): Point[] => list.map(([x, z]) => ({ x, z }));
-const EAST = Math.PI / 2, WEST = -Math.PI / 2;
-/** A village behind a river, with one narrow bridge in front of it. */
-const bridgehead = ((): Pick<MapSpec, 'uneven' | 'river' | 'walls' | 'buildings' | 'hills' | 'copses' | 'roads'> => {
-  const spots = (...list: [number, number][]) => list.map(([across, forward]) => spot(across, forward)), heading = Math.atan2(FORWARD.x, FORWARD.z);
-  const houses: [number, number, number, number, number, Building['kind']][] = [
-    [-13, 17, 3.6, 2.4, 0.04, 'house'], [12, 17, 3.4, 2.4, -0.05, 'house'], [-24, 19, 3.2, 2.3, 0.1, 'house'], [23, 19, 4.2, 2.6, -0.08, 'barn'],
-    [-14, 28, 6.4, 2.9, 0, 'church'], [12, 27, 3.8, 2.5, 0.06, 'house'], [24, 30, 3.2, 2.3, -0.2, 'house'], [-28, 30, 4, 2.5, 0.25, 'barn'],
-  ];
-  return {
-    river: { bend: 3, bridges: [0] },
-    uneven: {
-      defender: 'east', gate: spot(0, 6), starts: { west: { at: spot(0, -44), heading }, east: { at: spot(0, 40), heading: heading + Math.PI } },
-      plan: {
-        holder: 'east', until: 240, foot: spots([-13, 11], [13, 12], [0, 22], [24, 13], [-26, 12]), horse: spots([34, 26], [0, 34]),
-        guns: { west: spots([-20, -24], [16, -24]), east: spots([5, 27], [-4, 28]) }, ways: [spots([0, -9], [0, 14]), spots([3, -11], [4, 12], [20, 24])],
-      },
-    },
-    walls: ([[-20, 8.5, -7, 8.5], [7, 9.5, 20, 9.5], [30, 11, 36, 10]] as const).map(([a, f, a2, f2]) => ({ from: spot(a, f), to: spot(a2, f2) })),
-    buildings: houses.map(([across, forward, halfWidth, halfDepth, crooked, kind], i) => ({ ...spot(across, forward), halfWidth, halfDepth, turn: ALONG_THE_MIDDLE + crooked, kind, look: i * 3 + 1 })),
-    hills: [{ ...spot(-20, -25), radius: 14, height: 5 }], copses: [oval(9, 6, spot(37, -22)), oval(6, 5, spot(-36, -16))],
-    roads: [],
-  };
-})();
-/** A line so far to the left of another one, or to its right if `off` is negative. */
-const alongside = (line: Point[], off: number): Point[] => line.map((p, i) => {
-  const before = line[Math.max(0, i - 1)], after = line[Math.min(line.length - 1, i + 1)], turnOf = (a: Point, b: Point) => Math.atan2(b.z - a.z, b.x - a.x);
-  const from = turnOf(i ? before : p, i ? p : after), to = turnOf(i < line.length - 1 ? p : before, i < line.length - 1 ? after : p), half = Math.atan2(Math.sin(to - from), Math.cos(to - from)) / 2, reach = off / Math.cos(half);
-  return { x: p.x + Math.sin(from + half) * reach, z: p.z - Math.cos(from + half) * reach };
-});
-/** A long trail that winds up a snowy mountainside to a pass, and a goat path farther along that only men on foot can climb. */
-const trail = ((): Pick<MapSpec, 'uneven' | 'mountain' | 'walls' | 'buildings' | 'roads'> => {
-  const climb: [number, number, number][] = [[-38, -30, 0], [-20, -29, 1.6], [-6, -17, 3.6], [-1, 2, 5.8], [8, 18, 7.8], [24, 22, 9.6], [42, 11, 12]];
-  const goats: [number, number, number][] = [[64, 53, 0], [75, 45, 4.8], [76, 31, 12]];
-  const line = (from: [number, number, number][]) => from.map(([x, z]) => ({ x, z })), ramp = (from: [number, number, number][]) => from.map(([x, z, up]) => ({ x, z, up })), way = line(climb);
-  const north = places([125, -44], [96, -42], [70, -40], [52, -33], [41, -18], [37.5, 4]), southwest = places([41, 20.5], [48, 28], [60, 31], [75.15, 32.4]), southeast = places([76.85, 32.5], [96, 34], [125, 34]);
-  // Too steep to leave the trail once it is well above the plain, until it reaches the top.
-  const side = (off: number, end: Point) => [...alongside(way, off).slice(1, -1), end];
-  return {
-    uneven: {
-      defender: 'east', gate: { x: 38, z: 13 }, starts: { west: { at: { x: -56, z: -6 }, heading: EAST }, east: { at: { x: 54, z: 4 }, heading: WEST } },
-      plan: {
-        holder: 'east', until: 260, foot: places([44, -3], [45, 20], [50, 9], [47, -16], [73, 24]), horse: places([64, -10], [64, 14]),
-        guns: { west: places([-30, 4], [-26, 22]), east: places([43, 3], [46, 24]) }, ways: [[...way.slice(1), { x: 52, z: 8 }], [...way.slice(1), { x: 52, z: 8 }], places([20, 50], [62, 53], [75, 45], [76, 24])],
-      },
-    },
-    mountain: { height: 12, edge: [...north, ...southwest, ...southeast], cliffs: [north, southwest, southeast, side(6.6, north.at(-1)!), side(-6.6, southwest[0]), places([69.1, 44.7], [71.4, 43], [72.2, 32.3]), places([73.5, 50.7], [78.6, 46.8], [79.7, 32.5])], ramps: [{ line: ramp(climb), half: 6 }, { line: ramp(goats), half: 1.8 }] },
-    walls: [[46, -12, 43.5, -4], [47, 14, 49, 20]].map(([x, z, x2, z2]) => ({ from: { x, z }, to: { x: x2, z: z2 } })),
-    buildings: [{ x: 74, z: -22, halfWidth: 6.4, halfDepth: 2.9, turn: 0.08, kind: 'church', look: 0 }, { x: 80, z: 12, halfWidth: 4.4, halfDepth: 2.6, turn: -0.1, kind: 'house', look: 8 }, { x: 78, z: -4, halfWidth: 4, halfDepth: 2.5, turn: 1.4, kind: 'barn', look: 3 }],
-    roads: [[...places([-100, -12], [-66, -16]), ...way, ...places([60, 4], [100, 2])], [...places([-20, 44], [20, 50]), ...line(goats), { x: 72, z: 12 }]],
-  };
-})();
-/** An earth fort on dry ground behind a great marsh, with two dry paths through it. */
-const swamp: Pick<MapSpec, 'uneven' | 'marshes' | 'hills' | 'walls' | 'buildings' | 'copses' | 'roads'> = {
-  uneven: {
-    defender: 'east', gate: { x: 28, z: 0 }, starts: { west: { at: { x: -48, z: 0 }, heading: EAST }, east: { at: { x: 40, z: 0 }, heading: WEST } },
-    plan: {
-      holder: 'east', until: 240, foot: places([31, 0], [37, 17], [37, -17], [42, 7], [42, -8]), horse: places([52, -22], [52, 22]),
-      guns: { west: places([-17, -9], [-17, 9]), east: places([37, -6], [37, 6]) }, ways: [places([-20, -21], [4, -21], [26, -20], [44, -14]), places([-20, 21], [4, 21], [26, 20], [44, 14])],
-    },
-  },
-  marshes: [[4, 0, 21, 15], [4, -44, 23, 18], [4, 44, 23, 18], [26, -47, 16, 15], [27, 46, 16, 14], [-14, -46, 13, 14], [-15, 47, 12, 13]].map(([x, z, halfWidth, halfDepth]) => ({ x, z, halfWidth, halfDepth })),
-  hills: [{ x: 50, z: 0, radius: 30, height: 3 }],
-  walls: [[28, -9, 28, 9], [28, 9, 32, 13], [28, -9, 32, -13], [38, 23, 48, 26], [38, -23, 48, -26], [48, 26, 60, 24], [48, -26, 60, -24]].map(([x, z, x2, z2]) => ({ from: { x, z }, to: { x: x2, z: z2 }, earth: true })),
-  buildings: [{ x: 68, z: 29, halfWidth: 4, halfDepth: 2.5, turn: 0.1, kind: 'barn', look: 6 }, { x: 69, z: -29, halfWidth: 3.6, halfDepth: 2.4, turn: -0.08, kind: 'house', look: 17 }],
-  copses: [{ x: -38, z: -38, halfWidth: 9, halfDepth: 7 }],
-  roads: [1, -1].map((side) => places([-100, 2 * side], [-60, 3 * side], [-34, 14 * side], [-20, 21 * side], [4, 20.5 * side], [26, 20 * side], [38, 15 * side], [60, 3 * side], [100, 0])),
-};
 export const MAPS: Record<Exclude<MapId, 'random'>, MapSpec> = {
-  siege: {
-    ...plain, ...siege, name: 'Siege of the city', about: 'Unfair on purpose. Storm a walled city out of the forest, or hold it. Right-click a wall with cannons selected to break through', clearing: { x: 46, z: 0, halfWidth: 70, halfDepth: 118 }, seed: 1811, treeSpacing: 4.9, relief: 0.6,
-    hills: [{ x: -13, z: -30, radius: 13, height: 3.4 }, { x: -11, z: 33, radius: 12, height: 2.8 }], copses: [{ x: 1, z: 46, halfWidth: 8, halfDepth: 6 }, { x: -2, z: -48, halfWidth: 8, halfDepth: 6 }],
-  },
-  fort: {
-    ...plain, ...fort, name: 'The mountain fort', about: 'Unfair on purpose. One steep road leads up to the fort. Behind it, in the north, is a goat path that only men on foot can climb', clearing: { x: 24, z: 0, halfWidth: 104, halfDepth: 74 }, seed: 1809, treeSpacing: 4.8, relief: 0.5,
-    hills: [{ x: -16, z: 34, radius: 14, height: 4 }], farms: [{ x: -30, z: -34, turn: 0.3, yard: 1, look: 5 }], copses: [{ x: 20, z: -48, halfWidth: 26, halfDepth: 7 }, { x: 16, z: 46, halfWidth: 13, halfDepth: 8 }],
-  },
-  bridgehead: { ...plain, ...bridgehead, name: 'The bridgehead', about: 'Unfair on purpose. Take a village behind a river, over one narrow bridge. Sappers can build another', clearing: oval(78, 52), seed: 1813, relief: 0.6 },
-  trail: {
-    ...plain, ...trail, name: 'The snowy trail', about: 'Unfair on purpose. Fight your way up one long, winding trail to the pass, or hold the top. Men on foot can also climb a goat path in the south', clearing: { x: 24, z: 0, halfWidth: 104, halfDepth: 74 }, snowy: true, seed: 1800, treeSpacing: 3.9, relief: 0.6,
-    hills: [{ x: -36, z: 26, radius: 14, height: 4 }], farms: [{ x: -46, z: 42, turn: 0.2, yard: 1, look: 12 }],
-    copses: [{ x: -20, z: -7, halfWidth: 7, halfDepth: 9 }, { x: 20, z: -8, halfWidth: 12, halfDepth: 13 }, { x: 14, z: -46, halfWidth: 24, halfDepth: 8 }, { x: 26, z: 41, halfWidth: 18, halfDepth: 6 }, { x: 68, z: -32, halfWidth: 14, halfDepth: 4 }],
-  },
-  swamp: { ...plain, ...swamp, name: 'The swamp fort', about: 'Unfair on purpose. Two dry paths lead through a great marsh to an earth fort. Everywhere else is slow going', clearing: oval(88, 60), seed: 1814, relief: 0.4 },
   desert: {
     ...plain, name: 'The pyramids', about: 'Open sand between two pyramids, with dunes, mud-brick villages and a grove of palms', clearing: oval(210, 160), desert: true, seed: 1798, treeSpacing: 2.6, relief: 0.9,
     hills: [...twins({ ...spot(7, 25), radius: 12, height: 5, stretch: 2.3, turn: ALONG_THE_MIDDLE + 0.25 }), ...twins({ ...spot(-24, -9), radius: 9, height: 3.2, stretch: 1.8, turn: ALONG_THE_MIDDLE - 0.4 })],
@@ -239,6 +137,7 @@ export const MAPS: Record<Exclude<MapId, 'random'>, MapSpec> = {
     ...plain, ...village, name: 'The village', about: 'Street fighting around a church and its square', clearing: oval(78, 51), seed: 1815,
     hills: twins({ ...spot(0, 45), radius: 13, height: 5, stretch: 1.4, turn: ALONG_THE_MIDDLE }), copses: twins(oval(7, 6, spot(-37, 17))),
   },
+  city: { ...plain, ...city, name: 'The city', about: 'Nothing but streets and tall houses. Fight from corner to corner, around a great square', clearing: oval(210, 160), seed: 1806, relief: 0.35 },
   redoubt: {
     ...plain, name: 'The great redoubt', about: 'Storm the earth fort on the hill, or hold it with cannons', clearing: oval(78, 52), seed: 1812,
     hills: [{ x: 0, z: 0, radius: 23, height: 6 }, ...twins({ ...spot(38, 10), radius: 13, height: 4.5 })],

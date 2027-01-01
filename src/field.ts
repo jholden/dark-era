@@ -5,11 +5,11 @@ import { Army, type Blow, type Detail, type Figure } from './army';
 import { blow, turnWind } from './flags';
 import { FogOfWar } from './fog';
 import { Shine } from './shine';
-import { buildLandscape, planned, drawTrees, groundHeight, letFall, driftFalling, scar, setGround, showWorks, addFinery, type Landscape, swingDoors } from './landscape';
+import { buildLandscape, planned, drawTrees, groundHeight, letFall, driftFalling, scar, setGround, showWorks, toppleTrees, addFinery, type Landscape, swingDoors } from './landscape';
 import { lightOf, type Light } from './light';
 import { buildMist } from './mist';
 import type { MapId } from './battlefields';
-import { MAP, TREE, WALL_CLICK, groundOf, type Ground, type Mark, type Point } from './map';
+import { MAP, TREE, TREE_CLICK, WALL_CLICK, groundOf, type Ground, type Mark, type Point } from './map';
 import type { BattleView, Nation, Recruit } from './protocol';
 import { GUN_CREW, JUMP, SHELL, carriesTorch, isMounted, isMusketeer, type Side, type UnitType } from './sim';
 import { clarity, stormKind } from './weather';
@@ -165,6 +165,7 @@ export class Field {
       const { from, to } = mark.raised;
       for (const t of [0.15, 0.5, 0.85]) { const x = from.x + (to.x - from.x) * t, z = from.z + (to.z - from.z) * t; this.smoke.dust(new THREE.Vector3(x, groundHeight(x, z) + 0.5, z), 5); }
     }
+    if (mark.felled) this.sound.timber(mark.x, mark.z);
     const planks = mark.planks ?? (mark.bridge && mark);
     if (planks) {
       for (let i = -1; i <= 1; i++) this.smoke.dust(new THREE.Vector3(planks.x + i, groundHeight(planks.x, planks.z) + 0.3, planks.z + i), 4);
@@ -513,6 +514,7 @@ export class Field {
     if (detail !== this.treesDrawn) { this.treesDrawn = detail; drawTrees(this.landscape, this.foliage(detail)); }
     for (const f of this.living()) f.fence = f.horse && f.speed > 0.3 ? this.ground.fenceAhead(f, f.heading, JUMP.from) : null;
     swingDoors(this.landscape, this.openDoors, pace);
+    toppleTrees(this.landscape, pace);
     this.army.animate(pace, this.scenic ? NOBODY : selected, detail, this.scenic ? null : this.side, this.view.setFromProjectionMatrix(this.sight.multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse)));
     const { falling } = this.landscape, over = new THREE.Vector3(this.focus.x, height, this.focus.z);
     driftFalling(falling, new THREE.Vector3(over.x + sin * this.zoom * 0.35, height + this.zoom * 0.25, over.z + cos * this.zoom * 0.35), over.clone().sub(this.wasOver), Math.max(16, this.zoom * 1.3), this.storm.now, pace);
@@ -678,6 +680,9 @@ export class Field {
     const wallNear = (rampart: boolean) => (p: Point) => { const wall = this.ground.nearestWall(p, WALL_CLICK); return wall?.rampart === rampart ? wall : null; };
     return this.under(screenX, screenY, 1, wallNear(false)) ?? this.under(screenX, screenY, 4, wallNear(true));
   }
+
+  /** The tree he points at, by the foot of its trunk or a little higher. */
+  treeAt(screenX: number, screenY: number): Point | null { return this.under(screenX, screenY, 1.5, (p) => this.ground.treeNear(p, TREE_CLICK)); }
 
   private onScreen(f: Figure, up: number): { x: number; y: number } {
     const p = new THREE.Vector3(f.x, f.y + up, f.z).project(this.camera);

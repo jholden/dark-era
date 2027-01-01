@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import type { Building } from './battlefields';
 import type { FogOfWar } from './fog';
 import { WINDOW, groundHeight, houseSize, looksOf, roofsOf } from './landscape';
-import { FLOOR_HEIGHT, randomFrom, type Ground } from './map';
+import { FLOOR_HEIGHT, MAP, randomFrom, type Ground } from './map';
 
 type Piece = 'tile' | 'ridge' | 'block' | 'straw' | 'leaf';
 const UP = new THREE.Vector3(0, 1, 0);
@@ -89,6 +89,7 @@ export function dressBuildings(fog: FogOfWar, ground: Ground, relief: string | u
 
   const none = () => false;
   for (const b of ground.buildings) {
+    if (Math.abs(b.x) > MAP.halfWidth + 4 || Math.abs(b.z) > MAP.halfDepth + 4) continue; // too far off to see it
     const { kind, look, halfWidth: w, halfDepth: d } = b;
     base.compose(at.set(b.x, groundHeight(b.x, b.z), b.z), turn.setFromAxisAngle(UP, b.turn), size.set(1, 1, 1));
     if (kind === 'house') {

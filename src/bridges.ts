@@ -114,30 +114,34 @@ export function timberBridge(from: Point, to: Point, random: () => number): THRE
 }
 
 /** A basket woven of willow, open at both ends and filled with earth. */
-function gabion(random: () => number): THREE.BufferGeometry[] {
+function gabion(filling: number, random: () => number): THREE.BufferGeometry[] {
   const high = 0.88, around = 14, rows = 9, weave = new THREE.CylinderGeometry(0.29, 0.27, high, around, rows, true), p = weave.attributes.position;
   for (let i = 0; i < p.count; i++) { const row = Math.floor(i / (around + 1)), column = i % (around + 1), out = 1 + ((row + (column % around)) % 2 ? 0.055 : -0.03); p.setXYZ(i, p.getX(i) * out, p.getY(i) + high / 2, p.getZ(i) * out); }
   weave.computeVertexNormals();
-  return [paint(weave, shaded(0x8a6d43, random, 0.3)), ...Array.from({ length: 7 }, (_, i) => { const a = (i / 7) * Math.PI * 2 + 0.2; return limb([[Math.cos(a) * 0.285, 0.05, Math.sin(a) * 0.285], [Math.cos(a) * 0.3, high + 0.08 + random() * 0.09, Math.sin(a) * 0.3]], [0.016, 0.009], 0x6f5535, { sides: 4, rings: 2 }); }), fieldstone([0.56, 0.24, 0.56], shaded(0x5b4730, random, 0.3), random).translate(0, high - 0.02, 0)];
+  return [paint(weave, shaded(0x8a6d43, random, 0.3)), ...Array.from({ length: 7 }, (_, i) => { const a = (i / 7) * Math.PI * 2 + 0.2; return limb([[Math.cos(a) * 0.285, 0.05, Math.sin(a) * 0.285], [Math.cos(a) * 0.3, high + 0.08 + random() * 0.09, Math.sin(a) * 0.3]], [0.016, 0.009], 0x6f5535, { sides: 4, rings: 2 }); }), fieldstone([0.56, 0.24, 0.56], shaded(filling, random, 0.3), random).translate(0, high - 0.02, 0)];
 }
 
-/** One stretch of a bank that sappers dig, seen from behind: earth heaped up toward the enemy, a row of baskets to hold it, a bundle of brushwood on top, and stakes pointing out over the ditch. Each piece has its own place, so that a cannonball can scatter it. */
-export function fieldwork({ from, to }: Wall, ditch: Point, high: (x: number, z: number) => number, random: () => number): { part: THREE.BufferGeometry; x: number; z: number }[] {
+/** The colors of a bank: its top, its foot, the lumps that fell off it and what is in the baskets. */
+const HEAPS = { earth: [0x66502f, 0x5b4729, 0x6b5434, 0x5b4730], sand: [0xc9a468, 0xba9459, 0xc39d64, 0xb48e55], snow: [0xdde6f0, 0xc9d5e4, 0xe4ebf3, 0xd3deea] };
+/** One stretch of a bank that sappers dig, seen from behind: earth, sand or snow heaped up toward the enemy, a row of baskets or blocks of packed snow to hold it, a bundle of brushwood on top, and stakes pointing out over the ditch. Each piece has its own place, so that a cannonball can scatter it. */
+export function fieldwork({ from, to }: Wall, ditch: Point, stuff: keyof typeof HEAPS, high: (x: number, z: number) => number, random: () => number): { part: THREE.BufferGeometry; x: number; z: number }[] {
   const long = distance(from, to), dx = (to.x - from.x) / long, dz = (to.z - from.z) / long, front = (ditch.x - from.x) * -dz + (ditch.z - from.z) * dx > 0 ? 1 : -1, turn = Math.atan2(-dz, dx), pieces: { part: THREE.BufferGeometry; x: number; z: number }[] = [];
   /** So far along the bank, toward the enemy and up. Parts are made facing the enemy along z. */
   const put = (part: THREE.BufferGeometry, along: number, ahead: number, up = 0) => {
     const x = from.x + dx * along - dz * front * ahead, z = from.z + dz * along + dx * front * ahead;
     pieces.push({ part: part.rotateY(turn + (front > 0 ? 0 : Math.PI)).translate(x, high(x, z) + up, z), x, z });
   };
+  const [top, foot, lumps, filling] = HEAPS[stuff], spread = stuff === 'earth' ? 1 : 0.45;
   const clods = Math.max(3, Math.round(long / 0.42));
   for (let i = 0; i < clods; i++) {
     const along = ((i + 0.5) / clods) * long, tall = 0.94 + random() * 0.12;
-    put(clod([1.25 + random() * 0.3, tall * 1.7, 1.35 + random() * 0.2], shaded(0x66502f, random, 0.16), random), along, 0.2, 0.08);
-    put(clod([0.9 + random() * 0.4, 0.55, 0.9], shaded(0x5b4729, random, 0.2), random), along + (random() - 0.5) * 0.3, 0.72 + random() * 0.12, 0.02);
-    for (let k = 0; k < 5; k++) { const size = 0.07 + random() * 0.13; put(fieldstone([size * 1.3, size, size], shaded(0x6b5434, random, 0.5), random, 0), along + (random() - 0.5) * 0.6, 0.5 + random() * 0.9, 0.1 + Math.max(0, 0.5 - random() * 0.7)); }
+    put(clod([1.25 + random() * 0.3, tall * 1.7, 1.35 + random() * 0.2], shaded(top, random, 0.16 * spread), random), along, 0.2, 0.08);
+    put(clod([0.9 + random() * 0.4, 0.55, 0.9], shaded(foot, random, 0.2 * spread), random), along + (random() - 0.5) * 0.3, 0.72 + random() * 0.12, 0.02);
+    for (let k = 0; k < 5; k++) { const size = 0.07 + random() * 0.13; put(fieldstone([size * 1.3, size, size], shaded(lumps, random, 0.5 * spread), random, 0), along + (random() - 0.5) * 0.6, 0.5 + random() * 0.9, 0.1 + Math.max(0, 0.5 - random() * 0.7)); }
   }
   const baskets = Math.max(2, Math.round(long / 0.62));
-  for (let i = 0; i < baskets; i++) for (const part of gabion(random)) put(part, ((i + 0.5) / baskets) * long, -0.34);
+  if (stuff === 'snow') for (let row = 0; row < 3; row++) for (let i = 0; i < baskets; i++) put(fieldstone([long / baskets + 0.05, 0.36, 0.5], shaded(filling, random, 0.14), random, 2), ((i + (row % 2 ? 0.25 : 0.75)) / baskets) * long, -0.32 + row * 0.04, 0.14 + row * 0.3);
+  else for (let i = 0; i < baskets; i++) for (const part of gabion(filling, random)) put(part, ((i + 0.5) / baskets) * long, -0.34);
   const middle = high((from.x + to.x) / 2, (from.z + to.z) / 2), start = high(from.x, from.z) - middle, end = high(to.x, to.z) - middle, [left, right] = front > 0 ? [start, end] : [end, start]; // the bundle follows the slope, below the muskets
   for (let i = 0; i < 9; i++) { const lift = random() * 0.1; put(limb([[-long / 2 - 0.05 + random() * 0.15, left + lift, (random() - 0.5) * 0.17], [0, lift + random() * 0.04, (random() - 0.5) * 0.17], [long / 2 + 0.05 - random() * 0.15, right + lift, (random() - 0.5) * 0.17]], [0.022, 0.026, 0.014], shaded(0x6d5434, random, 0.5), { sides: 5, rings: 4 }), long / 2, -0.2, 0.91); } // the bundle
   const stakes = Math.max(2, Math.round(long / 0.5));

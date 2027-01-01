@@ -15,6 +15,7 @@ export const ICONS: Record<string, string> = {
   face: icon('<path d="M5 21V13a6 6 0 0 1 6-6h9M16 3l4 4-4 4M2 21h6"/>'),
   dig: icon('<path d="M2 20c3-7 8-9 11-9s6 3 9 9zM12 2v9M9 2h6M9.5 8L12 11l2.5-3"/>'),
   build: icon('<path d="M4 21L14 10M10 6l4-3 7 7-3 4zM10 6l4 4"/>'),
+  chop: icon('<path d="M5 21L15 6M12 4l3 2 5-1-1 7-6-3-3-2z"/>'),
   bridge: icon('<path d="M2 9h20M2 13h20M5 9v11M12 9v11M19 9v11M2 5v4M22 5v4"/>'),
   stop: icon('<path d="M8 3h8l5 5v8l-5 5H8l-5-5V8zM8 12h8"/>'),
   general: icon('<path d="M2 15c3-7 7-9 10-9s7 2 10 9c-6-3-14-3-20 0zM12 6v5M6 18h12"/>'),

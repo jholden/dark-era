@@ -4,24 +4,25 @@ import { NAME_LENGTH, NATIONS, type Nation } from './protocol';
 export interface Writer { name: string; nation: Nation } // `name` is '' if he gave none
 type About = 'truce' | 'surrender' | 'farewell';
 interface Choice { label: string; key?: string; quiet?: boolean; act: () => void }
-interface Message { about: About; from: Writer; to: Writer; time: string; comes: 'sealed' | 'open' | 'unsigned'; choices?: Choice[]; note?: string }
+interface Message { about: About; from: Writer; to: Writer; time: string; comes: 'sealed' | 'open' | 'unsigned'; choices?: Choice[]; note?: string; which: number; where: string } // `which` text it is, the same for both generals, and `where` the men fell
 
-const TEXTS: Record<About, string[]> = {
+const TEXTS: Record<About, ((where: string) => string)[]> = {
   truce: [
-    'Enough brave men lie on this field already. Let our guns fall silent for half a minute, so that both armies may catch their breath.',
-    'Your men have fought with honor, and so have mine. I propose that we hold our fire for half a minute and see to our ranks.',
-    'The smoke is so thick that neither of us can see what we are fighting for. Grant me half a minute of peace, and I will grant you the same.',
-    'My drummers are weary, and I dare say yours are too. Shall we rest our arms for half a minute, as gentlemen?',
+    (where) => `Enough brave men lie ${where} already. Let our guns fall silent for half a minute, so that both armies may catch their breath.`,
+    (where) => `Your men have fought with honor, and so have mine, but too many of them are down ${where}. I propose that we hold our fire for half a minute and see to our ranks.`,
+    (where) => `The smoke is so thick that neither of us can count the men who are down ${where}. Grant me half a minute of peace, and I will grant you the same.`,
+    (where) => `My drummers are weary, and too many of their friends lie ${where}. Shall we rest our arms for half a minute, as gentlemen?`,
   ],
   surrender: [
-    'My men have given all that I could ask of them, and I will not ask for more. The field is yours. I trust you to treat them well.',
-    'You have beaten me fairly. I lay down my sword before you, and ask only that my men may go home.',
-    'My drums are silent and my ranks are thin. I surrender this army to you, and with it the day.',
+    (where) => `So many of my men are down ${where} that I will not ask the rest for more. The day is yours. I trust you to treat them well.`,
+    (where) => `You have beaten me fairly. I lay down my sword before you, and ask only that we may bury the men who lie ${where} and go home.`,
+    (where) => `My drums are silent, and the best of my men lie ${where}. I surrender this army to you, and with it the day.`,
   ],
-  farewell: ['I can fight no longer. My army is yours now. Lead it better than I did, and win this day for both of us.'],
+  farewell: [(where) => `Too many of my men are down ${where}, and I can fight no longer. My army is yours now. Lead it better than I did, and win this day for both of us.`],
 };
 const CLOSINGS: Record<About, string> = { truce: 'Your honorable enemy,', surrender: 'Your defeated enemy,', farewell: 'Your friend,' };
 const STAYS = 2800; // milliseconds that an answered letter can still be read
+const dated = (time: string) => `On the field of battle, ${time}`;
 const titled = ({ name, nation }: Writer) => name || `the General of ${NATIONS[nation].name}`;
 const part = <K extends keyof HTMLElementTagNameMap>(tag: K, className: string, textContent = '') => Object.assign(document.createElement(tag), { className, textContent });
 
@@ -29,22 +30,20 @@ export class Letter {
   private sheet: HTMLElement | null = null;
   private leaves: ReturnType<typeof setTimeout> | undefined;
   private inside: HTMLElement | null = null; // what a folded letter says
-  private last = -1; // which text came last, so the next is another
   about: About | null = null;
 
   constructor(private readonly desk: HTMLElement) {}
 
   get isFolded() { return this.inside !== null; }
   /** Puts a letter on the desk, in place of any other. */
-  open({ about, from, to, time, comes, choices = [], note }: Message) {
+  open({ about, from, to, time, comes, choices = [], note, which, where }: Message) {
     this.clear();
     this.about = about;
     const texts = TEXTS[about];
-    this.last = (this.last + 1 + Math.floor(Math.random() * Math.max(1, texts.length - 1))) % texts.length;
     const sheet = part('article', `letter ${comes}`), seal = part('span', 'seal', NATIONS[from.nation].name[0]);
     seal.style.setProperty('--wax', NATIONS[from.nation].color);
     sheet.classList.toggle('cramped', Math.max(from.name.length, to.name.length) > NAME_LENGTH); // two generals
-    sheet.append(part('small', '', `On the field of battle, ${time}`), part('p', 'greeting', `To ${titled(to)},`), part('p', '', texts[this.last]), part('p', 'farewell', CLOSINGS[about]), part('p', 'signature', from.name || `General of ${NATIONS[from.nation].name}`), seal);
+    sheet.append(part('small', 'date', dated(time)), part('p', 'greeting', `To ${titled(to)},`), part('p', '', texts[which % texts.length](where)), part('p', 'farewell', CLOSINGS[about]), part('p', 'signature', from.name || `General of ${NATIONS[from.nation].name}`), seal);
     if (note) sheet.append(part('p', 'waiting', note));
     if (choices.length) {
       const row = part('div', 'answers');
@@ -75,6 +74,8 @@ export class Letter {
     folded.classList.add('broken');
     setTimeout(() => { if (this.sheet === inside) folded.replaceWith(inside); else folded.remove(); }, 380);
   }
+  /** The letter you signed has arrived, and bears that time on both sides. */
+  arrive(time: string) { this.sheet?.querySelector('.date')?.replaceChildren(dated(time)); }
   /** Your name and your seal go under a letter you have written. */
   sign() {
     this.sheet?.classList.replace('unsigned', 'signed');

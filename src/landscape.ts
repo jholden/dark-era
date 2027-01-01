@@ -42,20 +42,20 @@ export const sway = (stiffness: string, amount: number) => `
   vec2 lean = vec2(dot(instanceMatrix[0].xz, windDirection), dot(instanceMatrix[2].xz, windDirection));
   transformed.xz += lean * bendBy;`;
 
-export interface Landscape { group: THREE.Group; surface: THREE.Mesh; grass: THREE.Object3D; falling: Falling; ground: Ground; scarred: boolean; lamps: boolean; chimneys: THREE.Vector3[]; built: THREE.Material; land: Land; doors: Doors | null; lawn?: Lawn; dressed?: boolean; sites: Map<string, THREE.Mesh> } // `built` is for what sappers build
+export interface Landscape { group: THREE.Group; surface: THREE.Mesh; grass: THREE.Object3D; falling: Falling; ground: Ground; scarred: boolean; toppling: Toppling[]; lamps: boolean; chimneys: THREE.Vector3[]; built: THREE.Material; land: Land; doors: Doors | null; lawn?: Lawn; dressed?: boolean; sites: Map<string, THREE.Mesh> } // `built` is for what sappers build
 export function buildLandscape(fog: FogOfWar, ground: Ground, lamps: boolean): Landscape {
   setGround(ground);
   const group = new THREE.Group();
   const land = new Land(ground);
   const surface = buildSurface(fog, ground, land);
-  const grass = new THREE.Group().add(buildGrass(fog, ground, land)), rocks = buildRocks(fog, ground, land);
-  const { snowy, desert } = ground.spec;
-  if (!snowy && !desert) grass.add(buildFlowers(fog, ground, land));
-  if (!desert) grass.add(...buildUndergrowth(fog, ground, land), ...buildBanks(fog, ground));
+  const { snowy, desert, town } = ground.spec, grass = new THREE.Group();
+  if (!town) grass.add(buildGrass(fog, ground, land));
+  if (!snowy && !desert && !town) grass.add(buildFlowers(fog, ground, land));
+  if (!desert && !town) grass.add(...buildUndergrowth(fog, ground, land), ...buildBanks(fog, ground));
   const doors = buildDoors(fog, ground);
   const falling = snowy ? buildFlakes(new THREE.Color(1, 1, 1), 0.75, CALM_FLAKES) : desert ? buildFlakes(new THREE.Color(0.8, 0.6, 0.36), 0.5, 0) : buildRain();
-  group.add(surface, grass, ...buildTrees(fog, ground), rocks, ...buildFarms(fog, ground, lamps), ...buildRiver(fog, ground), ...(desert ? [] : buildFences(fog, ground, land)), ...(doors ? [doors.mesh] : []), falling);
-  return { land, doors, group, surface, grass, falling, ground, scarred: false, sites: new Map(), lamps, chimneys: ground.buildings.filter((b) => b.kind === 'house' && b.look % 3 !== 2 && !desert).map(chimneyTop), built: fog.apply(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 }), { color: 'diffuseColor.rgb *= 0.65 + 0.6 * noise(vField.xz * 6.0 + vField.y * 5.0);' }) };
+  group.add(surface, grass, ...buildTrees(fog, ground), ...(town ? [] : [buildRocks(fog, ground, land)]), ...buildFarms(fog, ground, lamps), ...buildRiver(fog, ground), ...(desert ? [] : buildFences(fog, ground, land)), ...(doors ? [doors.mesh] : []), falling);
+  return { land, doors, group, surface, grass, falling, ground, scarred: false, toppling: [], sites: new Map(), lamps, chimneys: ground.buildings.filter((b) => b.kind === 'house' && b.look % 3 !== 2 && !desert).map(chimneyTop), built: fog.apply(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 }), { color: 'diffuseColor.rgb *= 0.65 + 0.6 * noise(vField.xz * 6.0 + vField.y * 5.0);' }) };
 }
 
 /** What only the highest graphics show: the craft in the buildings, and grass and wheat, which don't do well in snow or sand. */
@@ -65,7 +65,7 @@ export function addFinery(landscape: Landscape, fog: FogOfWar) {
     for (const mesh of dressBuildings(fog, ground, ground.spec.snowy ? SNOW_CAPS : undefined)) { mesh.userData.finery = true; group.add(mesh); }
     landscape.dressed = true;
   }
-  if (landscape.lawn || ground.spec.snowy || ground.spec.desert) return;
+  if (landscape.lawn || ground.spec.snowy || ground.spec.desert || ground.spec.town) return;
   landscape.lawn = buildLawn(fog, ground, surface, GRID.columns, GRID.rows, MAP.halfWidth * 2 + 60, MAP.halfDepth * 2 + 60, landscape.land);
   for (const mesh of landscape.lawn.meshes) { mesh.userData.finery = true; group.add(mesh); }
 }
@@ -94,6 +94,7 @@ export function scar(landscape: Landscape, mark: Mark) {
       rocks.instanceMatrix.needsUpdate = true;
     }
   }
+  if (mark.felled) topple(landscape, mark, mark.felled.heading);
   if (mark.raised) group.add(earthwork(mark.raised, mark, landscape.built));
   if (mark.bridge) group.add(bridgeOfTimber(mark.bridge, landscape.built));
   if (mark.planks?.sinks) { const { planks } = mark; group.remove(...group.children.filter(({ userData: { bridge } }) => bridge && distance(bridge, planks) < 0.1)); }
@@ -103,6 +104,37 @@ export function scar(landscape: Landscape, mark: Mark) {
     if (cracked) tumbleStones(farms.geometry, stones, cracked, 1.1, RAMPART.high - 1.1); // only the top comes off
     else tumbleStones(farms.geometry, stones, breach!, city ? RAMPART.breach / 2 : 1.35);
   }
+}
+/** A tree that falls over its stump, lies there while it is cut up, and is gone. */
+interface Toppling { mesh: THREE.InstancedMesh; i: number; stood: THREE.Matrix4; axis: THREE.Vector3; time: number }
+const TOPPLES = { high: 0.4, seconds: 1.9, lies: 12, turn: 1.5 };
+function topple(landscape: Landscape, { x, z }: Point, heading: number) {
+  const stood = new THREE.Matrix4();
+  let size = 1;
+  for (const mesh of landscape.group.children) if (mesh instanceof THREE.InstancedMesh && mesh.name === 'trees') for (let i = 0; i < mesh.count; i++) {
+    mesh.getMatrixAt(i, stood);
+    if (Math.hypot(stood.elements[12] - x, stood.elements[14] - z) > 0.1) continue;
+    size = stood.getMaxScaleOnAxis();
+    landscape.toppling.push({ mesh, i, stood: stood.clone(), axis: new THREE.Vector3(Math.cos(heading), 0, -Math.sin(heading)), time: 0 });
+  }
+  const high = TOPPLES.high + 0.2, stump = new THREE.Mesh(merge([paint(new THREE.CylinderGeometry(0.27, 0.36, high, 11).translate(0, high / 2 - 0.2, 0), 0x4f3d2a), paint(new THREE.CylinderGeometry(0.25, 0.25, 0.02, 11).translate(0, TOPPLES.high, 0), 0xc9a873)]), landscape.built);
+  stump.scale.set(size, 1, size);
+  stump.position.set(x, groundHeight(x, z), z);
+  stump.castShadow = stump.receiveShadow = true;
+  landscape.group.add(stump);
+}
+export function toppleTrees(landscape: Landscape, dt: number) {
+  const turned = new THREE.Matrix4(), foot = new THREE.Vector3();
+  for (const tree of landscape.toppling) {
+    tree.time += dt;
+    const { mesh, i, stood, axis, time } = tree, angle = TOPPLES.turn * Math.min(1, time / TOPPLES.seconds) ** 2.6; // slowly at first
+    foot.setFromMatrixPosition(stood).y += TOPPLES.high;
+    turned.makeRotationAxis(axis, angle).setPosition(foot).multiply(new THREE.Matrix4().makeTranslation(-foot.x, -foot.y, -foot.z)).multiply(stood);
+    mesh.setMatrixAt(i, time < TOPPLES.lies ? turned : turned.makeScale(0, 0, 0));
+    mesh.instanceMatrix.needsUpdate = true;
+    if (time >= TOPPLES.seconds && time - dt < TOPPLES.seconds) mesh.computeBoundingSphere();
+  }
+  landscape.toppling = landscape.toppling.filter(({ time }) => time < TOPPLES.lies);
 }
 /** Lowers the ground around a crater, bares the earth, and works out the light again. */
 function dig(geometry: THREE.BufferGeometry, ground: Ground, { x, z, radius }: Mark) {
@@ -159,12 +191,31 @@ const bumps = (pattern: string, strength: number) => `
     float dx = BUMP(q + e.xy) - BUMP(q - e.xy), dz = BUMP(q + e.yx) - BUMP(q - e.yx);
     normal = normalize(normal - (viewMatrix * vec4(dx, 0.0, dz, 0.0)).xyz * ${strength.toFixed(2)}); }`;
 
+/** The streets of a town are paved with bricks: in rows, and around the great square in a zigzag. */
+const BRICKS = `
+    vec2 way = vec2(dot(vField.xz, vec2(${ACROSS.x}, ${ACROSS.z})), dot(vField.xz, vec2(${FORWARD.x}, ${FORWARD.z}))), laid = way * 3.0, brick, at; // at: where in its brick this is, two long and one wide
+    bool square = abs(way.x) < 17.0 && abs(way.y) < 12.6;
+    if (square) {
+      laid = vec2(laid.x + laid.y, laid.y - laid.x) * 0.7071;
+      vec2 cell = floor(laid), inside = fract(laid);
+      float turn = mod(cell.x - cell.y, 4.0);
+      if (turn < 1.5) { brick = cell - vec2(turn, 0.0); at = inside + vec2(turn, 0.0); }
+      else { brick = cell - vec2(0.0, 3.0 - turn); at = inside.yx + vec2(3.0 - turn, 0.0); }
+    } else {
+      laid.x += mod(floor(laid.y), 2.0);
+      brick = vec2(floor(laid.x * 0.5), floor(laid.y)); at = vec2(mod(laid.x, 2.0), fract(laid.y));
+    }
+    float near = 1.0 - smoothstep(22.0, 70.0, length(vField - cameraPosition)); // too small to see from far away
+    float seam = (1.0 - smoothstep(0.03, 0.1, min(min(at.x, 2.0 - at.x), min(at.y, 1.0 - at.y)))) * near, tint = mix(0.5, fract(sin(dot(brick, vec2(12.99, 78.23))) * 437.58), 0.35 + 0.65 * near);
+    vec3 bricks = mix(vec3(0.215, 0.12, 0.092), vec3(0.365, 0.225, 0.17), tint);
+    dirt = mix(bricks, vec3(0.17, 0.15, 0.13), seam * 0.8) * (0.85 + 0.2 * worn);`;
 /** Roads with worn edges and wheel ruts, and fields in rows. `vCover` holds how much of each there is, then which way the rows run. A wheat field counts below zero. */
-const coverColor = (snowy: boolean, desert = false) => `
+const coverColor = (snowy: boolean, desert = false, paved = false) => `
   {
     float worn = noise(vField.xz * 1.6) * 0.6 + noise(vField.xz * 5.0) * 0.4;
     float road = smoothstep(0.4, 0.62, vCover.x + (worn - 0.5) * 0.5);
     vec3 dirt = ${snowy ? 'vec3(0.36, 0.33, 0.31)' : desert ? 'vec3(0.5, 0.33, 0.16)' : 'vec3(0.27, 0.2, 0.125)'} * (0.72 + 0.55 * worn);
+    ${paved ? BRICKS : ''}
     diffuseColor.rgb = mix(diffuseColor.rgb, dirt, road * ${snowy ? '0.62' : desert ? '0.6' : '0.85'});
     float field = smoothstep(0.35, 0.6, abs(vCover.y) + (worn - 0.5) * 0.35);
     if (field > 0.0) {
@@ -273,7 +324,7 @@ function buildSurface(fog: FogOfWar, ground: Ground, land: Land): THREE.Mesh {
       float much = close * 0.55 * smoothstep(0.35, 0.65, noise(r * 0.12 + 5.0)) * (1.0 - smoothstep(0.2, 0.6, vCover.x));
       normal = normalize(normal - (viewMatrix * vec4(RIPPLE(r + e.xy) - RIPPLE(r - e.xy), 0.0, RIPPLE(r + e.yx) - RIPPLE(r - e.yx), 0.0)).xyz * much); } }`,
   } : {
-    declare: 'attribute vec4 cover; varying vec4 vCover;', vertex: 'vCover = cover;', declareFragment: 'varying vec4 vCover;', color: grassy + coverColor(false), relief: bumps('noise(p * 1.1) * 0.6 + noise(p * 3.7) * 0.4', 0.85) + PUDDLES,
+    declare: 'attribute vec4 cover; varying vec4 vCover;', vertex: 'vCover = cover;', declareFragment: 'varying vec4 vCover;', color: grassy + coverColor(false, false, !!ground.spec.town), relief: bumps('noise(p * 1.1) * 0.6 + noise(p * 3.7) * 0.4', 0.85) + PUDDLES,
   });
   const mesh = new THREE.Mesh(geometry, material);
   mesh.receiveShadow = true;
@@ -552,6 +603,7 @@ function buildTrees(fog: FogOfWar, ground: Ground): THREE.InstancedMesh[] {
         leaves.setMatrixAt(i, matrix);
         leaves.setColorAt(i, color.setHSL(0.17 + random() * 0.12, 0.25, 0.78 + random() * 0.2));
       });
+      wood.name = leaves.name = 'trees';
       for (const mesh of [wood, leaves]) { mesh.castShadow = mesh.receiveShadow = true; mesh.computeBoundingSphere(); }
       return [wood, leaves];
     });
@@ -591,7 +643,7 @@ function roof(length: number, half: number, eaves: number, height: number, color
 const TIMBER = 0x4a3524, PLASTER = 0xd8ccb0, STONE = 0x8f897c;
 const PLASTERS = [PLASTER, 0xc9b48a, 0xe4ddcc, 0xb9a48c, 0xc7bfae, 0xd6bd9a], ROOFS = [0x84452f, 0x5f5a58, 0x9a8250, 0x6e3f2c, 0x4c5358, 0x94583a, 0x7b6a48], SHUTTERS = [0x3d5a4a, 0x5a2f2a, 0x2f4660, 0x6b5a34, 0x47504a];
 /** How high a house's walls and roof are, and where its chimney stands. */
-export const houseSize = ({ halfWidth: w, look }: Building) => ({ floors: look % 3 === 1 ? 2 : 1, tall: look % 3 === 1 ? 4.7 : 2.9 - (look % 4) * 0.12, steep: 2.1 + (look % 3) * 0.35, chimney: (look % 2 ? -1 : 1) * w * 0.6 });
+export const houseSize = ({ halfWidth: w, look, storeys = look % 3 === 1 ? 2 : 1 }: Building) => ({ floors: storeys, tall: storeys > 1 ? 0.2 + storeys * FLOOR_HEIGHT : 2.9 - (look % 4) * 0.12, steep: 2.1 + (look % 3) * 0.35, chimney: (look % 2 ? -1 : 1) * w * 0.6 });
 /** What a house is made of, and the colors of its shutters and its door. */
 export const looksOf = ({ look }: Building) => { const shutter = SHUTTERS[look % SHUTTERS.length], stony = look % 5 === 3; return { timbered: look % 4 !== 2, stony, shutter, door: look % 2 ? shutter : 0x5b3d26, walls: stony ? 0x9c9484 : PLASTERS[look % PLASTERS.length] }; };
 /** The pitched roofs of a building: how long and wide, where they begin and how high they go, their color, and how far along the building their middle is. */
@@ -618,7 +670,7 @@ function hollowWalls({ halfWidth: w, halfDepth: d }: Building, openings: Opening
       if (to - from > 0.01 && high - low > 0.01) pieces.push(box([(from + to) / 2, (low + high) / 2, out], [to - from, high - low, thick], color));
     };
     let low = -1.6;
-    for (const floor of [0, 1] as const) {
+    for (const floor of [0, 1, 2] as const) {
       const holes = mine.filter((o) => o.floor === floor).map(({ along }) => (wall === 1 || wall === 2 ? -along : along)).sort((a, b) => a - b), up = floor * FLOOR_HEIGHT; // seen from outside, two of the walls run the other way
       if (!holes.length) continue;
       slab(-long, long, low, up + sill);
@@ -632,7 +684,7 @@ function hollowWalls({ halfWidth: w, halfDepth: d }: Building, openings: Opening
     slab(-long, long, low, tall);
     return pieces.map((piece) => piece.rotateY([0, Math.PI, Math.PI / 2, -Math.PI / 2][wall]));
   });
-  return [...parts, box([0, tall / 2 - 0.2, -0.35], [w * 2 - 2, tall, d * 2 - 2.7], PANE), ...doorway(d), ...(openings.some(({ floor }) => floor) ? [box([0, FLOOR_HEIGHT - 0.1, 0], [w * 2 - thick * 2, 0.14, d * 2 - thick * 2], 0x3a2a1c)] : [])];
+  return [...parts, box([0, tall / 2 - 0.2, -0.35], [w * 2 - 2, tall, d * 2 - 2.7], PANE), ...doorway(d), ...[1, 2].filter((floor) => openings.some((o) => o.floor === floor)).map((floor) => box([0, floor * FLOOR_HEIGHT - 0.1, 0], [w * 2 - thick * 2, 0.14, d * 2 - thick * 2], 0x3a2a1c))];
 }
 /** The frame of a front door. */
 const doorway = (d: number) => [...[-1, 1].map((s) => box([s * (DOOR.half + 0.04), DOOR.high / 2, d - 0.05], [0.1, DOOR.high, 0.3], TIMBER)), box([0, DOOR.high + 0.04, d - 0.05], [DOOR.half * 2 + 0.2, 0.1, 0.3], TIMBER)];
@@ -697,7 +749,7 @@ function house(building: Building, openings: Opening[]): THREE.BufferGeometry[] 
   const { halfWidth: w, halfDepth: d } = building, { floors, tall, steep, chimney } = houseSize(building), beam = 0.17;
   const { timbered, stony, walls, shutter } = looksOf(building), besideDoor = DOOR.half + 0.1;
   const posts = [-w, -w / 3, w / 3, w].flatMap((x) => [-1, 1].map((s) => box([x, tall / 2, s * d], [beam, tall, beam], TIMBER)));
-  const rails = [0.95, ...(floors === 2 ? [2.65] : []), tall - 0.08].flatMap((y) => [-1, 1].flatMap((s) => [...(s > 0 && y < DOOR.high ? [-1, 1].map((k) => box([k * (w + besideDoor) / 2, y, d], [w - besideDoor, beam, beam], TIMBER)) : [box([0, y, s * d], [w * 2, beam, beam], TIMBER)]), box([s * w, y, 0], [beam, beam, d * 2], TIMBER)]));
+  const rails = [0.95, ...Array.from({ length: floors - 1 }, (_, i) => 2.65 + i * FLOOR_HEIGHT), tall - 0.08].flatMap((y) => [-1, 1].flatMap((s) => [...(s > 0 && y < DOOR.high ? [-1, 1].map((k) => box([k * (w + besideDoor) / 2, y, d], [w - besideDoor, beam, beam], TIMBER)) : [box([0, y, s * d], [w * 2, beam, beam], TIMBER)]), box([s * w, y, 0], [beam, beam, d * 2], TIMBER)]));
   return [
     ...hollowWalls(building, openings, tall, walls, shutter), ...footing(w, d, 0.08, 0.5, STONE),
     ...(timbered && !stony ? [...posts, ...rails] : []),
@@ -805,7 +857,7 @@ function heaps(from: { x: number; z: number }, to: { x: number; z: number }, ran
 }
 /** What sappers have put up in the middle of a battle, whole or as far as they have come. `done` runs from 0 to 1. */
 function earthwork(wall: Wall, ditch: Point, material: THREE.Material): THREE.Mesh {
-  const pieces = fieldwork(wall, ditch, groundHeight, randomFrom(Math.round((wall.from.x * 13 + wall.from.z * 7) * 10))), stones: Stone[] = [];
+  const pieces = fieldwork(wall, ditch, current.spec.snowy ? 'snow' : current.spec.desert ? 'sand' : 'earth', groundHeight, randomFrom(Math.round((wall.from.x * 13 + wall.from.z * 7) * 10))), stones: Stone[] = [];
   let first = 0;
   for (const { part, x, z } of pieces) { stones.push({ x, z, first, count: part.attributes.position.count }); first += part.attributes.position.count; }
   const mesh = new THREE.Mesh(merge(pieces.map(({ part }) => part)), material);

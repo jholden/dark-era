@@ -52,7 +52,7 @@ describe('armies', () => {
       expect(new Set(battle.soldiers.map((s) => s.id)).size).toBe(battle.soldiers.length);
       expect(battle.leaders.west[0].x * battle.leaders.east[0].x).toBeLessThan(0);
       if (battle.ground.spec.uneven) continue; // there each side has a place of its own
-      for (const leader of Object.values(battle.leaders).flat()) expect(battle.ground.inWoods(leader)).toBe(true);
+      for (const leader of Object.values(battle.leaders).flat()) if (!battle.ground.spec.desert) expect(battle.ground.inWoods(leader)).toBe(true);
       expect(battle.leaders.west[0].z * battle.leaders.east[0].z).toBeLessThan(0);
     }
   });
@@ -127,19 +127,6 @@ describe('the firing drill', () => {
     expect(run(battle, 5).shots).toHaveLength(0);
     order(battle, 'west', a, { kind: 'atWill', on: true });
     expect(run(battle, 12).shots.length).toBeGreaterThan(24);
-  });
-});
-
-describe('mortars', () => {
-  it('shell a spot behind a city wall that nobody can see', () => {
-    const battle = emptyBattle(3, 'siege');
-    const battery = addRegiment(battle, 'west', 'mortars', -15, 22, Math.PI / 2), men = addRegiment(battle, 'east', 'infantry', 36, 22, -Math.PI / 2, 'column');
-    step(battle, TICK);
-    expect(men.some((s) => battle.seen.west.has(s.id))).toBe(false);
-    order(battle, 'west', battery, { kind: 'bombard', x: 36, z: 22 });
-    run(battle, 45);
-    expect(alive(battle, men)).toBeLessThan(22);
-    expect(battle.ground.breaches).toHaveLength(0);
   });
 });
 

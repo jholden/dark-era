@@ -4,7 +4,7 @@ import { CLEAR, STORM, clarity, stormAt, stormKind, type NightEyes, type Weather
 import { formationSlots, type Formation, type Slot } from './formation';
 import type { MapId } from './battlefields';
 import { SMOKE, addSmoke, driftSmoke, type Cloud } from './powder';
-import { BANK, DOOR, WALL_CLICK, RIVER, MAP, clampToMap, distance, groundOf, lookouts, randomFrom, type Ground, type Point, type Mark, type Post } from './map';
+import { BANK, DOOR, TREE_CLICK, WALL_CLICK, RIVER, MAP, clampToMap, distance, groundOf, lookouts, randomFrom, type Ground, type Point, type Mark, type Post, type Tree } from './map';
 
 export type Side = 'west' | 'east';
 export const SLOT_TYPES = ['infantry', 'riflemen', 'mercenaries', 'sabers', 'lancers', 'artillery', 'mortars', 'sappers', 'band'] as const;
@@ -68,7 +68,7 @@ export interface Soldier extends Point {
 }
 
 /** Something sappers build or tear down, shared by everyone who works on it. `left` is how many seconds one man would still need. */
-export interface Labor { at: Point; left: number; mark: Mark; bill?: Bill }
+export interface Labor { at: Point; left: number; mark: Mark; bill?: Bill; tree?: Tree }
 /** Everything that one order builds. It is paid for once, when its first part is done. */
 interface Bill { paid: boolean; parts: Labor[] }
 /** What a house has been through: how far the enemy is with breaking in, in seconds of one man's work, and how many cannonballs have hit it. */
@@ -83,7 +83,7 @@ export type Command =
   | { kind: 'bombard'; x: number; z: number } // breaks down a city wall there
   | { kind: 'man'; x: number; z: number } // foot soldiers line the low wall there
   | { kind: 'enter'; x: number; z: number } // foot soldiers go into the house there
-  | { kind: 'break' | 'bridge'; x: number; z: number } // sappers break down the wall there, or lay a bridge over the river
+  | { kind: 'break' | 'bridge' | 'chop'; x: number; z: number } // sappers break down the wall there, or lay a bridge over the river
   | { kind: 'dig'; x: number; z: number; heading: number } // sappers throw up an earth wall there, with its ditch on that side
   | { kind: 'crew'; gun: number } // foot soldiers take over a cannon that has lost its men
   | { kind: 'form'; formation: Formation }
@@ -305,6 +305,7 @@ export function createBattle(loadouts: Record<Side, Loadout[]>, seed = 1, map: M
   return battle;
 }
 
+const FARTHEST_START = 72; // from the middle, where no forest comes before it
 /** Draws up legions in columns in their side's own corner of the forest, facing the middle of the map. */
 function deploy(battle: Battle, side: Side, slots: Posted[]) {
   // On an uneven map each side has a place of its own to start from. `toCorner` is then the way to its edge of the map.
@@ -315,7 +316,7 @@ function deploy(battle: Battle, side: Side, slots: Posted[]) {
   const wider = start && slots.length > SLOTS ? 2 : 0;
   let back = 0;
   const men: Soldier[] = [];
-  while (!start && battle.ground.forestDepth({ x: toCorner.x * back, z: toCorner.z * back }) < 1.08) back++;
+  while (!start && back < FARTHEST_START && battle.ground.forestDepth({ x: toCorner.x * back, z: toCorner.z * back }) < 1.08) back++;
   if (slots.length > SLOTS) {
     const deep = DEPLOYMENT.reduce((sum, { types, abreast, depth }) => sum + Math.ceil(slots.filter(({ type }) => types.includes(type)).length / (abreast + wider)) * depth, 0);
     back = Math.min(back, edge - 14 - deep);
@@ -458,6 +459,8 @@ export function command(battle: Battle, side: Side, ids: number[], order: Comman
     breakWall(battle, men, order);
   } else if (order.kind === 'bridge') {
     bridgeRiver(battle, men, order);
+  } else if (order.kind === 'chop') {
+    chopTrees(battle, men, order);
   } else if (order.kind === 'atWill') {
     for (const s of men) if (hasGun(s)) s.atWill = order.on;
   } else if (order.kind !== 'truce' && order.kind !== 'refuse') {
@@ -684,6 +687,30 @@ function breakWall(battle: Battle, men: Soldier[], order: Point) {
     for (const flag of group.filter((s) => s.role === 'flag')) sendTo(flag, wall, heading, { ahead: -off - 6, side: 0, turn: 0, rank: 1 }, 'line');
   }
 }
+/** Sappers fell a tree for its timber, which is enough to build one more thing, and go on with the next until they can carry no more. So many men work on each, all on one side of it, and it falls away from them. */
+const FELLING = { crew: 4, time: 200, off: 1.35, apart: 0.95, reach: 14 };
+const isChopped = (battle: Battle) => (tree: Tree) => battle.soldiers.some((s) => s.digs?.tree === tree);
+function chopTrees(battle: Battle, men: Soldier[], order: Point) {
+  for (const group of byRegiment(men.filter((s) => s.type === 'sappers'))) {
+    if (!battle.ground.treeNear(order, TREE_CLICK)) return;
+    release(group);
+    const choppers = group.filter((s) => s.role !== 'flag'), heading = headingTo(middle(group), order);
+    for (let i = 0; i < choppers.length; i += FELLING.crew) {
+      const crew = choppers.slice(i, i + FELLING.crew), tree = battle.ground.treeNear(order, FELLING.reach, isChopped(battle));
+      if (tree) fell(battle, crew, tree);
+      else crew.forEach((s, k) => sendTo(s, order, heading, { ahead: -4, side: (k - 1.5) * 1.1, turn: 0, rank: 1 }, 'line'));
+    }
+    for (const flag of group.filter((s) => s.role === 'flag')) sendTo(flag, order, heading, { ahead: -6, side: 0, turn: 0, rank: 1 }, 'line');
+  }
+}
+function fell(battle: Battle, crew: Soldier[], tree: Tree) {
+  const { x, z } = tree, heading = headingTo(middle(crew), tree), aside = (s: Soldier) => s.x * Math.cos(heading) - s.z * Math.sin(heading);
+  const job: Labor = { at: { x, z }, left: FELLING.time, tree, mark: { x, z, radius: 0, depth: 0, breach: null, felled: { heading } } };
+  [...crew].sort((a, b) => aside(b) - aside(a)).forEach((s, i) => {
+    const way = heading + Math.PI + (i - (crew.length - 1) / 2) * FELLING.apart, spot = clampToMap({ x: x + Math.sin(way) * FELLING.off, z: z + Math.cos(way) * FELLING.off });
+    Object.assign(s, { goal: { ...spot, heading: headingTo(spot, tree) }, formation: 'line', rank: 0, digs: job } satisfies Partial<Soldier>);
+  });
+}
 function bridgeRiver(battle: Battle, men: Soldier[], order: Point) {
   for (const group of byRegiment(men.filter((s) => s.type === 'sappers'))) {
     const site = canBuild(battle, group) && battle.ground.bridgeSite(order, middle(group));
@@ -722,6 +749,12 @@ function labor(battle: Battle, s: Soldier, job: Labor, dt: number, events: Event
   if (job.bill && !job.bill.paid) { job.bill.paid = true; battle.regiments.get(s.regiment)!.works--; }
   battle.ground.scar(job.mark);
   events.marks.push(job.mark);
+  if (!job.tree) return;
+  const legion = battle.regiments.get(s.regiment)!, crew = battle.soldiers.filter((m) => m.digs === job);
+  legion.works = Math.min(SAPPERS.works, legion.works + 1);
+  for (const m of crew) m.digs = null;
+  const next = legion.works < SAPPERS.works && battle.ground.treeNear(job.at, FELLING.reach, isChopped(battle));
+  if (next) fell(battle, crew, next);
 }
 
 /** A house gives good cover, but only a few men fit in, and cannons and crowds at the door drive them out. `force` is how many seconds one man would need to break in. */
@@ -730,7 +763,7 @@ const HOUSE = { reach: 26, cover: 0.32, sideways: 1.35, force: 85, sapper: 4, cr
 function enterHouse(battle: Battle, side: Side, men: Soldier[], at: Point) {
   const { ground } = battle, house = ground.houseNear(at, HOUSE.reach);
   if (house === null || (battle.houses.get(house)?.hits ?? 0) >= HOUSE.ruined || battle.soldiers.some((s) => s.within === house && s.side !== side)) return;
-  const door = ground.doorOf(ground.buildings[house]), room = ground.openingsOf(ground.buildings[house]).length - battle.soldiers.filter((s) => s.house === house && !men.includes(s)).length;
+  const door = ground.doorOf(ground.buildings[house]), room = ground.postsIn(ground.buildings[house]).length - battle.soldiers.filter((s) => s.house === house && !men.includes(s)).length;
   const going = men.filter((s) => s.role === 'soldier' && isMusketeer(s.type)).sort((a, b) => distance(a, door) - distance(b, door)).slice(0, Math.max(0, room));
   const staying = going.filter((s) => s.within === house);
   release(going.filter((s) => !staying.includes(s)));

@@ -11,7 +11,7 @@ Needs Node 22 or newer.
 
 Type your name at the top of the lobby. The game remembers it, and you can change it there any time before a battle.
 
-To play with a friend anywhere, one player creates a party in the lobby and the other types in its four letters. Both need the same version. The public PeerJS service introduces the two computers. Without internet, one player on the same network sends the invite link instead, and his firewall must allow Dark Era. Ctrl+N (Cmd+N on a Mac) starts over.
+To play with a friend anywhere, one player creates a party in the lobby and the other types in its four letters. Both need the same version. Either can leave it again in the lobby. The public PeerJS service introduces the two computers. Without internet, one player on the same network sends the invite link instead, and his firewall must allow Dark Era. Ctrl+N (Cmd+N on a Mac) starts over.
 
 ## Controls
 
@@ -31,7 +31,7 @@ To play with a friend anywhere, one player creates a party in the lobby and the 
 | Call in your reinforcements, once | H |
 | Find yourself | Space |
 | Sappers: build an earth wall or a bridge | Build (O), pick one, click where it goes. Drag to turn a wall |
-| Sappers: bridge a river, break a wall | Right-click it |
+| Sappers: bridge a river, break a wall, chop a tree | Right-click it |
 | Stop | X |
 | Sound on or off | M |
 
@@ -45,7 +45,7 @@ To play with a friend anywhere, one player creates a party in the lobby and the 
 - **Farms:** nobody can walk through a house, a barn or a stone wall, so the way in is by the four gates. Buildings stop bullets, and men close behind a wall are much harder to hit.
 - **Fences:** only horses can cross them. Everyone on foot, and every cannon, has to use the gate or go around.
 - **Houses:** men go in by the front door one after another, and shoot from the windows on their own, one man at each. A few cannonballs drive them out, and sappers break in quickly.
-- **Sappers:** each legion can build four times, earth walls or bridges.
+- **Sappers:** each legion has timber to build four times, earth walls or bridges. Every tree they chop gives them timber for one more, up to four.
 - **Cavalry:** horsemen charge in a curve and come in from the side, unless they start close or something is in the way.
 - **Letters:** generals offer a truce or surrender by letter. Click a folded one to break its seal.
 - **Canister:** cannon fire a spread of small shot at anyone who comes close.

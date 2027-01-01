@@ -47,8 +47,14 @@ inviteLink.searchParams.delete('unreachable');
 $<HTMLInputElement>('link').value = inviteLink.href;
 const scheme = location.protocol === 'https:' ? 'wss' : 'ws';
 const room = `${scheme}://${location.host}/ws?room=${encodeURIComponent(url.searchParams.get('room')!)}`;
-const socket = new WebSocket(room);
-let line: Line = socket; // to the game's server: this computer's own, or in a friend's party his
+let line: Line = openRoom(); // to the game's server: this computer's own, or in a friend's party his
+/** Takes a seat at this computer's own game. */
+function openRoom(): Line {
+  const own = new WebSocket(room);
+  own.onmessage = (event) => { if (line === own) receive(event.data); };
+  own.onclose = () => { if (line === own) hangUp(); };
+  return own;
+}
 const send = (message: ClientMessage) => line.send(JSON.stringify(message));
 
 const field = new Field($<HTMLCanvasElement>('field'), FIRST_MAP);
@@ -82,11 +88,10 @@ const groups = new Map<string, number[]>(); // Ctrl+number selections
 let nameOf = namesFor(0);
 const army = new Map<number, Recruit>(), kills = new Map<number, number>(), fallen: Recruit[] = [];
 let leaving = false, lobbyWaits = false; // on your way out of a finished battle, and whether the lobby is open again already
-let battleMap: MapId = 'forest';
+let battleMap: MapId = 'forest', battleSeed = 0;
 let fatalError = false;
 let justStarted = false;
 
-socket.onmessage = (event) => { if (line === socket) receive(event.data); };
 function receive(text: string) {
   const message: ServerMessage = JSON.parse(text);
   if (message.type === 'lobby') {
@@ -97,6 +102,7 @@ function receive(text: string) {
   } else if (message.type === 'start') {
     leaving = lobbyWaits = false;
     battleMap = message.map;
+    battleSeed = message.mapSeed;
     side = message.side;
     seat = message.seat;
     armies = message.armies;
@@ -112,6 +118,7 @@ function receive(text: string) {
     title.end();
     field.clear();
     field.setMap(message.map, message.mapSeed, message.night);
+    letters = message.mapSeed;
     lastTruce = { left: 0, offer: null, ready: false };
     void loadBattle();
     $<HTMLImageElement>('flag').src = flagPicture(ownNation());
@@ -149,7 +156,6 @@ function receive(text: string) {
     fatalError ||= message.fatal;
   }
 }
-socket.onclose = () => { if (line === socket) hangUp(); };
 function hangUp() {
   if (!fatalError) $('status').textContent = 'Connection lost. Press Ctrl+N (Cmd+N on a Mac) for a new game.';
   $<HTMLButtonElement>('ready').disabled = true;
@@ -224,7 +230,7 @@ const KINDS: Record<SlotType, { name: string; about: string }> = {
   lancers: { name: 'Lancers', about: '12 spears. Best on the charge' },
   artillery: { name: 'Artillery', about: '2 cannon, 8 crew. Hit hard from far away' },
   mortars: { name: 'Mortars', about: '2 mortars, 8 crew. Shoot over walls, but slow and wild' },
-  sappers: { name: 'Sappers', about: '8 men with axes, hammers and shovels. Dig earth walls, lay bridges and break down walls, but poor fighters. Can build 4 things. Right-click a river to bridge it' },
+  sappers: { name: 'Sappers', about: '8 men with axes, hammers and shovels. Dig earth walls, lay bridges and break down walls, but poor fighters. Can build 4 things, and chop trees for more timber' },
   band: { name: 'Band', about: 'Men nearby march and reload faster, and stay brave' },
 };
 const loadout: Loadout = ['infantry', 'infantry', 'riflemen', 'mercenaries', 'sabers', 'lancers', 'artillery', 'band'];
@@ -314,32 +320,64 @@ function showSlots() {
   $('ready').textContent = ready ? 'Not ready' : 'To battle';
 }
 
+/** The party he opened, or the one he joined. */
+let party: { mine: boolean; close(): void } | null = null;
+let partyNews = ''; // why he is on his own again
+function showParty(host: boolean) {
+  const mine = !!party?.mine, guest = party ? !mine : invited && !host;
+  $('party-made').hidden = !mine;
+  $('party').hidden = $('create-party').hidden = mine;
+  $('leave-party').hidden = !mine && !guest;
+  $('leave-party').textContent = mine ? 'Close the party' : 'Leave the party';
+}
+/** Ends the party he opened, which sends his friends home, or goes home himself from someone else's. */
+function leaveParty(news: string) {
+  if (!party) return history.back(); // he followed an invite, so his own game is the page before this one
+  const { mine, close } = party;
+  party = null;
+  partyNews = news;
+  if (!mine) line = openRoom(); // it sends him a new lobby
+  close();
+  showParty(true);
+  $('status').textContent = news;
+}
+$('leave-party').onclick = () => leaveParty(party?.mine ? 'You closed the party.' : 'You left the party.');
 $('create-party').onclick = async () => {
+  partyNews = '';
   const button = $<HTMLButtonElement>('create-party');
   button.disabled = true;
   button.textContent = 'Creating…';
   try {
-    $('party-code').textContent = await openParty(room);
-    $('party').hidden = button.hidden = true;
-    $('party-made').hidden = false;
+    const { code, close } = await openParty(room);
+    $('party-code').textContent = code;
+    party = { mine: true, close };
+    showParty(true);
   } catch {
     $('status').textContent = "Couldn't create a party. Check your internet connection.";
-    button.disabled = false;
-    button.textContent = 'Create a party';
   }
+  button.disabled = false;
+  button.textContent = 'Create a party';
 };
 $('party').onsubmit = async (event) => {
   event.preventDefault();
   const code = readCode($<HTMLInputElement>('code').value), button = $('party').querySelector('button')!;
   if (!code) { $('status').textContent = 'A party code has four letters, like KWRT.'; return; }
   button.disabled = true;
+  partyNews = '';
   $('status').textContent = 'Looking for the party…';
   const early: string[] = []; // what the host says before the line is ready
-  let joined = false;
+  let host: Line | null = null;
   try {
-    line = await joinParty(code, (text) => { if (joined) receive(text); else early.push(text); }, hangUp);
-    joined = true;
-    socket.close();
+    host = await joinParty(code, (text) => { if (!host) early.push(text); else if (line === host) receive(text); }, () => {
+      if (line !== host) return; // he left
+      if (battle) return hangUp();
+      leaveParty(fatalError ? $('status').textContent! : 'Your friend closed the party.');
+      fatalError = false;
+    });
+    const own = line;
+    line = host;
+    party = { mine: false, close: host.close };
+    own.close();
     early.forEach(receive);
   } catch (error) {
     $('status').textContent = (error as Error).message;
@@ -439,11 +477,12 @@ function showLobby(lobby: Extract<ServerMessage, { type: 'lobby' }>) {
     button.disabled = ready || !(empty || computers);
   }
   $('friend').hidden = !(empty || computers) || (!lobby.host && others.length > 0);
-  $('status').textContent = empty
+  showParty(lobby.host);
+  $('status').textContent = (partyNews && `${partyNews} `) + (empty
     ? cameFromFailedJoin && !others.length ? "Couldn't reach that game. Check the invite, and that your friend's game is open." : `${empty === 1 ? 'One place is' : `${empty} places are`} still empty. Create a party for your friends, or pick a difficulty to add ${empty === 1 ? 'a computer' : 'computers'}.`
     : ready ? 'Waiting for the others to get ready.'
     : others.length ? `${others.every((seat) => seat.ready) ? 'Everyone else is ready.' : 'Everyone is here.'}${lobby.host ? '' : ' The host chooses the battlefield.'}`
-    : lobby.difficulty === 'idle' ? 'The enemy army will stand still. Press To battle to start.' : 'Press To battle to start.';
+    : lobby.difficulty === 'idle' ? 'The enemy army will stand still. Press To battle to start.' : 'Press To battle to start.');
   if (!$('lobby').hidden) showSlots();
 }
 
@@ -540,6 +579,13 @@ function showTeam({ commands, winner }: BattleView) {
   else announce(`${teammate} is out of the fight. His army is yours now`, 'bad');
 }
 let lastTruce: BattleView['truce'] = { left: 0, offer: null, ready: false };
+let letters = 0; // which text the next offer of a truce has. It starts from the battle's seed and counts every offer, so both generals read the same
+const PLACES: Partial<Record<MapId, string>> = { village: 'in the streets', city: 'in the streets', stronghold: 'before the farm walls', redoubt: 'on the hill', ridge: 'on the ridges', pass: 'among the rocks' };
+/** Where the fallen lie, as a general would write it. */
+function whereTheyLie(): string {
+  const { desert, ice, snowy, marshes, river } = field.ground.spec;
+  return PLACES[battleMap] ?? (desert ? 'in the dunes' : ice ? 'on the ice' : snowy ? 'in the snow' : marshes.length ? 'in the marsh' : river ? 'along the river' : 'in the field');
+}
 const letter = new Letter($('desk')), writtenNow = () => `after ${$('clock').textContent}`;
 const writer = (of: Side): Writer => { const on = armies.filter((a) => a.side === of); return { name: on.map((a) => a.name).filter(Boolean).join(' and '), nation: on[0].nation }; };
 /** Keeps the truce button up to date, and shows the letters that go back and forth. */
@@ -552,7 +598,7 @@ function showTruce({ truce, countdown, winner, surrendered }: BattleView) {
   if (offer && offer !== was.offer) {
     const mine = offer === 'yours', them = otherSide(side);
     letter.open({
-      about: 'truce', from: writer(mine ? side : them), to: writer(mine ? them : side), time: writtenNow(), comes: mine ? 'open' : 'sealed', note: mine ? 'Your messenger is on his way…' : undefined,
+      about: 'truce', which: letters++, where: whereTheyLie(), from: writer(mine ? side : them), to: writer(mine ? them : side), time: writtenNow(), comes: mine ? 'open' : 'sealed', note: mine ? 'Your messenger is on his way…' : undefined,
       choices: mine ? [] : [{ label: 'Accept', key: 'Y', act: offerTruce }, { label: 'Refuse', quiet: true, act: () => send({ type: 'command', ids: [], command: { kind: 'refuse' } }) }],
     });
   } else if (was.offer && !offer && letter.about === 'truce') letter.stamp(left > 0);
@@ -582,8 +628,9 @@ function showHud(b: BattleView) {
   showTruce(b);
   if (b.surrendered && !surrender.disabled) {
     const them = otherSide(side);
-    if (b.surrendered !== side) letter.open({ about: 'surrender', from: writer(them), to: writer(side), time: writtenNow(), comes: 'sealed', choices: [{ label: 'Accept his sword', act: () => letter.stamp(true) }] });
-    else if (letter.about !== 'surrender') letter.clear();
+    if (b.surrendered !== side) letter.open({ about: 'surrender', which: battleSeed, where: whereTheyLie(), from: writer(them), to: writer(side), time: writtenNow(), comes: 'sealed', choices: [{ label: 'Accept his sword', act: () => letter.stamp(true) }] });
+    else if (letter.about === 'surrender') letter.arrive(writtenNow());
+    else letter.clear();
     announce(b.surrendered === side ? 'You have surrendered' : 'The enemy surrenders!', b.surrendered === side ? 'bad' : 'good');
   }
   surrender.disabled = b.surrendered !== null || !b.commands.length;
@@ -647,7 +694,7 @@ surrender.onclick = () => {
   if (!battle || battle.winner || battle.surrendered) return;
   const ally = field.ally(), heir = ally && armies.find((a) => a.side === side && a.seat === ally.recruit.seat), me = armies.find((a) => a.side === side && a.seat === seat)!;
   letter.open({
-    about: heir ? 'farewell' : 'surrender', from: me, to: heir ?? writer(otherSide(side)), time: writtenNow(), comes: 'unsigned',
+    about: heir ? 'farewell' : 'surrender', which: battleSeed, where: whereTheyLie(), from: heir ? me : writer(side), to: heir ?? writer(otherSide(side)), time: writtenNow(), comes: 'unsigned',
     choices: [{ label: 'Sign and send', act: () => { letter.sign(); send({ type: 'surrender' }); if (heir) setTimeout(() => { if (letter.about === 'farewell') letter.putAway(); }, 3000); } }, { label: 'Tear it up', quiet: true, act: () => letter.putAway() }],
   });
 };
@@ -688,13 +735,18 @@ const isSapper = (f: Figure) => f.recruit.type === 'sappers';
 /** How much more these legions can build together. */
 const buildsLeft = (sappers: Figure[]) => (battle?.legions ?? []).reduce((left, [id, , works]) => left + (sappers.some((f) => f.recruit.regiment === id) ? works : 0), 0);
 
-type Building = 'dig' | 'bridge';
+const OUT_OF_TIMBER = 'These sappers are out of timber. Right-click a tree to chop it';
+/** What they heap up a wall of here. */
+const heap = () => (field.ground.spec.snowy ? 'snow' : field.ground.spec.desert ? 'sand' : 'earth');
+const GOING = { dig: 'Your sappers are going to build a wall', bridge: 'Your sappers are going to build a bridge', break: 'Your sappers are going to break the wall', chop: 'Your sappers are going to chop trees for timber' };
+type Building = 'dig' | 'bridge' | 'chop';
 const BUILDINGS: { building: Building; label: string; about: string }[] = [
-  { building: 'dig', label: 'Earth wall', about: 'Cover from bullets, with a ditch in front. Drag to turn it' },
+  { building: 'dig', label: 'Earth wall', about: 'Cover from bullets, with a ditch in front. R turns it' },
   { building: 'bridge', label: 'Bridge', about: 'A timber bridge over the river' },
+  { building: 'chop', label: 'Chop trees', about: 'Each tree gives timber to build one more thing' },
 ];
-/** What he is choosing a place for, and where he pressed the mouse to turn it. */
-let placing: { building: Building; from: Point | null } | null = null;
+/** What he is choosing a place for, where he pressed the mouse to turn it, and which way he turned it with R. */
+let placing: { building: Building; from: Point | null; heading?: number } | null = null;
 const buildingButtons = BUILDINGS.map(({ building, label, about }) => {
   const button = Object.assign(document.createElement('button'), { type: 'button' });
   button.innerHTML = ICONS[building];
@@ -707,7 +759,6 @@ $('build-menu').append(buildsNote, ...buildingButtons.map(({ button }) => button
 function openBuildMenu(open: boolean) {
   const sappers = chosen().filter(isSapper);
   if (open && !sappers.length) return;
-  if (open && !buildsLeft(sappers)) return announce('These sappers have used up their tools and timber');
   $('build-menu').hidden = !open;
   if (!open) placing = null;
   showBuildMenu();
@@ -715,10 +766,12 @@ function openBuildMenu(open: boolean) {
 function showBuildMenu() {
   if (!$('build-menu').hidden) {
     const left = buildsLeft(chosen().filter(isSapper));
-    buildsNote.textContent = placing ? 'Click where it goes. Right-click or Esc to cancel' : `They can build ${left} more ${left === 1 ? 'thing' : 'things'}`;
+    buildsNote.textContent = placing ? `Click ${placing.building === 'chop' ? 'a tree' : 'where it goes'}${placing.building === 'dig' ? ', R to turn it' : ''}. Right-click or Esc to cancel` : !left ? 'Out of timber. Chop trees to build more' : `They can build ${left} more ${left === 1 ? 'thing' : 'things'}`;
     for (const { building, button } of buildingButtons) {
       button.setAttribute('aria-pressed', String(placing?.building === building));
-      button.hidden = building === 'bridge' && !field.ground.spec.river;
+      button.hidden = (building === 'bridge' && !field.ground.spec.river) || (building === 'chop' && !field.ground.trees.length);
+      if (building === 'dig') button.querySelector('b')!.textContent = { earth: 'Earth wall', snow: 'Snow wall', sand: 'Sand wall' }[heap()];
+      button.disabled = building !== 'chop' && !left;
     }
   }
   buttons.get('build')!.setAttribute('aria-pressed', String(!$('build-menu').hidden));
@@ -730,22 +783,26 @@ function plan(): { command: Command; site: Parameters<typeof field.showPlan>[0];
   const at = placing && field.groundAt(mouse.x, mouse.y), sappers = chosen().filter(isSapper);
   if (!placing || !at || !sappers.length) return null;
   const { ground } = field, men = { x: sappers.reduce((sum, f) => sum + f.x, 0) / sappers.length, z: sappers.reduce((sum, f) => sum + f.z, 0) / sappers.length };
+  if (placing.building === 'chop') {
+    const tree = field.treeAt(mouse.x, mouse.y);
+    return tree && { command: { kind: 'chop', x: tree.x, z: tree.z }, site: null, fits: true };
+  }
   if (placing.building === 'bridge') {
     const site = ground.bridgeSite(at, men, SNAPS);
     return site && { command: { kind: 'bridge', x: (site.from.x + site.to.x) / 2, z: (site.from.z + site.to.z) / 2 }, site: [{ from: site.from, to: site.to }, [], true], fits: true };
   }
-  // It faces the way he drags, or else the enemy, or away from the men.
+  // It faces the way he drags or turned it, or else the enemy, or away from the men.
   const { x, z } = placing.from ?? at, turned = placing.from && Math.hypot(at.x - x, at.z - z) > 1.5, enemy = field.nearestEnemy(side, { x, z });
-  const [from, to] = turned ? [{ x, z }, at] : enemy ? [{ x, z }, enemy] : [men, { x, z }], heading = Math.atan2(to.x - from.x, to.z - from.z);
+  const [from, to] = turned ? [{ x, z }, at] : enemy ? [{ x, z }, enemy] : [men, { x, z }], heading = (!turned && placing.heading) || Math.atan2(to.x - from.x, to.z - from.z);
   const bank = ground.bankSite({ x, z }, heading), fits = isRoomy(bank);
   return { command: { kind: 'dig', x, z, heading }, site: [null, bank.filter((part) => part.fits || !fits).map(({ from, to, ditch }) => ({ from, to, ditch })), fits], fits };
 }
 /** He let go of the mouse: that is where it goes. */
 function place() {
   const planned = plan();
-  if (!planned?.fits) { placing!.from = null; return announce(placing!.building === 'bridge' ? 'A bridge has to go over the river' : 'There is no room for it here'); }
+  if (!planned?.fits) { placing!.from = null; return announce(placing!.building === 'bridge' ? 'A bridge has to go over the river' : placing!.building === 'chop' ? 'Click the trunk of a tree' : 'There is no room for it here'); }
   orderSelected(planned.command, chosen().filter(isSapper).map((f) => f.recruit.id));
-  announce(placing!.building === 'bridge' ? 'Your sappers are going to build a bridge' : 'Your sappers are going to build an earth wall', 'good');
+  announce(GOING[placing!.building], 'good');
   field.sound.order('roll', ownNation());
   openBuildMenu(false);
 }
@@ -806,7 +863,7 @@ function showSelection() {
   ].filter(([n]) => n).map(([n, name]) => `${n} ${name}`);
   const doing = (['ready', 'aim', 'empty', 'reload'] as const).map((pose) => [guns.filter((f) => f.pose === pose).length, { ready: 'ready', aim: 'aiming', empty: 'need to reload', reload: 'reloading' }[pose]] as const)
     .filter(([n]) => n).map(([n, name]) => `${n} ${name}`);
-  $('chosen').textContent = men.length === 1 && men[0].recruit.role === 'leader' ? 'You, the general. Your bodyguards follow you.' : men.length === 1 ? aboutOne(men[0]) + groundUnder(men) : men.length ? parts.join(', ') + (doing.length ? `: ${doing.join(', ')}` : '') + groundUnder(men) + (men.some((f) => f.recruit.type === 'mortars') ? '. Shift + right-click the ground to shell it' : '') + (men.every(isSapper) ? '. Press Build to choose what they build, or right-click a wall to break it' : '') : 'Drag to select soldiers. Click a flag bearer to select his whole legion.';
+  $('chosen').textContent = men.length === 1 && men[0].recruit.role === 'leader' ? 'You, the general. Your bodyguards follow you.' : men.length === 1 ? aboutOne(men[0]) + groundUnder(men) : men.length ? parts.join(', ') + (doing.length ? `: ${doing.join(', ')}` : '') + groundUnder(men) + (men.some((f) => f.recruit.type === 'mortars') ? '. Shift + right-click the ground to shell it' : '') + (men.every(isSapper) ? '. Press Build to choose what they build, or right-click a wall to break it or a tree to chop it' : '') : 'Drag to select soldiers. Click a flag bearer to select his whole legion.';
   $('help').hidden = men.length > 0;
   const most = (pose: string) => guns.length > 0 && guns.filter((f) => f.pose === pose).length > guns.length / 2;
   const next: Action | null = most('march') ? 'ready' : most('ready') ? 'aim' : most('aim') ? 'fire' : most('empty') ? 'reload' : null;
@@ -835,22 +892,24 @@ const dragRect = () => ({
 const isDrag = () => dragStart !== null && Math.hypot(mouse.x - dragStart.x, mouse.y - dragStart.y) > 6;
 
 /** Foot soldiers can take the place of a cannon's fallen crew. */
-/** What sappers would do where the pointer is: bridge the river, or break down a wall that isn't their own city's. They leave walls alone if others are selected too, who may want to line them. */
-function sapperWork(x: number, y: number): Extract<Command, { kind: 'break' | 'bridge' }> | null {
+/** What sappers would do where the pointer is: bridge the river, break down a wall that isn't their own city's, or chop a tree. They leave walls and trees alone if others are selected too, who may want to line them. */
+function sapperWork(x: number, y: number): Extract<Command, { kind: 'break' | 'bridge' | 'chop' }> | null {
   const { ground } = field, men = chosen(), to = men.some(isSapper) && field.groundAt(x, y);
   if (!to) return null;
   if (ground.bridgeSite(to, to)) return { kind: 'bridge', ...to };
   const wall = men.every(isSapper) && field.wallAt(x, y);
-  return wall && !(wall.rampart && ground.spec.uneven?.defender === side) ? { kind: 'break', x: wall.x, z: wall.z } : null;
+  if (wall) return wall.rampart && ground.spec.uneven?.defender === side ? null : { kind: 'break', x: wall.x, z: wall.z };
+  const tree = men.every(isSapper) && field.treeAt(x, y);
+  return tree ? { kind: 'chop', x: tree.x, z: tree.z } : null;
 }
 /** Sets the sappers among the selected men to work, and says so. Returns whether there was something to do. */
 function sendSappers(event: PointerEvent): boolean {
   const work = sapperWork(event.clientX, event.clientY), sappers = chosen().filter(isSapper), others = chosen().filter((f) => !isSapper(f));
   if (!work) return false;
-  if (work.kind === 'bridge' && !buildsLeft(sappers)) { announce('These sappers have used up their tools and timber'); return true; }
+  if (work.kind === 'bridge' && !buildsLeft(sappers)) { announce(OUT_OF_TIMBER); return true; }
   orderSelected(work, sappers.map((f) => f.recruit.id));
   orderSelected({ kind: 'move', x: work.x, z: work.z }, others.map((f) => f.recruit.id));
-  announce(work.kind === 'bridge' ? 'Your sappers are going to build a bridge' : 'Your sappers are going to break the wall', 'good');
+  announce(GOING[work.kind], 'good');
   field.sound.order('roll', ownNation());
   return true;
 }
@@ -938,6 +997,11 @@ addEventListener('keyup', (event) => keys.delete(event.key.toLowerCase()));
 addEventListener('keydown', (event) => {
   if (event.target instanceof HTMLInputElement) return;
   if (!event.ctrlKey && !event.metaKey) keys.add(event.key.toLowerCase());
+  if (placing?.building === 'dig' && event.key.toLowerCase() === 'r') { // a bit at a time, or smoothly while he holds it
+    const now = plan()?.command;
+    if (now?.kind === 'dig') placing.heading = now.heading + (event.repeat ? 0.07 : Math.PI / 12);
+    return;
+  }
   if (event.repeat) return;
   const key = event.key === ' ' ? 'SPACE' : event.key.toUpperCase();
   if (/^[1-9]$/.test(key) && battle) {

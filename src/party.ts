@@ -12,12 +12,12 @@ export function readCode(typed: string): string | null {
   return code.length === LENGTH && [...code].every((letter) => LETTERS.includes(letter)) ? code : null;
 }
 
-/** Opens a party and returns its code. Whoever joins it is connected to this battle's `room` as if he sat at this computer. */
-export function openParty(room: string): Promise<string> {
+/** Opens a party and returns its code, and how to close it again. Whoever joins it is connected to this battle's `room` as if he sat at this computer. */
+export function openParty(room: string): Promise<{ code: string; close(): void }> {
   return new Promise((resolve, reject) => {
     const code = pickCode(), peer = new Peer(idOf(code));
     const giveUp = setTimeout(() => { peer.destroy(); reject(new Error('timeout')); }, PATIENCE * 1000);
-    peer.on('open', () => { clearTimeout(giveUp); resolve(code); });
+    peer.on('open', () => { clearTimeout(giveUp); resolve({ code, close: () => peer.destroy() }); });
     peer.on('error', (error) => {
       if (error.type !== 'unavailable-id' && error.type !== 'network' && error.type !== 'server-error' && error.type !== 'socket-error') return; // only one guest's trouble
       clearTimeout(giveUp);

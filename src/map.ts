@@ -6,7 +6,7 @@ import { ACROSS, FORWARD, MAPS, generate, type Building, type Block, type Farm, 
 export interface Point { x: number; z: number }
 export interface Tree extends Point { size: number; kind: number }
 /** A window of a house, as the house sees it: which wall it is in (front, back, right, left), how far along it, and on which floor. */
-export interface Opening { wall: 0 | 1 | 2 | 3; along: number; floor: 0 | 1 }
+export interface Opening { wall: 0 | 1 | 2 | 3; along: number; floor: 0 | 1 | 2 }
 /** Where a man stands at a window, and which way he looks out. */
 export interface Post extends Point { heading: number; floor: 0 | 1 }
 export const FLOOR_HEIGHT = 2.25;
@@ -52,6 +52,7 @@ const TRUNK_RADIUS = 0.45;
 export const TREE = { wide: 1.3, high: 5 };
 /** How men stand at a low wall: so far behind the middle of it, and so far from each other. */
 const LEANING = { back: 0.97, apart: 0.85 }; // far enough for his hands to stay clear of the stones
+export const TREE_CLICK = 1; // the same for a tree
 export const WALL_CLICK = 0.9; // how close to a wall one has to point to mean it
 export const WALL_SHELTER = 1.8; // how close behind a wall a man must stand to be covered by it
 const SIGHT_OPEN = 55;
@@ -99,7 +100,7 @@ function distanceToLine(p: Point, from: Point, to: Point): number {
 const blockAlong = (from: Point, to: Point, halfDepth: number): Block => ({ ...midpoint(from, to), halfWidth: distance(from, to) / 2, halfDepth, turn: Math.atan2(from.z - to.z, to.x - from.x) });
 
 /** What a cannonball did to the ground: a crater, unless its depth is 0, and perhaps a hole in a wall. */
-export interface Mark extends Point { radius: number; depth: number; breach: Point | null; cracked?: Point; raised?: Wall; bridge?: { from: Point; to: Point }; planks?: Point & { sinks: boolean }; battered?: boolean } // `cracked`: a hit that a city wall withstood; `raised`: a bank of earth that sappers threw up, with the ditch they dug it from; `bridge`: a stretch of river they bridged; `planks`: a hit on such a bridge; `battered`: a hit on a house with men in it
+export interface Mark extends Point { radius: number; depth: number; breach: Point | null; cracked?: Point; raised?: Wall; bridge?: { from: Point; to: Point }; planks?: Point & { sinks: boolean }; felled?: { heading: number }; battered?: boolean } // `cracked`: a hit that a city wall withstood; `raised`: a bank of earth that sappers threw up, with the ditch they dug it from; `bridge`: a stretch of river they bridged; `planks`: a hit on such a bridge; `battered`: a hit on a house with men in it
 
 const CELL = 4;
 const cellKey = (x: number, z: number) => Math.floor(x / CELL) * 1000 + Math.floor(z / CELL);
@@ -181,7 +182,7 @@ export class Ground {
 
   /** The same ground before anyone fired a cannon at it, for a battle to wreck. */
   fresh(): Ground {
-    return Object.assign(Object.create(Ground.prototype) as Ground, this, { walls: [...this.walls], blocks: [...this.blocks], reaches: [...this.reaches], craters: new Map(), hits: [], breaches: [] });
+    return Object.assign(Object.create(Ground.prototype) as Ground, this, { walls: [...this.walls], blocks: [...this.blocks], reaches: [...this.reaches], trees: [...this.trees], trunks: new Map(this.trunks), craters: new Map(), hits: [], breaches: [] });
   }
   /** Works out what a cannonball does when it comes down at `p`, having flown from `from`. */
   strike(from: Point, p: Point, size: number): Mark | null {
@@ -225,6 +226,11 @@ export class Ground {
       if (!planks.sinks) this.hits.push(planks);
       else if (bridge >= 0) { this.reaches[bridge] = { from: this.reaches[bridge].from, to: this.reaches[bridge].to, kind: 'deep' }; this.chartAgain(); }
     }
+    const felled = mark.felled && this.trees.findIndex((t) => distance(t, mark) < 0.1);
+    if (felled !== undefined && felled >= 0) {
+      const [tree] = this.trees.splice(felled, 1);
+      for (const [key, trees] of this.trunks) if (trees.includes(tree)) this.trunks.set(key, trees.filter((t) => t !== tree));
+    }
     if (!mark.breach) return;
     const { breach } = mark, city = this.spec.siege && this.toRampart(breach) < 0.5, wide = city ? RAMPART.breach : BREACH;
     const ends: Wall[] = []; // what is left on either side of the hole
@@ -241,7 +247,7 @@ export class Ground {
     this.gatherBlocks();
     if (city) this.openWays(ends);
   }
-  private gatherBlocks() { this.blocks.splice(0, Infinity, ...this.buildings, ...this.wallBlocks(), ...this.cliffs(), ...this.deepWater(), ...this.obstacles(), ...this.fences.map(({ from, to }) => ({ ...blockAlong(from, to, FENCE_HALF), low: true }))); }
+  private gatherBlocks() { this.blocks.splice(0, Infinity, ...(this.spec.rows ?? this.buildings), ...this.wallBlocks(), ...this.cliffs(), ...this.deepWater(), ...this.obstacles(), ...this.fences.map(({ from, to }) => ({ ...blockAlong(from, to, FENCE_HALF), low: true }))); }
   /** After the ground has changed so much that the old ways may no longer lead anywhere. They are worked out again when someone needs them. */
   private chartAgain() { this.gatherBlocks(); this.corners = new Map(); }
   private wallBlocks(): Block[] { return this.walls.map(({ from, to, rampart }) => blockAlong(from, to, rampart ? RAMPART.half : WALL_HALF_THICKNESS)); }
@@ -434,21 +440,22 @@ export class Ground {
     return Math.hypot(Math.max(0, Math.abs(across) - b.halfWidth), Math.max(0, Math.abs(along) - b.halfDepth));
   }
 
-  /** The nearest house within `reach` of `p`. */
+  /** The nearest house that men can go into within `reach` of `p`. The tall ones of the city stay shut. */
   houseNear(p: Point, reach: number): number | null {
     let best: number | null = null, nearest = reach;
-    this.buildings.forEach((b, i) => { const away = this.toBlock(b, p); if (b.kind === 'house' && away <= nearest) { nearest = away; best = i; } });
+    this.buildings.forEach((b, i) => { const away = this.toBlock(b, p); if (b.kind === 'house' && b.storeys !== 3 && away <= nearest) { nearest = away; best = i; } });
     return best;
   }
-  openingsOf({ halfWidth: w, look }: Building): Opening[] {
-    const floors = look % 3 === 1 && !this.spec.desert ? ([0, 1] as const) : ([0] as const);
-    return floors.flatMap((floor) => [...([0, 1] as const).flatMap((wall) => [-w * 0.66, w * 0.66, ...(floor ? [0] : [])].map((along) => ({ wall, along, floor }))), { wall: 2 as const, along: 0, floor }, { wall: 3 as const, along: 0, floor }]);
+  openingsOf({ halfWidth: w, look, storeys, blind }: Building): Opening[] {
+    const floors = ([0, 1, 2] as const).slice(0, storeys ?? (look % 3 === 1 && !this.spec.desert ? 2 : 1));
+    return floors.flatMap((floor) => [...([0, 1] as const).flatMap((wall) => [-w * 0.66, w * 0.66, ...(floor ? [0] : [])].map((along) => ({ wall, along, floor }))), ...([2, 3] as const).filter((wall) => !blind?.includes(wall)).map((wall) => ({ wall, along: 0, floor }))]);
   }
-  /** Where men can shoot from in a house, one for each of its windows. */
+  /** Where men can shoot from in a house, one for each of its windows. Nobody goes up to a third floor. */
   postsIn(b: Building): Post[] {
-    return this.openingsOf(b).map(({ wall, along, floor }) => {
+    return this.openingsOf(b).flatMap(({ wall, along, floor }): Post[] => {
+      if (floor === 2) return [];
       const d = b.halfDepth - AT_WINDOW, w = b.halfWidth - AT_WINDOW, [across, ahead] = [[along, d], [along, -d], [w, along], [-w, along]][wall];
-      return { ...this.outOf(b, across, ahead), heading: b.turn + [0, Math.PI, Math.PI / 2, -Math.PI / 2][wall], floor };
+      return [{ ...this.outOf(b, across, ahead), heading: b.turn + [0, Math.PI, Math.PI / 2, -Math.PI / 2][wall], floor }];
     });
   }
   /** Just outside the front door. */
@@ -677,6 +684,10 @@ export class Ground {
   treesBetween(from: Point, to: Point): Tree[] {
     const long = distance(from, to) || 1, start = this.height(from.x, from.z), end = this.height(to.x, to.z);
     return this.trees.filter((t) => distanceToLine(t, from, to) < TREE.wide && start + ((end - start) * distance(from, t)) / long < this.height(t.x, t.z) + TREE.high).sort((a, b) => distance(a, from) - distance(b, from));
+  }
+  /** The nearest tree within `reach` of `p` that men can get at. */
+  treeNear(p: Point, reach: number, spared: (tree: Tree) => boolean = () => false): Tree | null {
+    return this.trees.filter((t) => distance(t, p) < reach && Math.abs(t.x) < MAP.halfWidth - 1.5 && Math.abs(t.z) < MAP.halfDepth - 1.5 && !spared(t)).sort((a, b) => distance(a, p) - distance(b, p))[0] ?? null;
   }
   /** The tree trunk a man at `p` is walking into, if any. */
   trunkAt(p: Point): Tree | undefined {

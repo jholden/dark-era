@@ -255,6 +255,13 @@ export class Sound {
     if (Math.random() < 0.5) this.burst(out, when, 0.035, 'bandpass', 1250, 800, 0.7, 5);
   }
   /** A stone wall coming down. */
+  timber(x: number, z: number) {
+    const v = this.at(x, z, 0.7, 1.4);
+    if (!v) return;
+    for (let i = 0; i < 7; i++) this.burst(v.out, v.when + (i / 7) ** 0.7 * 1.5 + Math.random() * 0.08, 0.05, 'bandpass', 1500 - i * 110, 500, 0.35 + i * 0.05, 4); // the wood cracks
+    this.burst(v.out, v.when + 1.3, 0.7, 'highpass', 1800, 3200, 0.25); // the leaves rush down
+    this.burst(v.out, v.when + 1.85, 0.5, 'lowpass', 260, 50, 1.3);
+  }
   rubble(x: number, z: number) {
     const v = this.at(x, z, 0.7, 1.4);
     if (!v) return;
