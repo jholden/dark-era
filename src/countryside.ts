@@ -108,11 +108,26 @@ const well = () => [
   paint(new THREE.CylinderGeometry(0.6, 0.6, 0.02, 14).translate(0, 0.45, 0), 0x10171a), ...[-1, 1].map((s) => box([s * 0.78, 1.2, 0], [0.12, 1.9, 0.12], WOOD)), rod(0.07, 1.5, WOOD).rotateZ(Math.PI / 2).translate(0, 1.6, 0),
   ...[-1, 1].map((s) => box([0, 0, s * 0.42], [1.95, 0.07, 0.95], 0x6b4a36).rotateX(s * 0.62).translate(0, 2.1, 0)), rod(0.12, 0.26, OLD_WOOD).translate(0.1, 0.98, 0.0), rod(0.012, 0.5, 0xa08c62, 4).translate(0.1, 1.35, 0),
 ];
+/** A table of fruit and bread under a striped awning. */
+const stall = (random: () => number) => {
+  const cloth = [0xa8433a, 0x3f5f7a, 0x5f7a45, 0xb98a3a][Math.floor(random() * 4)];
+  return [
+    box([0, 0.8, 0], [2.3, 0.08, 1], OLD_WOOD), box([0, 0.45, 0.48], [2.3, 0.66, 0.04], WOOD), ...[-1, 1].flatMap((x) => [-1, 1].map((z) => box([x * 1.15, z > 0 ? 1.05 : 1.25, z * 0.62], [0.08, z > 0 ? 2.1 : 2.5, 0.08], WOOD))),
+    ...Array.from({ length: 8 }, (_, i) => box([-1.14 + i * 0.326, 0, 0], [0.326, 0.05, 1.75], i % 2 ? 0xe8dfc8 : cloth).rotateX(0.24).translate(0, 2.34, 0.05)),
+    ...Array.from({ length: 26 }, (_, i) => paint(new THREE.SphereGeometry(0.085, 6, 5), [0xb5422f, 0xcf9a3a, 0x7d8f3f, 0xc89a62][Math.floor(i / 7)]).translate(-0.95 + Math.floor(i / 7) * 0.6 + (random() - 0.5) * 0.4, 0.92 + (i % 3 ? 0 : 0.1), (random() - 0.5) * 0.7)),
+  ];
+};
+const ring = (out: number, high: number, at: number, color: number, sides = 8) => paint(new THREE.CylinderGeometry(out, out, high, sides).rotateY(Math.PI / 8).translate(0, at, 0), color);
+const fountain = () => [
+  ring(2.05, 0.3, 0, STONE), ...Array.from({ length: 8 }, (_, i) => box([0, 0.45, 1.68], [1.5, 0.7, 0.3], i % 2 ? STONE : 0x9a9486).rotateY((i * Math.PI) / 4)), ring(1.65, 0.04, 0.6, 0x4d6a72),
+  ring(0.32, 2, 0.9, 0x9a9486), paint(new THREE.CylinderGeometry(0.85, 0.3, 0.35, 14).translate(0, 1.75, 0), STONE), paint(new THREE.CylinderGeometry(0.74, 0.74, 0.03, 14).translate(0, 1.93, 0), 0x5b7a82), ring(0.14, 0.9, 2.2, 0x9a9486), paint(new THREE.SphereGeometry(0.26, 10, 8).translate(0, 2.75, 0), STONE),
+];
+const obelisk = () => [box([0, 0.1, 0], [2, 0.5, 2], STONE), box([0, 0.75, 0], [1.4, 0.9, 1.4], 0x9a9486), box([0, 1.25, 0], [1.6, 0.14, 1.6], STONE), paint(new THREE.CylinderGeometry(0.34, 0.66, 5.4, 4).rotateY(Math.PI / 4).translate(0, 4, 0), 0xa39a86), paint(new THREE.ConeGeometry(0.34, 0.6, 4).rotateY(Math.PI / 4).translate(0, 7, 0), 0xc9a24a)];
 const graves = (random: () => number) => Array.from({ length: 10 }, (_, i) => box([0, 0.28, 0], [0.5, 0.95 + random() * 0.2, 0.13], i % 3 ? STONE : 0x77736a).rotateZ((random() - 0.5) * 0.16).rotateX((random() - 0.5) * 0.16).translate((i % 5 - 2) * 1.5, 0, i < 5 ? 0 : -1.5));
 
 /** Everything that stands around the houses and barns. */
 export function buildYards(ground: Ground): THREE.BufferGeometry[] {
-  const random = randomFrom(47), make: Record<Prop['kind'], () => THREE.BufferGeometry[]> = { woodpile, barrel, well, haystack, cart: () => cart(false), loadedCart: () => cart(true), graves: () => graves(random) };
+  const random = randomFrom(47), make: Record<Prop['kind'], () => THREE.BufferGeometry[]> = { woodpile, barrel, well, haystack, cart: () => cart(false), loadedCart: () => cart(true), graves: () => graves(random), stall: () => stall(random), fountain, obelisk };
   return ground.props.flatMap(({ kind, x, z, turn }) => make[kind]().map((part) => part.rotateY(turn).translate(x, groundHeight(x, z), z)));
 }
 

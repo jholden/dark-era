@@ -650,18 +650,20 @@ function roof(length: number, half: number, eaves: number, height: number, color
 const TIMBER = 0x4a3524, PLASTER = 0xd8ccb0, STONE = 0x8f897c;
 const PLASTERS = [PLASTER, 0xc9b48a, 0xe4ddcc, 0xb9a48c, 0xc7bfae, 0xd6bd9a], ROOFS = [0x84452f, 0x5f5a58, 0x9a8250, 0x6e3f2c, 0x4c5358, 0x94583a, 0x7b6a48], SHUTTERS = [0x3d5a4a, 0x5a2f2a, 0x2f4660, 0x6b5a34, 0x47504a];
 /** How high a house's walls and roof are, and where its chimney stands. */
-export const houseSize = ({ halfWidth: w, look, storeys = look % 3 === 1 ? 2 : 1 }: Building) => ({ floors: storeys, tall: storeys > 1 ? 0.2 + storeys * FLOOR_HEIGHT : 2.9 - (look % 4) * 0.12, steep: 2.1 + (look % 3) * 0.35, chimney: (look % 2 ? -1 : 1) * w * 0.6 });
+export const houseSize = ({ halfWidth: w, look, gabled, storeys = look % 3 === 1 ? 2 : 1 }: Building) => ({ floors: storeys, tall: storeys > 1 ? 0.2 + storeys * FLOOR_HEIGHT : 2.9 - (look % 4) * 0.12, steep: gabled ? w * (1.05 + (look % 3) * 0.14) : 2.1 + (look % 3) * 0.35, chimney: (look % 2 ? -1 : 1) * w * (gabled ? 0.15 : 0.6) });
+export const TOWN_STONE = 0xb5aa96;
 /** What a house is made of, and the colors of its shutters and its door. */
-export const looksOf = ({ look }: Building) => { const shutter = SHUTTERS[look % SHUTTERS.length], stony = look % 5 === 3; return { timbered: look % 4 !== 2, stony, shutter, door: look % 2 ? shutter : 0x5b3d26, walls: stony ? 0x9c9484 : PLASTERS[look % PLASTERS.length] }; };
-/** The pitched roofs of a building: how long and wide, where they begin and how high they go, their color, and how far along the building their middle is. */
-export function roofsOf(b: Building): { length: number; half: number; eaves: number; height: number; color: number; shift: number }[] {
+export const looksOf = ({ look, fine, paint }: Building) => { const shutter = SHUTTERS[look % SHUTTERS.length], stony = look % 5 === 3 && !paint; return { timbered: look % 4 !== 2 && !fine, stony, shutter, door: look % 2 ? shutter : 0x5b3d26, walls: paint ?? (stony ? 0x9c9484 : PLASTERS[look % PLASTERS.length]) }; };
+/** The pitched roofs of a building: how long and wide, where they begin and how high they go, their color, how far along the building their middle is, and whether they run from front to back. */
+export function roofsOf(b: Building): { length: number; half: number; eaves: number; height: number; color: number; shift: number; turned?: boolean }[] {
   const { kind, look, halfWidth: w, halfDepth: d } = b;
-  if (kind === 'house') { const { tall, steep } = houseSize(b); return [{ length: w * 2, half: d, eaves: tall, height: steep, color: ROOFS[look % ROOFS.length], shift: 0 }]; }
+  if (kind === 'house') { const { tall, steep } = houseSize(b); return [{ length: (b.gabled ? d : w) * 2, half: b.gabled ? w : d, eaves: tall, height: steep, color: ROOFS[look % ROOFS.length], shift: 0, turned: b.gabled }]; }
+  if (kind === 'hall') return [{ length: w * 2, half: d, eaves: HALL.tall, height: 3.2, color: look % 2 ? 0x84452f : 0x4c5358, shift: 0 }];
   if (kind === 'barn') return [{ length: w * 2, half: d, eaves: 2.7, height: 2.5, color: [0x9a8250, 0x7b6a48, 0x6e3f2c][look % 3], shift: 0 }]; // thatch or tiles
   if (kind === 'church') { const nave = (w - d * 0.92) * 2; return [{ length: nave, half: d, eaves: 5.2, height: 3.4, color: 0x4a5157, shift: w - nave / 2 }]; }
   return [];
 }
-const roofed = (b: Building, ends: number) => roofsOf(b).flatMap(({ length, half, eaves, height, color, shift }) => roof(length, half, eaves, height, color, ends).map((part) => part.translate(shift, 0, 0)));
+const roofed = (b: Building, ends: number) => roofsOf(b).flatMap(({ length, half, eaves, height, color, shift, turned }) => roof(length, half, eaves, height, color, ends).map((part) => part.translate(shift, 0, 0).rotateY(turned ? Math.PI / 2 : 0)));
 function chimneyTop(building: Building): THREE.Vector3 {
   const { tall, steep, chimney } = houseSize(building), { x, z, turn } = building;
   return new THREE.Vector3(chimney, tall + steep * 0.81 + 1.35, -0.5).applyAxisAngle(new THREE.Vector3(0, 1, 0), turn).add(new THREE.Vector3(x, groundHeight(x, z), z));
@@ -759,9 +761,45 @@ function house(building: Building, openings: Opening[]): THREE.BufferGeometry[] 
   const rails = [0.95, ...Array.from({ length: floors - 1 }, (_, i) => 2.65 + i * FLOOR_HEIGHT), tall - 0.08].flatMap((y) => [-1, 1].flatMap((s) => [...(s > 0 && y < DOOR.high ? [-1, 1].map((k) => box([k * (w + besideDoor) / 2, y, d], [w - besideDoor, beam, beam], TIMBER)) : [box([0, y, s * d], [w * 2, beam, beam], TIMBER)]), box([s * w, y, 0], [beam, beam, d * 2], TIMBER)]));
   return [
     ...hollowWalls(building, openings, tall, walls, shutter), ...footing(w, d, 0.08, 0.5, STONE),
-    ...(timbered && !stony ? [...posts, ...rails] : []),
+    ...(timbered && !stony ? [...posts, ...rails] : []), ...(building.fine ? fineries(building) : []),
     ...roofed(building, walls),
     box([chimney, tall + steep * 0.81, -0.5], [0.75, 2.4, 0.75], STONE), box([chimney, tall + steep * 0.81 + 1.25, -0.5], [0.92, 0.16, 0.92], 0x6f695e),
+  ];
+}
+/** The stone corners and ledges of a fine house, and the windows in its roof. */
+function fineries(building: Building): THREE.BufferGeometry[] {
+  const { halfWidth: w, halfDepth: d, look } = building, { floors, tall, steep } = houseSize(building), up = 0.3, out = d * (1 - up), slates = roofsOf(building)[0].color;
+  const ledges = [...Array.from({ length: floors - 1 }, (_, i) => 2.65 + i * FLOOR_HEIGHT), tall - 0.1];
+  return [
+    ...ledges.map((y, i) => { const last = i === ledges.length - 1, s = last ? 0.34 : 0.18; return box([0, y, 0], [w * 2 + (last ? 0 : 0.02), last ? 0.26 : 0.16, d * 2 + s], TOWN_STONE); }),
+    ...[-1, 1].flatMap((sx) => [-1, 1].flatMap((sz) => Array.from({ length: Math.floor(tall / 0.5) }, (_, i) => box([sx * (w - (i % 2 ? 0.16 : 0.24)), 0.3 + i * 0.5, sz * d], [i % 2 ? 0.32 : 0.48, 0.44, 0.14], TOWN_STONE)))),
+    box([0, DOOR.high + 0.24, d + 0.14], [DOOR.half * 2 + 0.7, 0.14, 0.4], TOWN_STONE), // over the door
+    ...(look % 3 ? [-1, 1].flatMap((s) => [-0.45, 0.45].flatMap((k) => {
+      const x = k * w, y = tall + steep * up, half = 0.55, gable = new THREE.ExtrudeGeometry(new THREE.Shape([new THREE.Vector2(-half - 0.14, 0), new THREE.Vector2(half + 0.14, 0), new THREE.Vector2(0, 0.55)]), { depth: 1.5, bevelEnabled: false });
+      return [box([x, y + 0.45, s * (out - 0.55)], [half * 2, 1.1, 1.3], TOWN_STONE), box([x, y + 0.5, s * (out + 0.11)], [0.66, 0.76, 0.06], PANE), paint(gable.translate(x, y + 0.98, s > 0 ? out - 1.3 : -out - 0.2), slates)];
+    })) : []),
+  ];
+}
+const HALL = { tall: 7.6, arches: 5 };
+/** A town hall: open-looking arches below, tall windows above, and a tower in the middle with a clock. One has a pointed cap, the other a dome. */
+function hall(building: Building): THREE.BufferGeometry[] {
+  const { halfWidth: w, halfDepth: d, look } = building, { tall, arches } = HALL, wall = look % 2 ? 0xc9a27e : 0xcfc4ab, trim = TOWN_STONE, top = tall + 6.4, side = 1.7;
+  const bays = Array.from({ length: arches }, (_, i) => -w + ((i + 0.5) * 2 * w) / arches);
+  const arch = (x: number, y: number, z: number, wide: number, high: number, color: number) => [box([x, y, z], [wide, high, 0.14], color), paint(new THREE.CylinderGeometry(wide / 2, wide / 2, 0.14, 16).rotateX(Math.PI / 2).translate(x, y + high / 2, z), color)];
+  const clock = [0, 1, 2, 3].flatMap((k) => [
+    paint(new THREE.CylinderGeometry(0.85, 0.85, 0.1, 24).rotateX(Math.PI / 2).translate(0, top - 1.3, side + 0.06), 0x3a3530), paint(new THREE.CylinderGeometry(0.72, 0.72, 0.12, 24).rotateX(Math.PI / 2).translate(0, top - 1.3, side + 0.07), 0xeee6d0),
+    box([0, 0.2, 0], [0.07, 0.42, 0.05], 0x26221e).rotateZ(-1).translate(0, top - 1.3, side + 0.15), box([0, 0.28, 0], [0.05, 0.58, 0.05], 0x26221e).rotateZ(0.5).translate(0, top - 1.3, side + 0.15),
+  ].map((part) => part.rotateY((k * Math.PI) / 2)));
+  return [
+    box([0, tall / 2 - 0.8, 0], [w * 2, tall + 1.6, d * 2], wall), box([0, -0.5, 0], [w * 2 + 0.3, 1.7, d * 2 + 0.3], STONE), ...roofed(building, wall),
+    box([0, 3.75, 0], [w * 2 + 0.2, 0.28, d * 2 + 0.3], trim), box([0, tall - 0.1, 0], [w * 2 + 0.1, 0.34, d * 2 + 0.5], trim),
+    ...[-1, 1].flatMap((s) => bays.flatMap((x) => [...arch(x, 1.3, s * (d + 0.02), 1.7, 2.4, 0x2b241d), ...arch(x, 5.2, s * (d + 0.02), 1.05, 1.7, trim), ...arch(x, 5.2, s * (d + 0.06), 0.8, 1.6, PANE)])),
+    ...[-1, 1].flatMap((s) => Array.from({ length: arches + 1 }, (_, i) => box([-w + (i * 2 * w) / arches, 2.1, s * (d + 0.1)], [0.5, 4.2, 0.36], trim))),
+    ...[-1, 1].flatMap((s) => [-0.45, 0.45].flatMap((k) => [box([s * (w + 0.02), 5.3, k * d], [0.12, 2, 1.1], trim), box([s * (w + 0.05), 5.3, k * d], [0.12, 1.75, 0.85], PANE)])),
+    box([0, (tall + top) / 2, 0], [side * 2, top - tall, side * 2], wall), box([0, top, 0], [side * 2 + 0.5, 0.35, side * 2 + 0.5], trim), ...clock,
+    ...(look % 2
+      ? [paint(new THREE.SphereGeometry(side * 0.98, 18, 9, 0, Math.PI * 2, 0, Math.PI / 2).scale(1, 1.25, 1).translate(0, top + 0.15, 0), 0x5f7d70), paint(new THREE.CylinderGeometry(0.06, 0.06, 1.6, 6).translate(0, top + 2.9, 0), 0xc9a24a)]
+      : [paint(new THREE.ConeGeometry(side * 1.5, 4.6, 4).rotateY(Math.PI / 4).translate(0, top + 2.4, 0), 0x4c5358), paint(new THREE.CylinderGeometry(0.06, 0.06, 1.4, 6).translate(0, top + 5.2, 0), 0xc9a24a)]),
   ];
 }
 /** A windmill: a tapering tower under a cap, with four latticed sails. */
@@ -918,7 +956,7 @@ function buildFarms(fog: FogOfWar, ground: Ground, lamps: boolean): THREE.Mesh[]
   const parts: THREE.BufferGeometry[] = [], stones: Stone[] = [];
   for (const building of ground.buildings) {
     const { x, z, turn, kind } = building;
-    for (const part of { house: ground.spec.desert ? mudHouse : house, barn, church, mill, tower, pyramid }[kind](building, ground.openingsOf(building))) parts.push(darkenFoot(part).rotateY(turn).translate(x, groundHeight(x, z), z));
+    for (const part of { house: ground.spec.desert ? mudHouse : house, barn, church, hall, mill, tower, pyramid }[kind](building, ground.openingsOf(building))) parts.push(darkenFoot(part).rotateY(turn).translate(x, groundHeight(x, z), z));
   }
   if (ground.spec.siege) { const { gate } = ground.spec.uneven!; for (const part of gateArch(5.4)) parts.push(part.translate(gate.x, groundHeight(gate.x, gate.z), gate.z)); }
   parts.push(...buildYards(ground));

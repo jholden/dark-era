@@ -49,7 +49,9 @@ export function dressBuildings(fog: FogOfWar, ground: Ground, relief: string | u
   };
 
   const coverRoofs = (b: Building) => {
-    for (const { length, half, eaves, height, color, shift } of roofsOf(b)) {
+    for (const { length, half, eaves, height, color, shift, turned } of roofsOf(b)) {
+      const straight = base.clone();
+      if (turned) base.multiply(new THREE.Matrix4().makeRotationY(Math.PI / 2));
       const slope = Math.atan2(height, half), long = Math.hypot(half, height) + 0.45, wide = length + 0.9, thatch = color === 0x9a8250 || color === 0x7b6a48, slate = color === 0x5f5a58 || color === 0x4c5358 || color === 0x4a5157;
       for (const s of [0, Math.PI]) {
         // On this slope, x runs along the ridge, z down to the eaves, and y stands up from it.
@@ -70,6 +72,7 @@ export function dressBuildings(fog: FogOfWar, ground: Ground, relief: string | u
         }
       }
       if (!thatch) for (let x = -wide / 2 + 0.2; x < wide / 2; x += 0.4) add('ridge', [shift + x, eaves + height + 0.13, 0], [0, 0, (random() - 0.5) * 0.04], [0.43, 0.3, 0.36], vary(slate ? 0x55585a : color, 0.4));
+      base.copy(straight);
     }
   };
 
@@ -134,7 +137,8 @@ export function dressBuildings(fog: FogOfWar, ground: Ground, relief: string | u
         courses(-long - 0.1, long + 0.1, -0.5, 0.58, out + 0.09, ry, [0.5, 0.27], 0x8f897c, ry === Math.PI ? (x) => Math.abs(x) < 1.5 : none);
       }
       for (const s of [-1, 1]) for (let i = 0; i < 6; i++) add('block', [s * 0.72 + (i - 2.5) * 0.222, 1.15, -d - 0.115], [0, 0, 0], [0.21, 2.26, 0.03], vary(0x4c3723, 0.4)); // the doors
-    } else if (kind === 'church') {
+    } else if (kind === 'hall') coverRoofs(b);
+    else if (kind === 'church') {
       coverRoofs(b);
       const side = d * 0.92, tower = -w + side, nave = w * 2 - side * 2, middle = w - nave / 2, stone = 0xa9a08e, windows = (x: number, y: number) => [-0.32, 0, 0.32].some((k) => Math.abs(x - k * nave) < 0.6 && y > 1.3 && y < 4.35), towerHoles = (front: boolean) => (x: number, y: number) => (Math.abs(x) < 0.75 && y > 8 && y < 10.6 && front) || (front && Math.abs(x) < 0.95 && y < 3.5);
       for (const [ry, sign] of [[0, 1], [Math.PI, -1]]) { const face = (x: number) => sign * middle + x; courses(face(-nave / 2), face(nave / 2), 0, 5.2, d, ry, [0.62, 0.34], stone, (x, y) => windows(sign * (x - face(0)), y)); }

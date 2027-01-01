@@ -14,8 +14,8 @@ export const FLOOR_HEIGHT = 2.25;
 export const DOOR = { half: 0.475, high: 2.1, deep: 0.1, opens: 1.52 };
 const AT_WINDOW = 0.42; // how far behind the outside of the wall he stands
 /** Something that stands beside a building. Nobody can walk through the ones with a size. */
-export interface Prop extends Point { kind: 'woodpile' | 'barrel' | 'well' | 'haystack' | 'cart' | 'loadedCart' | 'graves'; turn: number }
-const PROP_SIZE: Partial<Record<Prop['kind'], [halfWidth: number, halfDepth: number]>> = { well: [0.75, 0.75], haystack: [1.15, 1.15], cart: [1.5, 0.6], loadedCart: [1.5, 0.6] };
+export interface Prop extends Point { kind: 'woodpile' | 'barrel' | 'well' | 'haystack' | 'cart' | 'loadedCart' | 'graves' | 'stall' | 'fountain' | 'obelisk'; turn: number }
+const PROP_SIZE: Partial<Record<Prop['kind'], [halfWidth: number, halfDepth: number]>> = { well: [0.75, 0.75], haystack: [1.15, 1.15], cart: [1.5, 0.6], loadedCart: [1.5, 0.6], stall: [1.3, 0.75], fountain: [1.9, 1.9], obelisk: [1, 1] };
 const PALM = 3; // the other kinds are oaks, birches and firs
 const FARM_REACH = 14; // from the middle of a farm to its farthest corner
 const YARD = { halfWidth: 11, halfDepth: 8, gate: 1.7 };
@@ -167,7 +167,7 @@ export class Ground {
       if (kind === 'house') {
         if (look % 3 !== 1) beside('woodpile', end * (w + 0.42), -d * 0.25, 0.8, 0);
         if (look % 3 !== 0) for (const k of [0, 0.68]) beside('barrel', end * (w * 0.36 + k), d + 0.42, 0.5, 0);
-        if (look % 4 === 1) beside('well', -end * (w + 1.5), 0.3, 1, 0.3);
+        if (look % 4 === 1 && !this.spec.town) beside('well', -end * (w + 1.5), 0.3, 1, 0.3);
       } else if (kind === 'barn') {
         beside('haystack', end * (w + 1.9), 0.2, 1.5, 0);
         beside(look % 2 ? 'cart' : 'loadedCart', -end * w * 0.55, d + 1.2, 1.3, end > 0 ? 0.12 : Math.PI + 0.12);

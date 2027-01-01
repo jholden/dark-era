@@ -9,7 +9,7 @@ export interface Farm extends Point { turn: number; yard?: number; look?: number
 /** Something solid that nobody can walk through. */
 export interface Block extends Point { halfWidth: number; halfDepth: number; turn: number; low?: boolean } // `low` ones, horses jump over
 /** Shots can't pass through a building either. `look` picks its colors and shape, which don't matter in a fight. */
-export interface Building extends Block { kind: 'house' | 'barn' | 'church' | 'mill' | 'tower' | 'pyramid'; look: number; storeys?: number; blind?: (2 | 3)[] } // `blind` are its walls without windows, because another house stands against them
+export interface Building extends Block { kind: 'house' | 'barn' | 'church' | 'hall' | 'mill' | 'tower' | 'pyramid'; look: number; storeys?: number; blind?: (2 | 3)[]; fine?: boolean; gabled?: boolean; paint?: number } // `fine` ones are of stone and plaster, without timbers, and `gabled` ones turn the end of their roof to the street. `blind` are its walls without windows, because another house stands against them
 /** A dry stone wall, or a bank of earth thrown up by soldiers. Both give cover, and cannonballs break both. A rampart is a city wall: too high to shoot or see over, except from the bank behind it, and it takes several hits to breach. */
 export interface Wall { from: Point; to: Point; earth?: boolean; rampart?: boolean; parapet?: boolean; stakes?: boolean } // a parapet is made of smooth blocks, and `stakes` only keep men and horses out: they give no cover
 /** A map where one side has a stronghold to defend, with a `gate` into it. Each side has a place of its own to start from. */
@@ -28,7 +28,7 @@ export interface MapSpec {
   name: string; about: string; clearing: Oval; snowy: boolean; desert?: boolean; seed: number; treeSpacing: number; relief: number;
   ice?: Oval; river?: River; hills: Hill[]; farms: Farm[]; buildings: Building[]; walls: Wall[]; copses: Oval[]; marshes: Oval[];
   roads: Point[][]; // only for looks
-  props?: (Point & { kind: 'cart' | 'loadedCart' | 'barrel'; turn: number })[];
+  props?: (Point & { kind: 'cart' | 'loadedCart' | 'barrel' | 'stall' | 'fountain' | 'obelisk'; turn: number })[];
   uneven?: Uneven;
   town?: boolean; // paved all over
   span?: Span;
@@ -82,27 +82,65 @@ const village = {
   walls: GARDENS.flatMap(([a, f, a2, f2]) => [1, -1].map((side): Wall => ({ from: spot(a * side, f * side), to: spot(a2 * side, f2 * side) }))),
 };
 
-/** Nothing but city: tall houses, two and two, along streets that run on past the edges of the map. In the middle is a square with a church, and each army starts on a parade ground in its corner. */
-const city = ((): Pick<MapSpec, 'town' | 'buildings' | 'rows' | 'walls'> => {
-  const UP = 0, RIGHT = Math.PI / 2, DOWN = Math.PI, LEFT = -Math.PI / 2, HALF_WIDTH = 4.7, HALF_DEPTH = 3.1, EDGE = 24;
-  const looks = Array.from({ length: 70 }, (_, i) => i * 3 + 1).filter((look) => look % 7 !== 2 && look % 7 !== 6); // two floors or more, and no straw roofs
-  const columns = [-86.4, -62.4, -38.4, -14.4, 14.4, 38.4, 62.4, 86.4];
-  const rows = ([[7.1, DOWN], [15.9, DOWN], [25.5, UP], [38.5, DOWN], [48.1, UP], [61.1, DOWN], [70.7, UP], [83.7, DOWN], [93.3, UP], [106.3, DOWN]] as const).flatMap(([forward, faces], i) => columns.flatMap((across) => {
-    const inner = Math.abs(across) < 20, { x, z } = spot(across, forward);
-    if ((inner && (i === 0 || forward > 44)) || (across === -38.4 && (i === 1 || i === 2)) || Math.abs(x) > 90 + EDGE || Math.abs(z) > 60 + EDGE) return []; // the squares, and what nobody would see
-    return [{ across, forward, faces: i === 1 && !inner ? UP : faces, houses: [-HALF_WIDTH, HALF_WIDTH], halfWidth: HALF_WIDTH }];
-  }));
-  const beside = [[20.3, LEFT], [-20.3, RIGHT]].map(([across, faces]) => ({ across, forward: 7.1, faces, houses: [0], halfWidth: 3.7 })); // on either side of the great square
-  const all = [...rows, ...beside].map((row) => ({ ...row, turn: ALONG_THE_MIDDLE + row.faces, at: spot(row.across, row.forward) }));
-  const church: Building = { x: 0, z: 0, halfWidth: 7.4, halfDepth: 3.3, turn: ALONG_THE_MIDDLE, kind: 'church', look: 0 };
+/** How the houses of a row look: crooked timbered ones, fine ones of stone and plaster, or a bit of both. Half their width and depth, and how many have only one floor or two. */
+const STYLES = { old: { half: 2.9, depth: 3.4, low: 0.12, middling: 0.4 }, plain: { half: 3.9, depth: 3.1, low: 0, middling: 0.3 }, fine: { half: 4.3, depth: 3.3, low: 0, middling: 0 } };
+const PAINTS = [0xd9b66a, 0xc98f72, 0xe6dcc4, 0xa9b3a0, 0xb7a9a0, 0xd8c3a5, 0x9fabb5, 0xcfa98f]; // ochre, rose, cream, sage and so on
+/** Nothing but city. Seen from either army, a crooked old town lies on the left, with a market, and a newer one on the right, with a courtyard and a chapel square. In the middle is the great square with a church, and a town hall on each side of it.
+ * The two halves have the same streets and the same houses to fight over, but no two houses need look alike. */
+const city = ((): Pick<MapSpec, 'town' | 'buildings' | 'rows' | 'walls' | 'props'> => {
+  const UP = 0, RIGHT = Math.PI / 2, DOWN = Math.PI, LEFT = -Math.PI / 2, random = randomFrom(1806);
+  // Across and forward from the middle, where the front doors face, how long the row is, its style and how crooked it stands.
+  const terraces: [number, number, number, number, keyof typeof STYLES, number?][] = [
+    // the new town
+    [20.3, 7.1, LEFT, 7.4, 'plain'], [40, 6.9, DOWN, 26, 'fine'], [40, 22.2, UP, 26, 'fine'], [30.2, 14.6, LEFT, 7.6, 'fine'], [61.4, 14.5, LEFT, 21, 'plain'],
+    [70.9, 14.5, RIGHT, 21, 'plain'], [90, 7, DOWN, 19, 'fine'], [90, 20.5, UP, 19, 'plain'], [23.4, 37, LEFT, 16, 'fine'], [41.5, 33.2, DOWN, 23, 'plain'],
+    [44, 43.4, UP, 18, 'fine'], [88, 37, LEFT, 17, 'plain'], [38, 55.4, DOWN, 22, 'plain'], [38, 67, UP, 22, 'plain'], [57.5, 62, LEFT, 20, 'fine'],
+    [68, 62, RIGHT, 20, 'plain'],
+    // the old town
+    [-20.3, 7.1, RIGHT, 7.4, 'plain'], [-38, 6.8, DOWN, 19, 'old', 0.03], [-24.2, 20.5, LEFT, 13.5, 'old', 0.05], [-12.3, 33.4, DOWN, 12, 'old', -0.05], [-53.8, 14.4, RIGHT, 17, 'old', -0.06],
+    [-63.4, 12.4, LEFT, 16, 'old', -0.04], [-79, 9, DOWN, 17, 'old', 0.1], [-79, 20, UP, 15, 'old', 0.07], [-38.5, 33.6, DOWN, 19, 'old', -0.07], [-29.5, 46.3, RIGHT, 12, 'old', 0.1],
+    [-41.5, 46.8, LEFT, 12.5, 'old', 0.14], [-58, 33.6, RIGHT, 14, 'old', 0.2], [-73, 34, UP, 14, 'old', 0.22], [-57, 48.5, DOWN, 13, 'old', 0.12], [-33, 58.6, DOWN, 15, 'old', 0.06],
+    [-50, 62, LEFT, 13, 'old', 0.1],
+    // the outskirts, mostly past the edges of the map
+    [107.5, 12.5, LEFT, 22, 'plain'], [17.5, 18.5, UP, 8.5, 'plain'], [120, 30.5, UP, 8.5, 'plain'], [100, 32, DOWN, 8.5, 'plain'], [10, 33.5, LEFT, 8.5, 'plain'], [115, 41, UP, 8.5, 'plain'],
+    [100, 42.5, UP, 8.5, 'plain'], [115, 51.5, DOWN, 8.5, 'plain'], [80, 53, UP, 8.5, 'plain'], [95, 53, UP, 8.5, 'plain'], [110, 62, DOWN, 8.5, 'plain'], [80, 63.5, DOWN, 8.5, 'plain'],
+    [95, 63.5, DOWN, 8.5, 'plain'], [-32.5, 69.5, DOWN, 15, 'plain', 0.08], [80, 74, DOWN, 8.5, 'plain'], [-47.5, 77, RIGHT, 8.5, 'plain', 0.08], [27.5, 78.5, UP, 8.5, 'plain'], [42.5, 78.5, UP, 8.5, 'plain'],
+    [-32.5, 80, DOWN, 8.5, 'plain', 0.08], [57.5, 80, DOWN, 8.5, 'plain'], [72.5, 84.5, UP, 8.5, 'plain'], [27.5, 89, UP, 8.5, 'plain'], [42.5, 89, UP, 8.5, 'plain'], [-32.5, 90.5, UP, 22, 'plain', 0.08],
+    [57.5, 90.5, UP, 8.5, 'plain'], [27.5, 99.5, DOWN, 8.5, 'plain'], [42.5, 99.5, DOWN, 8.5, 'plain'], [-30, 101, UP, 15, 'plain', 0.08], [27.5, 110, DOWN, 8.5, 'plain'],
+  ];
+  const rows = terraces.map(([across, forward, faces, long, style, crooked = 0]) => ({ ...spot(across, forward), turn: ALONG_THE_MIDDLE + faces + crooked, halfWidth: long / 2, halfDepth: STYLES[style].depth, style }));
+  const houses = rows.flatMap(({ x, z, turn, halfWidth, halfDepth, style }) => {
+    const { half, low, middling } = STYLES[style], count = Math.max(1, Math.round(halfWidth / half)), shares = Array.from({ length: count }, () => 0.88 + random() * 0.24), all = shares.reduce((sum, share) => sum + share, 0);
+    let along = -halfWidth;
+    return shares.flatMap((share, i) => {
+      const mine = (share / all) * halfWidth, at = along + mine, pick = random();
+      along += mine * 2;
+      const house = { x: x + Math.cos(turn) * at, z: z - Math.sin(turn) * at, halfWidth: mine, halfDepth: halfDepth - ((i % 3) * 0.07), turn, kind: 'house' as const, storeys: pick < low ? 1 : pick < middling ? 2 : 3, blind: [...(i < count - 1 ? [2 as const] : []), ...(i ? [3 as const] : [])] };
+      return twins(house).map((one): Building => {
+        const look = Math.floor(random() * 420), isFine = style === 'fine' || (style === 'plain' && random() < 0.35);
+        return { ...one, look: look + ([2, 6].includes(look % 7) ? 1 : 0), fine: isFine, gabled: style === 'old' && random() < 0.65, paint: isFine || random() < 0.4 ? PAINTS[Math.floor(random() * PAINTS.length)] : undefined }; // no straw roofs
+      });
+    });
+  });
+  const landmarks: Building[] = [
+    { x: 0, z: 0, halfWidth: 7.4, halfDepth: 3.3, turn: ALONG_THE_MIDDLE, kind: 'church', look: 0 },
+    ...twins({ ...spot(0, 21.3), halfWidth: 8, halfDepth: 3.7, turn: ALONG_THE_MIDDLE + DOWN, kind: 'hall' as const, look: 0 }).map((hall, look) => ({ ...hall, look })),
+    ...twins({ ...spot(66, 38), halfWidth: 5, halfDepth: 2.4, turn: ALONG_THE_MIDDLE, kind: 'church' as const, look: 1 }),
+  ];
+  const STALLS = [[-42.5, 20, 0.1], [-38, 21, -0.05], [-33.5, 20.5, 0.15], [-40.5, 15.6, 3.1], [-35.5, 15.2, 3.2], [-12.5, 9.5, 0.2], [-8.5, 10.6, -0.1], [61, 43.5, 3.1], [65, 44, 3.2], [69, 43.6, 3]];
+  /** Barrels stand in heaps, each with a few more around the first. */
+  const BARRELS = [[-43.8, 16.5], [-31, 20], [-45.5, 23.5], [-36, 27.5], [-13.5, 6.5], [13.5, -4.5], [9.5, 17], [-9.6, 18], [36, 16.8], [48, 11.5], [55.5, 19], [58.5, 42], [73.5, 40], [-58.9, 19.8], [-58.3, 8.5], [-20, 27.2], [-47.5, 38], [-35.3, 47], [30, 40.5], [-22, 40], [52, 50.5], [27.8, 27.4], [76.5, 10], [-70, 14.5]];
   return {
     town: true,
-    buildings: [church, ...all.flatMap(({ turn, at, houses, halfWidth }, i) => houses.flatMap((along, k) => twins({
-      x: at.x + Math.cos(turn) * along, z: at.z - Math.sin(turn) * along, halfWidth, halfDepth: HALF_DEPTH - ((i + k) % 3) * 0.07, turn, kind: 'house' as const, look: 0, storeys: (i * 2 + k) % 5 === 2 ? 2 : 3,
-      blind: along ? [along > 0 ? 3 as const : 2 as const] : [],
-    })))].map((building, i) => (i ? { ...building, look: looks[(i * 7) % looks.length] } : building)),
-    rows: [church, ...all.filter(({ at }) => Math.abs(at.x) < 102 && Math.abs(at.z) < 72).flatMap(({ turn, at, houses, halfWidth }) => twins({ ...at, halfWidth: halfWidth * houses.length, halfDepth: HALF_DEPTH, turn }))],
-    walls: wallsAt(false, [-31, 15, -36, 15], [-40, 15, -45, 15], [-34, 24, -43, 24]), // on the market squares
+    buildings: [...landmarks, ...houses],
+    rows: [...landmarks, ...rows.filter(({ x, z }) => Math.abs(x) < 102 && Math.abs(z) < 72).flatMap(({ style, ...row }) => twins(row))],
+    walls: wallsAt(false, [-45, 25.5, -38, 26.2], [59, 31.5, 64, 31.5], [68, 31.5, 73, 31.5]), // by the market and before the chapel
+    props: [
+      ...BARRELS.flatMap(([a, f], i) => [[0, 0], [0.68, 0.1], [0.25, 0.64], [-0.5, 0.52], [1.02, 0.72]].slice(0, 3 + (i % 3)).flatMap(([da, df]) => twins({ ...spot(a + da, f + df), turn: i, kind: 'barrel' as const }))),
+      ...STALLS.flatMap(([a, f, turn]) => twins({ ...spot(a, f), turn: ALONG_THE_MIDDLE + turn, kind: 'stall' as const })),
+      ...twins({ ...spot(11.6, 3), turn: ALONG_THE_MIDDLE, kind: 'fountain' as const }), ...twins({ ...spot(43, 14.6), turn: ALONG_THE_MIDDLE, kind: 'fountain' as const }), ...twins({ ...spot(0, 41), turn: ALONG_THE_MIDDLE, kind: 'obelisk' as const }),
+      ...([[-31, 12.2, 1.2, 'loadedCart'], [50, 17.5, 0.5, 'cart'], [-48, 41.5, 2.2, 'cart'], [33, 50, 0.1, 'loadedCart'], [-68.5, 24, 0.7, 'cart']] as const).flatMap(([a, f, turn, kind]) => twins({ ...spot(a, f), turn, kind })),
+    ],
   };
 })();
 /** One long stone bridge, with a pair of towers toward each army and barricades across its wider middle. */
@@ -153,7 +191,7 @@ export const MAPS: Record<Exclude<MapId, 'random'>, MapSpec> = {
     ...plain, ...village, name: 'The village', about: 'Street fighting around a church and its square', clearing: oval(78, 51), seed: 1815,
     hills: twins({ ...spot(0, 45), radius: 13, height: 5, stretch: 1.4, turn: ALONG_THE_MIDDLE }), copses: twins(oval(7, 6, spot(-37, 17))),
   },
-  city: { ...plain, ...city, name: 'The city', about: 'Nothing but streets and tall houses. Fight from corner to corner, around a great square', clearing: oval(210, 160), seed: 1806, relief: 0.35 },
+  city: { ...plain, ...city, name: 'The city', about: 'Nothing but streets and houses: a crooked old town, a grand new one, and squares to fight over', clearing: oval(210, 160), seed: 1806, relief: 0.35 },
   redoubt: {
     ...plain, name: 'The great redoubt', about: 'Storm the earth fort on the hill, or hold it with cannons', clearing: oval(78, 52), seed: 1812,
     hills: [{ x: 0, z: 0, radius: 23, height: 6 }, ...twins({ ...spot(38, 10), radius: 13, height: 4.5 })],
