@@ -45,7 +45,7 @@ const ALONG_THE_MIDDLE = Math.atan2(-ACROSS.z, ACROSS.x), TOWARD_THE_ENEMY = Mat
 const twins = <T extends Point>(thing: T): T[] => [thing, { ...thing, x: -thing.x, z: -thing.z, ...('turn' in thing ? { turn: (thing.turn as number) + Math.PI } : {}) }];
 const oval = (halfWidth: number, halfDepth: number, at: Point = { x: 0, z: 0 }): Oval => ({ ...at, halfWidth, halfDepth });
 
-export const MAP_IDS = ['forest', 'snow', 'lake', 'river', 'ridge', 'village', 'city', 'redoubt', 'causeway', 'pass', 'stronghold', 'retreat', 'desert', 'bridge', 'random'] as const;
+export const MAP_IDS = ['forest', 'snow', 'lake', 'river', 'ridge', 'village', 'city', 'redoubt', 'causeway', 'pass', 'stronghold', 'retreat', 'desert', 'random'] as const;
 export type MapId = (typeof MAP_IDS)[number];
 const plain = { snowy: false, treeSpacing: 4.6, relief: 1, hills: [], farms: [], buildings: [], walls: [], copses: [], marshes: [], roads: [] };
 /** A road and its twin, through these places across and forward from the middle. */
@@ -143,17 +143,6 @@ const city = ((): Pick<MapSpec, 'town' | 'buildings' | 'rows' | 'walls' | 'props
     ],
   };
 })();
-/** One long stone bridge, with a pair of towers toward each army and barricades across its wider middle. */
-const SPAN: Span = { half: 14, wider: 20, middle: 15 };
-const greatBridge: Pick<MapSpec, 'span' | 'buildings' | 'walls' | 'props'> = {
-  span: SPAN,
-  buildings: [-1, 1].flatMap((side) => twins({ ...spot(side * 12.2, 33), halfWidth: 2.1, halfDepth: 2.1, turn: ALONG_THE_MIDDLE, kind: 'tower' as const, look: 1 })),
-  walls: [
-    ...[-1, 1].flatMap((side) => [[14, 15, 14, 130], [14, 15, 20, 15], [20, 15, 20, 0]].flatMap(([a, f, a2, f2]) => wallsAt(false, [a * side - side * 0.35, f - (f === 15 && f2 === 15 ? 0.35 : 0), a2 * side - side * 0.35, f2 - (f2 === 15 ? 0.35 : 0)]))).map((wall) => ({ ...wall, parapet: true })),
-    ...wallsAt(true, [-16.5, 8, -10.5, 8], [3, 10, 9, 10], [-4, 20, 2, 20]),
-  ],
-  props: [[12.5, 6.5, 0.4, 'loadedCart'], [-5, 4.5, 1.9, 'cart'], [-9.5, 26, 0.9, 'cart'], [8, 24.5, 0, 'barrel'], [8.7, 24.3, 0, 'barrel'], [-2.2, 9.5, 0, 'barrel']].flatMap(([a, f, turn, kind]) => twins({ ...spot(a as number, f as number), turn: turn as number, kind: kind as 'cart' })),
-};
 export const MAPS: Record<Exclude<MapId, 'random'>, MapSpec> = {
   desert: {
     ...plain, name: 'The pyramids', about: 'Open sand between two pyramids, with dunes, mud-brick villages and a grove of palms', clearing: oval(210, 160), desert: true, seed: 1798, treeSpacing: 2.6, relief: 0.9,
@@ -163,7 +152,6 @@ export const MAPS: Record<Exclude<MapId, 'random'>, MapSpec> = {
     walls: wallsAt(false, [-36, 8.5, -28, 9], [-24, 9.5, -16, 11], [-14, 16, -14, 24]),
     roads: roads([-10, 0], [-12, 13], [-22, 21], [-12, 38], [0, 60], [0, 100]),
   },
-  bridge: { ...plain, ...greatBridge, name: 'The great bridge', about: 'One long stone bridge, with deep water on both sides. There is no way around the enemy', clearing: oval(210, 160), seed: 1807, relief: 0 },
   forest: {
     ...plain, name: 'Forest clearing', about: 'One big hill in the middle', clearing: oval(70, 45), seed: 1805,
     hills: [{ x: 0, z: 0, radius: 20, height: 6 }, ...twins({ x: -36, z: 21, radius: 15, height: 4.5 })], farms: [{ x: 20, z: -30, turn: 0.2, yard: 2, look: 7 }],
