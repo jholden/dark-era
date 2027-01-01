@@ -11,7 +11,7 @@ import { buildMist } from './mist';
 import type { MapId } from './battlefields';
 import { MAP, TREE, TREE_CLICK, WALL_CLICK, groundOf, type Ground, type Mark, type Point } from './map';
 import type { BattleView, Nation, Recruit } from './protocol';
-import { GUN_CREW, JUMP, SHELL, carriesTorch, isMounted, isMusketeer, type Side, type UnitType } from './sim';
+import { GUN_CREW, JUMP, SHELL, carriesTorch, isMounted, isMusketeer, type Outcome, type Side, type UnitType } from './sim';
 import { clarity, stormKind } from './weather';
 import { Smoke } from './smoke';
 import { Winter } from './winter';
@@ -77,7 +77,7 @@ export class Field {
   private shaking = 0; // how hard the camera trembles now
   private lightning = { next: 0, since: Infinity };
   private turned = 0; // how far the player has turned the camera
-  private finale: { seconds: number; nextShot: number; winner: Side } | null = null;
+  private finale: { seconds: number; nextShot: number; winner: Outcome } | null = null;
   private nextSculpt = 0;
   private readonly skies = new Map<keyof typeof SKIES, THREE.Texture>();
   private mist = new THREE.Color();
@@ -280,10 +280,10 @@ export class Field {
     const fallen = this.army.kill(id, blow);
     if (fallen) this.sound.fall(fallen.x, fallen.z, cries);
   }
-  /** The end of the battle: the camera circles a general while the victors cheer and the beaten run. */
-  celebrate(winner: Side, side: Side) {
+  /** The end of the battle: the camera circles a general while the victors cheer and the beaten run, or both armies rest after a draw. */
+  celebrate(winner: Outcome, side: Side) {
     this.finale = { seconds: 0, nextShot: SALUTE.from, winner };
-    this.army.victor = winner;
+    this.army.victor = winner === 'draw' ? null : winner;
     const generals = [...this.army.figures.values()].filter((f) => f.recruit.side === side && f.recruit.role === 'leader').sort((a, b) => Number(b.recruit.seat === this.army.seat) - Number(a.recruit.seat === this.army.seat));
     const general = generals.find((f) => f.deadFor === null) ?? generals[0];
     if (general) this.focus = { x: general.x, z: general.z };

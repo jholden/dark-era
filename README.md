@@ -49,7 +49,7 @@ To play with a friend anywhere, one player creates a party in the lobby and the 
 - **Stakes:** nobody gets through them, on foot or on horseback, but they don't stop bullets. Cannonballs smash them, and sappers can take them down.
 - **Cavalry:** horsemen charge in a curve and come in from the side, unless they start close or something is in the way.
 - **Replay:** when a battle is over, watch it again from any side, with both armies in sight.
-- **Letters:** generals offer a truce or surrender by letter. Click a folded one to break its seal.
+- **Letters:** generals offer a draw or surrender by letter. Click a folded one to break its seal. An offer waits until it is answered, and a yes ends the battle with no winner.
 - **Computer generals:** their sappers bridge rivers, plant stakes in front of their cannons and chop trees for timber. Their gunners look for a clear shot.
 - **Canister:** cannon fire a spread of small shot at anyone who comes close.
 

@@ -3,7 +3,7 @@ import type { Formation } from './formation';
 import type { Plan } from './battlefields';
 import { MAP, clampToMap, distance, type Point } from './map';
 import {
-  CORNER, PAIR_SLOTS, SLOTS, STATS, commandedBy, atTruce, closest, crewOf, giveOrder, hasGun, armyMorale, isBattery, isMounted, isMusketeer, isRoomy, isRouting, middle,
+  CORNER, PAIR_SLOTS, SLOTS, STATS, commandedBy, atPeace, closest, crewOf, giveOrder, hasGun, armyMorale, isBattery, isMounted, isMusketeer, isRoomy, isRouting, middle,
   type Battle, type Command, type Loadout, type Side, type Soldier, type UnitType,
 } from './sim';
 
@@ -54,8 +54,8 @@ export function thinksNow(difficulty: Difficulty, tick: number, tickSeconds: num
 }
 
 const CALLS_RESERVES_BELOW = 0.6; // morale
-const READS_FOR = 9; // a truce lapses 12 seconds after it is offered, so he answers after about 3
-const TRUCE_BELOW = { agrees: 0.7, asks: 0.35 }; // morale: a computer that is winning won't stop
+const READS_FOR = 5; // seconds he takes over a letter
+const DRAW_BELOW = { agrees: 0.5, asks: 0.3 }; // morale: a computer that thinks it can still win won't settle for a draw
 interface Group { id: number; type: UnitType; men: Soldier[]; at: Point; formation: Formation }
 
 /** Gives fresh orders to the whole army. */
@@ -70,15 +70,15 @@ function remember(battle: Battle, side: Side, enemies: Group[], army: Group[]) {
   else if (known[side] && army.some((g) => distance(g.at, known[side]!) < 14)) delete known[side];
 }
 
-/** With a `partner`, a human who shares his side, it leaves truces to him. */
+/** With a `partner`, a human who shares his side, it leaves draws to him. */
 export function commandArmy(battle: Battle, side: Side, difficulty: Difficulty = 'medium', seat = 0, partner = false) {
   if (difficulty === 'idle') return;
   const seats = commandedBy(battle, side, seat);
   if (!seats.length) return;
-  const skill = SKILLS[difficulty], { offer, next } = battle.truce, spirit = armyMorale(battle, side);
-  if (atTruce(battle)) return; // its men rest
-  if (partner) { /* his friend decides */ } else if (offer && offer.side !== side) { if (battle.time > offer.until - READS_FOR) giveOrder(battle, side, [], { kind: spirit < TRUCE_BELOW.agrees ? 'truce' : 'refuse' }); }
-  else if (spirit < TRUCE_BELOW.asks && !offer && battle.time >= next) giveOrder(battle, side, [], { kind: 'truce' });
+  const skill = SKILLS[difficulty], { offer, next } = battle.draw, spirit = armyMorale(battle, side);
+  if (atPeace(battle)) return; // its men rest
+  if (partner) { /* his friend decides */ } else if (offer && offer.side !== side) { if (battle.time > offer.at + READS_FOR) giveOrder(battle, side, [], { kind: spirit < DRAW_BELOW.agrees ? 'agree' : 'refuse' }); }
+  else if (spirit < DRAW_BELOW.asks && !offer && battle.time >= next) giveOrder(battle, side, [], { kind: 'draw' });
   if (battle.reserves[side].some((legion) => seats.includes(legion.seat)) && spirit < CALLS_RESERVES_BELOW) giveOrder(battle, side, [], { kind: 'reinforce' }, seats);
   const enemies = groups(battle, (s) => s.side !== side && battle.seen[side].has(s.id));
   // Men in a house stay there as long as the enemy is close.

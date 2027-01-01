@@ -1,10 +1,10 @@
 import { expect, it } from 'vitest';
 import { AI_LOADOUTS, commandArmy } from '../src/ai';
 import { MAP_IDS, type MapId } from '../src/battlefields';
-import { TICK, createBattle, isValidLoadout, step, type Side } from '../src/sim';
+import { TICK, createBattle, isValidLoadout, step, type Outcome, type Side } from '../src/sim';
 
 /** Fights until someone wins, and returns who did. Armies whose side isn't in `sides` get no orders. */
-function fight(map: MapId, sides: Side[]): Side | null {
+function fight(map: MapId, sides: Side[]): Outcome | null {
   const i = MAP_IDS.indexOf(map), battle = createBattle({ west: [AI_LOADOUTS[i % AI_LOADOUTS.length]], east: [AI_LOADOUTS[(i + 1) % AI_LOADOUTS.length]] }, 5, map);
   for (let tick = 0; !battle.winner && battle.time < 1200; tick++) {
     if (tick % 10 === 0) for (const side of sides) commandArmy(battle, side);

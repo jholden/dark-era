@@ -18,7 +18,7 @@ import { openGallery } from './gallery';
 import { portraits } from './portraits';
 import { MODES, NAME_LENGTH, NATIONS, cleanName, type BattleView, type ClientMessage, type Mode, type Muster, type Nation, type Recruit, type ServerMessage } from './protocol';
 import {
-  TEST_SLOTS, otherSide, dealFlags, hasEnoughFlags, hasFlagLeft, isBattery, RESERVE_SLOTS, SLOTS, SLOT_TYPES, isMounted, isMusketeer, isValidLoadout, middle, type Command, type Loadout, type Side, type SlotType, isRoomy,
+  TEST_SLOTS, otherSide, dealFlags, hasEnoughFlags, hasFlagLeft, isBattery, RESERVE_SLOTS, SLOTS, SLOT_TYPES, isMounted, isMusketeer, isValidLoadout, middle, type Command, type Loadout, type Outcome, type Side, type SlotType, isRoomy,
 } from './sim';
 import { chartPicture } from './chart';
 import { Letter, type Writer } from './letter';
@@ -121,7 +121,7 @@ function receive(text: string) {
     field.clear();
     field.setMap(message.map, message.mapSeed, message.night);
     letters = message.mapSeed;
-    lastTruce = { left: 0, offer: null, ready: false };
+    lastDraw = NO_DRAW;
     void loadBattle();
     $<HTMLImageElement>('flag').src = flagPicture(ownNation());
     justStarted = true;
@@ -631,8 +631,9 @@ function showTeam({ commands, winner }: BattleView) {
   if (!commands.length) { selected.clear(); announce(`You no longer lead your army. ${teammate} commands it now`, 'bad'); }
   else announce(`${teammate} is out of the fight. His army is yours now`, 'bad');
 }
-let lastTruce: BattleView['truce'] = { left: 0, offer: null, ready: false };
-let letters = 0; // which text the next offer of a truce has. It starts from the battle's seed and counts every offer, so both generals read the same
+const NO_DRAW: BattleView['draw'] = { offer: null, ready: false, agreed: false };
+let lastDraw = NO_DRAW;
+let letters = 0; // which text the next offer of a draw has. It starts from the battle's seed and counts every offer, so both generals read the same
 const PLACES: Partial<Record<MapId, string>> = { village: 'in the streets', city: 'in the streets', stronghold: 'before the farm walls', redoubt: 'on the hill', ridge: 'on the ridges', pass: 'among the rocks', bridge: 'on the bridge' };
 /** Where the fallen lie, as a general would write it. */
 function whereTheyLie(): string {
@@ -641,25 +642,36 @@ function whereTheyLie(): string {
 }
 const letter = new Letter($('desk')), writtenNow = () => `after ${$('clock').textContent}`;
 const writer = (of: Side): Writer => { const on = armies.filter((a) => a.side === of); return { name: on.map((a) => a.name).filter(Boolean).join(' and '), nation: on[0].nation }; };
-/** Keeps the truce button up to date, and shows the letters that go back and forth. */
-function showTruce({ truce, countdown, winner, surrendered }: BattleView) {
-  const { left, offer, ready } = truce, was = lastTruce;
-  lastTruce = truce;
-  truceButton.disabled = surrendered !== null || countdown > 0 || left > 0 || offer === 'yours' || (offer === null && !ready);
-  truceButton.classList.toggle('asked', offer === 'theirs');
-  truceButton.title = 'Both armies stop fighting for 30 seconds, step apart and catch their breath. The enemy has to agree';
+/** What the letter that offers a draw says, from one side to the other. */
+const drawLetter = (from: Side) => ({ about: 'draw' as const, where: whereTheyLie(), from: writer(from), to: writer(otherSide(from)), time: writtenNow() });
+/** Keeps the draw button up to date, and shows the letters that go back and forth. */
+function showDraw({ draw, countdown, surrendered }: BattleView) {
+  const { offer, ready, agreed } = draw, was = lastDraw, them = otherSide(side);
+  lastDraw = draw;
+  drawButton.disabled = surrendered !== null || countdown > 0 || agreed || offer === 'yours' || (offer === null && !ready);
+  drawButton.classList.toggle('asked', offer === 'theirs');
+  drawButton.title = offer === 'theirs' ? 'The enemy offers a draw' : 'Write to the enemy that nobody has to win. If he agrees, the battle is over';
   if (offer && offer !== was.offer) {
-    const mine = offer === 'yours', them = otherSide(side);
-    letter.open({
-      about: 'truce', which: letters++, where: whereTheyLie(), from: writer(mine ? side : them), to: writer(mine ? them : side), time: writtenNow(), comes: mine ? 'open' : 'sealed', note: mine ? 'Your messenger is on his way…' : undefined,
-      choices: mine ? [] : [{ label: 'Accept', key: 'Y', act: offerTruce }, { label: 'Refuse', quiet: true, act: () => send({ type: 'command', ids: [], command: { kind: 'refuse' } }) }],
-    });
-  } else if (was.offer && !offer && letter.about === 'truce') letter.stamp(left > 0);
-  const text = left > 0 ? `Truce: ${Math.ceil(left)}` : offer === 'theirs' ? (letter.about === 'truce' && letter.isFolded ? 'Open the letter' : 'Accept the truce') : offer === 'yours' ? 'Waiting for an answer' : 'Offer a truce', label = truceButton.querySelector('span')!;
+    const which = letters++;
+    if (offer === 'theirs') {
+      letter.open({
+        ...drawLetter(them), which, comes: 'sealed', choices: [
+          { label: 'Agree', act: () => send({ type: 'command', ids: [], command: { kind: 'agree' } }) }, { label: 'Tear it up', quiet: true, act: () => send({ type: 'command', ids: [], command: { kind: 'refuse' } }) },
+          { label: 'Later', quiet: true, act: () => letter.putAway() },
+        ],
+      });
+      announce('The enemy has sent you a letter', 'sky');
+    } else {
+      if (letter.about === 'draw') letter.arrive(writtenNow()); else letter.open({ ...drawLetter(side), which, comes: 'open' }); // your ally wrote it
+      letter.leave(3500);
+    }
+  } else if (was.offer && !offer) {
+    const by = writer(was.offer === 'yours' ? them : side);
+    if (agreed) { letter.agree(by); announce('A draw. The battle is over', 'sky'); field.sound.horn(); }
+    else { letter.tear(by, letters); field.sound.tear(); if (was.offer === 'yours') announce('The enemy refuses. Fight on', 'bad'); }
+  }
+  const text = agreed ? 'A draw' : offer === 'theirs' ? (letter.about !== 'draw' ? 'Read the letter' : letter.isFolded ? 'Open the letter' : 'Answer the letter') : offer === 'yours' ? 'Waiting for an answer' : 'Offer a draw', label = drawButton.querySelector('span')!;
   if (label.textContent !== text) label.textContent = text;
-  if (winner) return;
-  if (left > 0 && was.left === 0) { announce('A truce. Hold your fire', 'sky'); field.sound.horn(); }
-  else if (left === 0 && was.left > 0) { announce('The truce is over'); field.sound.horn(); }
 }
 let storming = false;
 /** Says so when the weather turns, and what it means. */
@@ -678,10 +690,10 @@ function showHud(b: BattleView) {
   $('health').classList.toggle('low', b.health < 0.4);
   $<HTMLProgressElement>('morale').value = b.morale;
   $('morale').classList.toggle('low', b.morale < 0.35);
-  showTruce(b);
+  showDraw(b);
   if (b.surrendered && !surrender.disabled) {
     const them = otherSide(side);
-    if (b.surrendered !== side) letter.open({ about: 'surrender', which: battleSeed, where: whereTheyLie(), from: writer(them), to: writer(side), time: writtenNow(), comes: 'sealed', choices: [{ label: 'Accept his sword', act: () => letter.stamp(true) }] });
+    if (b.surrendered !== side) letter.open({ about: 'surrender', which: battleSeed, where: whereTheyLie(), from: writer(them), to: writer(side), time: writtenNow(), comes: 'sealed', choices: [{ label: 'Accept his sword', act: () => letter.agree(writer(side)) }] });
     else if (letter.about === 'surrender') letter.arrive(writtenNow());
     else letter.clear();
     announce(b.surrendered === side ? 'You have surrendered' : 'The enemy surrenders!', b.surrendered === side ? 'bad' : 'good');
@@ -692,15 +704,16 @@ function showHud(b: BattleView) {
   reinforce.title = 'A fresh legion marches in out of the mist, behind your starting corner';
   if (b.winner) showFinale(b.winner, b);
 }
-function showFinale(winner: Side, b: BattleView) {
+function showFinale(winner: Outcome, b: BattleView) {
   selected.clear();
   letter.putAway();
   $('hud').hidden = $('orders').hidden = $('general-orders').hidden = $('war-map').hidden = $('legions').hidden = true;
   field.celebrate(winner, side);
-  showResult(winner === side ? 'Victory' : 'Defeat', b.reason);
+  showResult(winner === 'draw' ? 'Draw' : winner === side ? 'Victory' : 'Defeat', b.reason);
   $('watch').hidden = false;
   $('result').classList.add('finale');
   $('result').classList.toggle('won', winner === side);
+  $('result').classList.toggle('drawn', winner === 'draw');
   $('tally').textContent = `${$('clock').textContent} fought  ·  Your casualties: ${b.casualties.yours}  ·  Enemy casualties: ${b.casualties.theirs}`;
   showRoll();
   if (winner === side && field.bestMoment) $('rematch').textContent = 'Next';
@@ -734,13 +747,19 @@ function callReinforcements() {
   announce('Reinforcements are marching in', 'good');
 }
 reinforce.onclick = () => { callReinforcements(); reinforce.blur(); };
-const truceButton = labelled('truce', 'truce', 'Offer a truce', 'Y');
-function offerTruce() {
-  if (!battle || battle.winner || truceButton.disabled) return;
-  if (letter.about === 'truce' && letter.isFolded) return letter.unfold(); // read it first
-  send({ type: 'command', ids: [], command: { kind: 'truce' } });
+const drawButton = labelled('draw', 'draw', 'Offer a draw', 'Y');
+/** Writes to the enemy, or takes up his letter. Nothing is sent or agreed on before he has clicked below it. */
+function writeOrRead() {
+  if (!battle || battle.winner || drawButton.disabled) return;
+  if (battle.draw.offer === 'theirs') {
+    if (letter.about !== 'draw') letter.reopen(); else if (letter.isFolded) letter.unfold();
+  } else if (letter.about !== 'draw') letter.open({
+    ...drawLetter(side), which: letters, comes: 'unsigned', choices: [
+      { label: 'Sign and send', act: () => { letter.sign(); send({ type: 'command', ids: [], command: { kind: 'draw' } }); } }, { label: 'Tear it up', quiet: true, act: () => letter.putAway() },
+    ],
+  });
 }
-truceButton.onclick = () => { offerTruce(); truceButton.blur(); };
+drawButton.onclick = () => { writeOrRead(); drawButton.blur(); };
 const surrender = labelled('surrender', 'surrender', 'Surrender');
 /** He has to sign a letter first: to the enemy, or to his ally, who then leads both armies. */
 surrender.onclick = () => {
@@ -1080,7 +1099,7 @@ addEventListener('keydown', (event) => {
   if (key === 'ESCAPE') openBuildMenu(false);
   if (key === 'M') field.sound.toggle();
   if (key === 'H') callReinforcements();
-  if (key === 'Y') offerTruce();
+  if (key === 'Y') writeOrRead();
   const action = ACTIONS.find((a) => a.key.toUpperCase() === key)?.action;
   if (action && battle) { event.preventDefault(); perform(action); }
 });

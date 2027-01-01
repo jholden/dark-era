@@ -2,7 +2,7 @@ import type { Difficulty } from './ai';
 import type { MapId } from './battlefields';
 import type { Forecast } from './weather';
 import type { Point } from './map';
-import { isDown, type Command, type Events, type Loadout, type Role, type Shot, type Side, type Soldier, type UnitType } from './sim';
+import { isDown, type Command, type Events, type Loadout, type Role, type Shot, type Outcome, type Side, type Soldier, type UnitType } from './sim';
 
 export const NATIONS = {
   france: { name: 'France', color: '#2f57a8', language: 'fr' }, britain: { name: 'Britain', color: '#b3262a', language: 'en' }, prussia: { name: 'Prussia', color: '#33405c', language: 'de' },
@@ -45,7 +45,7 @@ export interface BattleView {
   countdown: number;
   time: number;
   wind: number; // where it blows, as an angle
-  truce: { left: number; offer: 'yours' | 'theirs' | null; ready: boolean }; // seconds left of one, and whether you may offer one
+  draw: { offer: 'yours' | 'theirs' | null; ready: boolean; agreed: boolean }; // `ready`: whether you may offer one
   surrendered: Side | null; // whose white flags are going up
   storm: number; // how hard it rains or snows, from 0 to 1
   health: number; // your general's, from 0 to 1
@@ -55,7 +55,7 @@ export interface BattleView {
   legions: [id: number, morale: number, works: number][]; // your own, morale from 0 to 100, and how much more they can build
   reserves: number; // legions you can still call in
   casualties: { yours: number; theirs: number | null }; // theirs are only counted once the battle is over
-  winner: Side | null;
+  winner: Outcome | null;
   reason: string;
 }
 

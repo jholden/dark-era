@@ -255,6 +255,16 @@ export class Sound {
     if (Math.random() < 0.5) this.burst(out, when, 0.035, 'bandpass', 1250, 800, 0.7, 5);
   }
   /** A stone wall coming down. */
+  /** A letter torn down the middle: many small rips that grow louder, and the last one. */
+  tear() {
+    if (!this.context) return;
+    const now = this.context.currentTime, out = this.context.createGain();
+    out.gain.value = 0.5;
+    out.connect(this.effects);
+    for (let i = 0; i < 26; i++) this.burst(out, now + (i / 26) ** 0.8 * 0.5 + Math.random() * 0.012, 0.03, 'bandpass', 2600 + Math.random() * 2600, 1900, 0.16 + (i / 26) * 0.3, 1.4);
+    this.burst(out, now + 0.1, 0.45, 'highpass', 2600, 5200, 0.16);
+    this.burst(out, now + 0.53, 0.09, 'bandpass', 3000, 900, 0.6, 1.2);
+  }
   timber(x: number, z: number) {
     const v = this.at(x, z, 0.7, 1.4);
     if (!v) return;

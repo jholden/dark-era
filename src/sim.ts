@@ -76,7 +76,7 @@ interface Held { breakIn: number; hits: number; door: number; busy: number; last
 export interface Regiment { id: number; side: Side; seat: number; type: UnitType; size: number; morale: number; routing: boolean; calmFor: number; lostFlag: boolean; steady: boolean; works: number } // `works` is how much more a legion of sappers has the tools and timber to build
 
 /** Orders that carry no details. */
-export const PLAIN_ORDERS = ['stop', 'face', 'ready', 'aim', 'fire', 'reload', 'charge', 'reinforce', 'truce', 'refuse'] as const; // `truce` offers one, or accepts the enemy's
+export const PLAIN_ORDERS = ['stop', 'face', 'ready', 'aim', 'fire', 'reload', 'charge', 'reinforce', 'draw', 'agree', 'refuse'] as const; // `draw` offers one, and the last two answer the enemy's
 export type Command =
   | { kind: 'move'; x: number; z: number }
   | { kind: 'attack'; regiment: number }
@@ -93,7 +93,10 @@ export type Command =
 export interface Shot { from: number; kind: 'musket' | 'cannon' | 'canister' | 'shell'; x: number; z: number; heading: number; reach: number }
 export interface Events { shots: Shot[]; deaths: number[]; clashes: Point[]; flags: { by: number; from: number }[]; marks: Mark[]; kills: { by: number; of: number }[]; parries: number[]; crews: number[]; blasts: Point[] } // flags: who took one up, and which fallen man had it
 
-export interface Truce { offer: { side: Side; until: number } | null; until: number; next: number } // `until` is when the fighting starts again, `next` when one may be offered
+/** An offer of a draw, and when it was made. `next` is when one may be offered again, and `ends` when the battle is over because both agreed. */
+export interface Draw { offer: { side: Side; at: number } | null; next: number; ends: number | null }
+/** Who won, if anyone did. */
+export type Outcome = Side | 'draw';
 /** A legion on its way into battle, and the seat of its general. */
 export interface Posted { type: SlotType; seat: number; banner: number }
 export interface Battle {
@@ -101,7 +104,7 @@ export interface Battle {
   night: boolean;
   wind: { bearing: number; next: number; shiftsAt: number };
   smoke: Cloud[];
-  truce: Truce;
+  draw: Draw;
   shells: (Point & { at: number; by: number })[]; // in the air, and when and where they come down
   surrender: { side: Side; at: number; reason: string } | null; // `at` is when it ends the battle
   firstBanner: number;
@@ -122,7 +125,7 @@ export interface Battle {
   leaders: Record<Side, Soldier[]>; // one for each general, by his seat
   oneNation: Record<Side, boolean>; // whether both generals of a side come from the same nation, and so draw on the same flags
   absent: Record<Side, boolean[]>; // generals who gave up or left, though their teammate fights on
-  winner: Side | null;
+  winner: Outcome | null;
   reason: string;
   random: () => number;
 }
@@ -268,7 +271,7 @@ export const firstBanner = (seed: number) => seed % 997;
 export function emptyBattle(seed = 1, map: MapId = 'forest', mapSeed?: number): Battle {
   const bearing = (seed * 2.4) % (Math.PI * 2);
   return {
-    night: false, wind: { bearing, next: bearing, shiftsAt: 25 }, smoke: [], truce: { offer: null, until: 0, next: 0 }, surrender: null, shells: [],
+    night: false, wind: { bearing, next: bearing, shiftsAt: 25 }, smoke: [], draw: { offer: null, next: 0, ends: null }, surrender: null, shells: [],
     weather: CLEAR, firstBanner: firstBanner(seed), casualties: { west: 0, east: 0 }, soldiers: [], lastId: 0, crowd: new Grid([]), fallenFlags: [], regiments: new Map(), houses: new Map(), seen: { west: new Set(), east: new Set() }, ground: groundOf(map, mapSeed).fresh(),
     reserves: { west: [], east: [] }, countdown: 0, time: 0, leaders: { west: [], east: [] }, oneNation: { west: false, east: false }, absent: { west: [], east: [] }, winner: null, reason: '', random: randomFrom(seed),
   };
@@ -464,7 +467,7 @@ export function command(battle: Battle, side: Side, ids: number[], order: Comman
     chopTrees(battle, men, order);
   } else if (order.kind === 'atWill') {
     for (const s of men) if (hasGun(s)) s.atWill = order.on;
-  } else if (order.kind !== 'truce' && order.kind !== 'refuse') {
+  } else if (order.kind !== 'draw' && order.kind !== 'agree' && order.kind !== 'refuse') {
     drill(battle, men.filter(hasGun), order.kind);
   }
 }
@@ -518,8 +521,8 @@ export function leaveArmy(battle: Battle, side: Side, seat: number): boolean {
 /** `seats` are the generals whose men may be ordered. */
 export function giveOrder(battle: Battle, side: Side, ids: number[], order: Command, seats = ALL_SEATS) {
   if (battle.surrender) return;
-  if (order.kind === 'truce' || order.kind === 'refuse') return parley(battle, side, order.kind === 'truce');
-  if (atTruce(battle) && HOSTILE.has(order.kind)) return;
+  if (order.kind === 'draw' || order.kind === 'agree' || order.kind === 'refuse') return parley(battle, side, order.kind);
+  if (atPeace(battle) && HOSTILE.has(order.kind)) return;
   const wanted = new Set(ids), men = battle.soldiers.filter((s) => wanted.has(s.id) && s.side === side && seats.includes(s.seat));
   const before = men.map((s) => Object.fromEntries(ORDERED.map((key) => [key, s[key]])) as Partial<Soldier>);
   // A new order builds on the last one, even for those who haven't acted on that yet.
@@ -869,7 +872,7 @@ function stormHouses(battle: Battle, dt: number) {
     if (!garrison.length) { held.breakIn = 0; continue; }
     if (!garrison.some((s) => s.id === held.last)) held.last = garrison[0].id; // someone has to shut the door
     const crowd = battle.soldiers.filter((s) => s.side !== garrison[0].side && s.role === 'soldier' && !isMounted(s.type) && s.within === null && !isRouting(battle, s) && battle.ground.toHouse(house, s) < HOUSE.crowd).reduce((sum, s) => sum + (s.type === 'sappers' ? HOUSE.sapper : 1), 0);
-    held.breakIn = Math.max(0, held.breakIn + (atTruce(battle) ? 0 : crowd > garrison.length * 0.7 ? crowd : -20) * dt);
+    held.breakIn = Math.max(0, held.breakIn + (atPeace(battle) ? 0 : crowd > garrison.length * 0.7 ? crowd : -20) * dt);
     if (held.breakIn > HOUSE.force) driveOut(battle, garrison);
   }
 }
@@ -1093,51 +1096,41 @@ function arrange(men: Soldier[], center: Point, heading: number, formation: Form
   for (const s of men) if (s.goal) Object.assign(s.goal, clampToMap(s.goal));
 }
 
-// --- Truces
+// --- Draws and surrender
 
-const TRUCE = { seconds: 30, answer: 12, again: 60, tooClose: 26, backOff: 14, gap: 20, morale: 1.5 }; // seconds, distances, and extra morale a second
+const DRAW = { again: 60, ends: 6 }; // seconds after a refusal until he may ask again, and from a yes until the battle is over
 const HOSTILE = new Set<Command['kind']>(['attack', 'bombard', 'fire', 'charge']);
-/** Nobody fights during a truce, or once an army has surrendered. */
-export const atTruce = (battle: Battle) => battle.time < battle.truce.until || battle.surrender !== null;
+/** Nobody fights any more once the generals have agreed on a draw, or an army has surrendered. */
+export const atPeace = (battle: Battle) => battle.draw.ends !== null || battle.surrender !== null;
 const SURRENDER_SECONDS = 8; // time to wave the white flags and read the letter
-/** Both armies stop where they are while the white flags go up. Then the battle is over. */
-export function surrender(battle: Battle, side: Side, reason: string) {
-  if (battle.winner || battle.surrender) return;
-  if (battle.countdown > 0) return finish(battle, otherSide(side), reason);
-  battle.surrender = { side, at: battle.time + SURRENDER_SECONDS, reason };
+/** Everyone stops where he is. */
+function standDown(battle: Battle) {
   release(battle.soldiers.filter((s) => !s.arriving));
   for (const s of battle.soldiers) s.heard = null;
 }
+/** Both armies stop where they are while the white flags go up. Then the battle is over. */
+export function surrender(battle: Battle, side: Side, reason: string) {
+  if (battle.winner || atPeace(battle)) return;
+  if (battle.countdown > 0) return finish(battle, otherSide(side), reason);
+  battle.surrender = { side, at: battle.time + SURRENDER_SECONDS, reason };
+  standDown(battle);
+}
 
-/** Offers a truce, or answers the enemy's offer. */
-function parley(battle: Battle, side: Side, agrees: boolean) {
-  const { truce, time } = battle;
-  if (battle.winner || battle.countdown > 0 || atTruce(battle)) return;
-  if (truce.offer && truce.offer.side !== side) {
-    truce.offer = null;
-    truce.next = time + TRUCE.again;
-    if (agrees) beginTruce(battle);
-  } else if (agrees && !truce.offer && time >= truce.next) truce.offer = { side, until: time + TRUCE.answer };
+/** Offers a draw, or answers the enemy's offer, which waits for as long as it takes. */
+function parley(battle: Battle, side: Side, says: 'draw' | 'agree' | 'refuse') {
+  const { draw, time } = battle;
+  if (battle.winner || battle.countdown > 0 || atPeace(battle)) return;
+  if (says === 'draw') { if (!draw.offer && time >= draw.next) draw.offer = { side, at: time }; return; }
+  if (!draw.offer || draw.offer.side === side) return;
+  draw.offer = null;
+  draw.next = time + DRAW.again;
+  if (says === 'refuse') return;
+  draw.ends = time + DRAW.ends;
+  standDown(battle);
 }
-/** Everyone stops where he is, and legions that stand too close step back from each other. */
-function beginTruce(battle: Battle) {
-  battle.truce.until = battle.time + TRUCE.seconds;
-  battle.truce.next = battle.truce.until + TRUCE.again;
-  const legions = [...battle.regiments.values()].filter((r) => !r.routing).map((r) => battle.soldiers.filter((s) => s.regiment === r.id && !s.arriving)).filter((men) => men.length);
-  const steps = legions.map((men) => {
-    const at = middle(men), enemy = closest(at, battle.soldiers.filter((s) => s.side !== men[0].side && s.role !== 'gun'));
-    if (!enemy || distance(at, enemy) > TRUCE.tooClose || battle.ground.isWalledOff(at, enemy)) return null;
-    const away = headingTo(enemy, at);
-    return clampToMap({ x: at.x + Math.sin(away) * TRUCE.backOff, z: at.z + Math.cos(away) * TRUCE.backOff });
-  });
-  legions.forEach((men, i) => {
-    release(men);
-    for (const s of men) s.heard = null;
-    if (steps[i]) giveOrder(battle, men[0].side, men.map((s) => s.id), { kind: 'move', ...steps[i] });
-  });
-}
-/** Nobody may use a truce to walk up to the enemy. */
-const breaksTruce = (s: Soldier, grid: Grid) => grid.within(s, TRUCE.gap).some((e) => e.side !== s.side && e.role !== 'gun' && distance(s.goal!, e) < distance(s, e));
+const PEACE_GAP = 20;
+/** Nobody may use the peace to walk up to the enemy. */
+const closesIn = (s: Soldier, grid: Grid) => grid.within(s, PEACE_GAP).some((e) => e.side !== s.side && e.role !== 'gun' && distance(s.goal!, e) < distance(s, e));
 
 // --- Advancing time
 
@@ -1158,8 +1151,8 @@ export function step(battle: Battle, dt: number): Events {
   turnWind(battle, dt);
   battle.smoke = driftSmoke(battle.smoke, battle.wind.bearing, dt);
   if (battle.surrender && battle.time >= battle.surrender.at) { finish(battle, otherSide(battle.surrender.side), battle.surrender.reason); return events; }
-  const { truce } = battle, peace = atTruce(battle);
-  if (truce.offer && battle.time > truce.offer.until) { truce.offer = null; truce.next = battle.time + TRUCE.again; } // no answer means no
+  if (battle.draw.ends !== null && battle.time >= battle.draw.ends) { finish(battle, 'draw', DRAWN); return events; }
+  const peace = atPeace(battle);
   const byId = new Map(battle.soldiers.map((s) => [s.id, s]));
   const grid = battle.crowd = new Grid(battle.soldiers.filter((s) => s.within === null));
   const wounds = new Map<Soldier, { hits: number; by: number }>(); // whoever hit him last gets the credit
@@ -1191,7 +1184,7 @@ export function step(battle: Battle, dt: number): Events {
     }
     if (s.through) { breakThrough(battle, s, s.through, grid, dt); continue; }
     if (!peace && guardGeneral(battle, s, grid, dt)) continue;
-    if (peace && s.goal && !s.arriving && breaksTruce(s, grid)) s.goal = null;
+    if (peace && s.goal && !s.arriving && closesIn(s, grid)) s.goal = null;
     if (s.mans !== null) { manGun(battle, s, byId.get(s.mans), dt, events); continue; }
     const flag = flagSeekers.get(s);
     if (flag) fetchFlag(battle, s, flag, dt, events);
@@ -1311,7 +1304,7 @@ function workGun(battle: Battle, s: Soldier, dt: number, wound: (s: Soldier) => 
     } else if (s.wanted === 'aim') s.wanted = 'ready';
   }
   // Behind a wall he levels his musket over it without being told, and waits for the order to fire.
-  if (s.loaded && s.role === 'soldier' && !atTruce(battle) && isLeaning(battle, s)) s.wanted = 'aim';
+  if (s.loaded && s.role === 'soldier' && !atPeace(battle) && isLeaning(battle, s)) s.wanted = 'aim';
   if (s.reloadLeft > 0) {
     s.reloadLeft = Math.max(0, s.reloadLeft - dt);
     s.loaded = s.reloadLeft === 0;
@@ -1328,7 +1321,7 @@ function workGun(battle: Battle, s: Soldier, dt: number, wound: (s: Soldier) => 
     if (s.stageLeft <= 0) s.drill = DRILL_ORDER[now + 1];
     return;
   }
-  if (atTruce(battle)) s.fireIn = null;
+  if (atPeace(battle)) s.fireIn = null;
   if (s.drill !== 'aim' || s.fireIn === null) return;
   s.fireIn -= dt;
   if (s.fireIn > 0) return;
@@ -1914,7 +1907,6 @@ function updateMorale(battle: Battle, dt: number, bands: (Point & { side: Side }
   for (const regiment of battle.regiments.values()) {
     if (regiment.type === 'general') continue;
     regiment.calmFor += dt;
-    if (atTruce(battle)) regiment.morale = Math.min(100, regiment.morale + TRUCE.morale * dt);
     if (regiment.calmFor > 6) regiment.morale = Math.min(100, regiment.morale + 3 * dt * (listening.has(regiment.id) ? BAND_RECOVERY : 1));
     if (listening.has(regiment.id)) regiment.morale = Math.min(100, regiment.morale + BAND_CHEER * dt);
     regiment.morale = Math.max(0, regiment.morale);
@@ -1970,7 +1962,8 @@ function updateVictory(battle: Battle) {
   else if (fallen('east')) finish(battle, 'west', defeat('east'));
 }
 
-export function finish(battle: Battle, winner: Side, reason: string) {
+export const DRAWN = 'The generals have agreed on a draw.';
+export function finish(battle: Battle, winner: Outcome, reason: string) {
   battle.winner = winner;
   battle.reason = reason;
 }
