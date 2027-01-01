@@ -22,6 +22,9 @@ const LIGHTS: Record<Exclude<MapId, 'random'>, Light> = {
   pass: { sun: 0xfff0d2, sunlight: 4, from: [-46, 62, 34], sky: 0xa9ccff, bounce: 0x6b5c3c, daylight: 1.05, mist: 0x9aabb8, clouds: FAIR }, // clear mountain air
   stronghold: { sun: 0xffe3b4, sunlight: 3.4, from: [-54, 50, 24], sky: 0xadc0d8, bounce: 0x565a38, daylight: 1, mist: 0x98a096, clouds: { cover: 0.62, shade: 0.55 } }, // the morning after rain
   desert: { sun: 0xffdca8, sunlight: 3.1, from: [-52, 58, 26], sky: 0xb4cdf0, bounce: 0x8f7044, daylight: 1.05, mist: 0xd2b88c, clouds: { cover: 0.36, shade: 0.8 } }, // hot, with dust in the air
+  plains: { sun: 0xffe9bd, sunlight: 3.9, from: [-58, 48, 28], sky: 0xb2d0fb, bounce: 0x656338, daylight: 1.1, mist: 0xa9b6ad, clouds: { cover: 0.5, shade: 0.6 } }, // big clouds over the grass
+  dunes: { sun: 0xffb877, sunlight: 3.5, from: [-68, 27, 24], sky: 0xa9b8ea, bounce: 0x8f6a44, daylight: 0.95, mist: 0xd3a982, clouds: { cover: 0.3, shade: 0.8 } }, // low sun, long shadows
+  snowfields: { sun: 0xfff0dc, sunlight: 1.35, from: [-56, 36, 30], sky: 0xa6c6fb, bounce: 0x8291ad, daylight: 0.95, mist: 0xbccbdc, clouds: FAIR }, // a clear, freezing morning
   retreat: { sun: 0xdfe8ff, sunlight: 2, from: [-60, 34, -26], sky: 0x9db7e6, bounce: 0x74859f, daylight: 1.1, mist: 0xa5b3c4, clouds: { cover: 0.62, shade: 0.7 } }, // bitter cold
 };
 
@@ -32,6 +35,7 @@ const moonlit = (day: Light, snowy: boolean): Light => ({ ...day, sun: 0xa9c2ff,
 export function lightOf(id: MapId, spec: MapSpec, night = false): Light {
   if (night) return moonlit(lightOf(id, spec), spec.snowy);
   if (id !== 'random') return LIGHTS[id];
+  if (spec.clearing.halfWidth > 100) return LIGHTS[spec.desert ? 'dunes' : spec.snowy ? 'snowfields' : 'plains']; // bare land
   const like = spec.snowy ? (['snow', 'lake'] as const) : (['forest', 'river', 'ridge', 'village'] as const);
   return LIGHTS[like[spec.seed % like.length]];
 }

@@ -634,7 +634,7 @@ function showTeam({ commands, winner }: BattleView) {
 const NO_DRAW: BattleView['draw'] = { offer: null, ready: false, agreed: false };
 let lastDraw = NO_DRAW;
 let letters = 0; // which text the next offer of a draw has. It starts from the battle's seed and counts every offer, so both generals read the same
-const PLACES: Partial<Record<MapId, string>> = { village: 'in the streets', city: 'in the streets', stronghold: 'before the farm walls', redoubt: 'on the hill', ridge: 'on the ridges', pass: 'among the rocks' };
+const PLACES: Partial<Record<MapId, string>> = { village: 'in the streets', city: 'in the streets', stronghold: 'before the farm walls', redoubt: 'on the hill', ridge: 'on the ridges', pass: 'among the rocks', plains: 'on the plains', dunes: 'among the dunes', snowfields: 'in the snowfields' };
 /** Where the fallen lie, as a general would write it. */
 function whereTheyLie(): string {
   const { desert, ice, snowy, marshes, river } = field.ground.spec;

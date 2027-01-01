@@ -45,7 +45,7 @@ const ALONG_THE_MIDDLE = Math.atan2(-ACROSS.z, ACROSS.x), TOWARD_THE_ENEMY = Mat
 const twins = <T extends Point>(thing: T): T[] => [thing, { ...thing, x: -thing.x, z: -thing.z, ...('turn' in thing ? { turn: (thing.turn as number) + Math.PI } : {}) }];
 const oval = (halfWidth: number, halfDepth: number, at: Point = { x: 0, z: 0 }): Oval => ({ ...at, halfWidth, halfDepth });
 
-export const MAP_IDS = ['forest', 'snow', 'lake', 'river', 'ridge', 'village', 'city', 'redoubt', 'causeway', 'pass', 'stronghold', 'retreat', 'desert', 'random'] as const;
+export const MAP_IDS = ['forest', 'snow', 'lake', 'river', 'ridge', 'village', 'city', 'redoubt', 'causeway', 'pass', 'stronghold', 'retreat', 'desert', 'plains', 'dunes', 'snowfields', 'random'] as const;
 export type MapId = (typeof MAP_IDS)[number];
 const plain = { snowy: false, treeSpacing: 4.6, relief: 1, hills: [], farms: [], buildings: [], walls: [], copses: [], marshes: [], roads: [] };
 /** A road and its twin, through these places across and forward from the middle. */
@@ -152,6 +152,20 @@ export const MAPS: Record<Exclude<MapId, 'random'>, MapSpec> = {
     walls: wallsAt(false, [-36, 8.5, -28, 9], [-24, 9.5, -16, 11], [-14, 16, -14, 24]),
     roads: roads([-10, 0], [-12, 13], [-22, 21], [-12, 38], [0, 60], [0, 100]),
   },
+  // Three open fields, with nothing on them at all. Only the folds of the land hide anyone.
+  plains: {
+    ...plain, name: 'The great plains', about: 'Grass as far as you can see. Long, low hills are the only place to hide', clearing: oval(210, 160), seed: 1811, relief: 1.2,
+    hills: [...twins({ ...spot(4, 25), radius: 13, height: 4.2, stretch: 2.1, turn: ALONG_THE_MIDDLE + 0.12 }), ...twins({ ...spot(-45, 9), radius: 15, height: 5 }), ...twins({ ...spot(43, 27), radius: 13, height: 3.6, stretch: 1.5, turn: ALONG_THE_MIDDLE - 0.5 })],
+  },
+  dunes: {
+    ...plain, name: 'The dunes', about: 'Nothing but sand. High dunes, one after the other, with an army behind any of them', clearing: oval(210, 160), desert: true, seed: 1799, relief: 1.3,
+    hills: ([[0, 0, 9, 3.4, 2.4, 0.5], [-28, 11, 10, 5.4, 2, 0.25], [24, 16, 11, 6.2, 2.1, -0.2], [-6, 31, 10, 4.6, 2.5, 0.15], [-47, 24, 10, 4.4, 1.7, 0.6], [51, 3, 10, 5, 1.8, 0.35], [38, 38, 9, 3.8, 1.8, -0.35]] as const)
+      .flatMap(([across, forward, radius, height, stretch, crooked], i) => { const dune = { ...spot(across, forward), radius, height, stretch, turn: ALONG_THE_MIDDLE + crooked }; return i ? twins(dune) : [dune]; }),
+  },
+  snowfields: {
+    ...plain, name: 'The snowfields', about: 'Nothing but snow. In a blizzard, nobody sees who is coming', clearing: oval(210, 160), snowy: true, seed: 1814, relief: 1.1,
+    hills: [...twins({ ...spot(16, 22), radius: 14, height: 4.4, stretch: 1.8, turn: ALONG_THE_MIDDLE - 0.25 }), ...twins({ ...spot(-20, 36), radius: 12, height: 3.6, stretch: 1.6, turn: ALONG_THE_MIDDLE + 0.3 }), ...twins({ ...spot(48, 8), radius: 14, height: 4.8 })],
+  },
   forest: {
     ...plain, name: 'Forest clearing', about: 'One big hill in the middle', clearing: oval(70, 45), seed: 1805,
     hills: [{ x: 0, z: 0, radius: 20, height: 6 }, ...twins({ x: -36, z: 21, radius: 15, height: 4.5 })], farms: [{ x: 20, z: -30, turn: 0.2, yard: 2, look: 7 }],
@@ -213,9 +227,23 @@ export const MAPS: Record<Exclude<MapId, 'random'>, MapSpec> = {
 };
 export const RANDOM_MAP = { name: 'Random', about: 'A new battlefield every time' };
 
+/** How often a random battlefield is bare land, which is then grass, sand or snow, each as often. */
+const BARE = 0.5;
+/** Makes up bare land: pairs of hills, or more and longer ones if they are dunes. */
+function generateBare(seed: number, random: () => number): MapSpec {
+  const between = (low: number, high: number) => low + random() * (high - low), kind = Math.floor(random() * 3), desert = kind === 1, hills: Hill[] = [], wind = between(-0.4, 0.4);
+  for (let tries = 0, pairs = desert ? 6 : 4; tries < 200 && hills.length < pairs * 2; tries++) {
+    const at = spot(between(-62, 62), between(4, 44)), radius = desert ? between(9, 11) : between(12, 15), stretch = desert ? between(1.7, 2.5) : between(1, 2.1), apart = radius * (desert ? 1.9 : 2.1);
+    if (Math.abs(at.x) > MAP_EDGE.x || Math.abs(at.z) > MAP_EDGE.z || Math.hypot(at.x, at.z) * 2 < apart || hills.some((h) => distance(h, at) < apart)) continue;
+    hills.push(...twins({ ...at, radius, stretch, height: desert ? between(3.8, 6.2) : between(3.4, 5.2), turn: ALONG_THE_MIDDLE + wind + between(-0.25, 0.25) }));
+  }
+  return { ...plain, ...RANDOM_MAP, clearing: oval(210, 160), snowy: kind === 2, desert, seed, relief: desert ? 1.3 : 1.15, hills };
+}
+const MAP_EDGE = { x: 78, z: 50 }; // how far out the middle of a hill may be
 /** Makes up a battlefield. The same seed always gives the same one. */
 export function generate(seed: number): MapSpec {
   const random = randomFrom(seed), between = (low: number, high: number) => low + random() * (high - low), chance = (p: number) => random() < p;
+  if (chance(BARE)) return generateBare(seed, random);
   const snowy = chance(0.35), clearing = oval(between(72, 80), between(47, 53));
   const spec: MapSpec = { ...plain, ...RANDOM_MAP, clearing, snowy, seed, treeSpacing: between(4.4, 5.6), relief: between(0.6, 1.1), hills: [], farms: [], buildings: [], copses: [], marshes: [] };
   if (!snowy && chance(0.5)) {
