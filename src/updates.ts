@@ -2,7 +2,7 @@
 export type UpdateState =
   | { version: string; step: 'checking' }
   | { version: string; step: 'latest' }
-  | { version: string; step: 'failed' }
+  | { version: string; step: 'failed'; why: string; byHand: boolean } // `byHand`: trying again didn't help, so the player downloads it himself
   | { version: string; step: 'downloading'; percent: number }
   | { version: string; step: 'ready'; next: string };
 interface Updates { watch(show: (state: UpdateState) => void): void; act(): void }
@@ -14,7 +14,8 @@ export function showUpdates(button: HTMLButtonElement) {
   updates.watch((state) => {
     button.hidden = false;
     button.disabled = state.step === 'checking' || state.step === 'downloading';
-    button.textContent = state.step === 'checking' ? 'Checking for updates…' : state.step === 'latest' ? `Up to date (${state.version})` : state.step === 'failed' ? "Couldn't update. Try again"
+    button.title = state.step === 'failed' ? state.why : '';
+    button.textContent = state.step === 'checking' ? 'Checking for updates…' : state.step === 'latest' ? `Up to date (${state.version})` : state.step === 'failed' ? (state.byHand ? "Couldn't update. Download it" : "Couldn't update. Try again")
       : state.step === 'downloading' ? `Downloading update: ${state.percent}%` : `Restart to update to ${state.next}`;
   });
 }

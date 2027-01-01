@@ -7,17 +7,40 @@ import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { promisify } from 'node:util';
-import { app, dialog, shell } from 'electron';
+import { app, dialog, net, shell } from 'electron';
 
 const run = promisify(execFile);
 const work = () => join(app.getPath('temp'), 'dark-era-update');
 const installer = () => join(work(), 'Dark Era.dmg'), unpacked = () => join(work(), 'Dark Era.app'), replaced = () => join(work(), 'Old Dark Era.app');
 
+const RELEASES = 'https://github.com/jholden/dark-era/releases', TRIES = 3;
+export const MAC_DOWNLOAD = `${RELEASES}/latest/download/Dark-Era-mac-universal.dmg`;
+export interface Release { version: string; url: string; sha512: string }
+/** Looks up the newest version in the one small file that is published with it. The network may hiccup, so it asks a few times. */
+export async function latestMacRelease(): Promise<Release> {
+  for (let left = TRIES - 1; ; left--) try {
+    const response = await net.fetch(`${RELEASES}/latest/download/latest-mac.yml`, { cache: 'no-store' });
+    if (!response.ok) throw new Error(`GitHub answered ${response.status}`);
+    const text = await response.text(), value = (name: string) => new RegExp(`${name}: *(\\S+)`).exec(text)?.[1];
+    const version = value('version'), file = value('url'), sha512 = value('sha512');
+    if (!version || !file || !sha512) throw new Error('GitHub sent something unexpected');
+    return { version, url: `${RELEASES}/download/v${version}/${file}`, sha512 };
+  } catch (error) {
+    if (!left) throw error;
+    await new Promise((resume) => setTimeout(resume, 2500));
+  }
+}
+/** Whether version `a` came out after `b`. */
+export function isNewer(a: string, b: string): boolean {
+  const [x, y] = [a, b].map((version) => version.split('.').map(Number)), i = x.findIndex((part, k) => part !== y[k]);
+  return i >= 0 && x[i] > y[i];
+}
+
 /** Fetches an installer, makes sure that it is the one that was published, and unpacks it. */
-export async function fetchMacUpdate(url: string, sha512: string, progress: (percent: number) => void) {
+export async function fetchMacUpdate({ url, sha512 }: Release, progress: (percent: number) => void) {
   await rm(work(), { recursive: true, force: true }); // the version before this one, too
   await mkdir(work(), { recursive: true });
-  const response = await fetch(url);
+  const response = await net.fetch(url);
   if (!response.ok || !response.body) throw new Error(`The download answered ${response.status}`);
   const size = Number(response.headers.get('content-length')), hash = createHash('sha512');
   let had = 0, shown = 0;
