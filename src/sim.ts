@@ -736,6 +736,9 @@ export function worksOf(battle: Battle): { bridge: boolean; stakes: boolean; fro
     return done > 0.02 ? [{ bridge: !!bridge, stakes: !!raised?.stakes, from, to, ditch: { x: mark.x, z: mark.z }, done: Math.round(done * 50) / 50 }] : [];
   });
 }
+/** Every tree that sappers are chopping, which way it will fall, and how much of the work is done. */
+export const choppedTrees = (battle: Battle) => [...new Set(battle.soldiers.flatMap((s) => (s.digs?.tree && s.digs.left > 0 && s.digs.left < FELLING.time ? [s.digs] : [])))]
+  .map(({ tree, mark, left }) => ({ x: tree!.x, z: tree!.z, heading: Math.round(mark.felled!.heading * 100) / 100, done: Math.round((1 - left / FELLING.time) * 50) / 50 }));
 /** A sapper who has reached his place swings his tool. Whoever strikes the last blow finishes the work for everyone. */
 function labor(battle: Battle, s: Soldier, job: Labor, dt: number, events: Events) {
   if (distance(s, job.at) > SAPPERS.close) { s.digs = null; return; }

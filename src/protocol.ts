@@ -51,6 +51,7 @@ export interface BattleView {
   health: number; // your general's, from 0 to 1
   morale: number; // your army's, from 0 to 1
   works: { bridge: boolean; stakes: boolean; from: { x: number; z: number }; to: { x: number; z: number }; ditch: { x: number; z: number }; done: number }[]; // what sappers are building
+  chopped: { x: number; z: number; heading: number; done: number }[]; // trees they are cutting down
   doors: [house: number, open: number][]; // those that aren't shut, from 0 to 1
   legions: [id: number, morale: number, works: number][]; // your own, morale from 0 to 100, and how much more they can build
   reserves: number; // legions you can still call in

@@ -5,7 +5,7 @@ import { FORMATIONS } from '../src/formation';
 import { MAPS, MAP_IDS, type MapId } from '../src/battlefields';
 import { MODES, NATIONS, POSES, cleanName, poseOf, type BattleView, type ClientMessage, type Mode, type Muster, type Nation, type Seat, type ServerMessage } from '../src/protocol';
 import {
-  DRAWN, LEADER_HP, PAIR_SLOTS, PLAIN_ORDERS, RESERVE_SLOTS, SLOTS, TEST_PAIR_SLOTS, TEST_SLOTS, TICK, commandedBy, leaveArmy, areValidReserves, armyMorale, worksOf, openDoors, firstBanner, hasEnoughFlags, giveOrder, createBattle, finish, surrender, isRouting, isValidLoadout, otherSide, dutyOf, step, stormNow,
+  DRAWN, LEADER_HP, PAIR_SLOTS, PLAIN_ORDERS, RESERVE_SLOTS, SLOTS, TEST_PAIR_SLOTS, TEST_SLOTS, TICK, commandedBy, leaveArmy, areValidReserves, armyMorale, worksOf, choppedTrees, openDoors, firstBanner, hasEnoughFlags, giveOrder, createBattle, finish, surrender, isRouting, isValidLoadout, otherSide, dutyOf, step, stormNow,
   type Battle, type Command, type Events, type Loadout, type Side,
 } from '../src/sim';
 import { FORECASTS, forecastWeather, type Forecast } from '../src/weather';
@@ -313,7 +313,7 @@ function viewFor(battle: Battle, player: Pick<Player, 'side' | 'seat' | 'introdu
     countdown: battle.countdown, time: battle.time, storm: Math.round(stormNow(battle) * 100) / 100, health: Math.max(0, battle.leaders[player.side][player.seat].hp) / LEADER_HP,
     surrendered: battle.surrender?.side ?? null, wind: round(battle.wind.bearing), draw: { offer: !battle.draw.offer ? null : battle.draw.offer.side === player.side ? 'yours' : 'theirs', ready: battle.time >= battle.draw.next, agreed: battle.draw.ends !== null },
     morale: armyMorale(battle, player.side),
-    works: worksOf(battle), doors: openDoors(battle), legions: [...battle.regiments.values()].filter((r) => r.side === player.side && commands.includes(r.seat) && r.type !== 'general').map((r) => [r.id, Math.round(Math.max(0, r.morale)), r.works]), reserves: battle.reserves[player.side].filter(({ seat }) => commands.includes(seat)).length, casualties: { yours: battle.casualties[player.side], theirs: battle.winner ? battle.casualties[otherSide(player.side)] : null }, winner: battle.winner, reason: battle.reason,
+    works: worksOf(battle), chopped: choppedTrees(battle), doors: openDoors(battle), legions: [...battle.regiments.values()].filter((r) => r.side === player.side && commands.includes(r.seat) && r.type !== 'general').map((r) => [r.id, Math.round(Math.max(0, r.morale)), r.works]), reserves: battle.reserves[player.side].filter(({ seat }) => commands.includes(seat)).length, casualties: { yours: battle.casualties[player.side], theirs: battle.winner ? battle.casualties[otherSide(player.side)] : null }, winner: battle.winner, reason: battle.reason,
   };
 }
 

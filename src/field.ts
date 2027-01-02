@@ -14,6 +14,7 @@ import type { BattleView, Nation, Recruit } from './protocol';
 import { GUN_CREW, JUMP, SHELL, carriesTorch, isMounted, isMusketeer, type Outcome, type Side, type UnitType } from './sim';
 import { clarity, stormKind } from './weather';
 import { Smoke } from './smoke';
+import { shootTree, showChopping } from './treewounds';
 import { Winter } from './winter';
 import { saveMemory, upload } from './lean';
 import { Sound } from './sound';
@@ -392,6 +393,7 @@ export class Field {
 
     if (!view.winner && !this.spectating) this.watch(view);
     showWorks(this.landscape, view.works);
+    showChopping(this.landscape, view.chopped);
     this.openDoors = view.doors;
     const marks = new Set(view.marks);
     for (const shot of view.shots) {
@@ -423,7 +425,8 @@ export class Field {
         if (mark) marks.delete(mark);
         this.army.flinch(x, z);
         this.feelCannon(shot.x, shot.z);
-        this.smoke.cannonball(muzzle, new THREE.Vector3(x, groundHeight(x, z) + (this.ground.trees.some((t) => Math.hypot(t.x - x, t.z - z) < TREE.wide + 0.1) ? 1.4 : 0.3), z), () => { if (mark) this.leaveMark(mark); });
+        const tree = this.ground.trees.find((t) => Math.hypot(t.x - x, t.z - z) < TREE.wide + 0.1);
+        this.smoke.cannonball(muzzle, new THREE.Vector3(x, groundHeight(x, z) + (tree ? 1.4 : 0.3), z), () => { if (mark) this.leaveMark(mark); if (tree) { shootTree(this.landscape, tree, shot.heading); this.smoke.dust(new THREE.Vector3(x, groundHeight(x, z) + 1.3, z), 7); } });
         this.sound.gunshot('cannon', shot.x, shot.z);
       } else this.sound.gunshot(shooter?.recruit.type === 'riflemen' ? 'rifle' : 'musket', shot.x, shot.z);
     }

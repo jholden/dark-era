@@ -7,6 +7,7 @@ import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { wind } from './flags';
 import { buildBanks, buildFences, buildUndergrowth, buildYards } from './countryside';
 import { Land } from './cover';
+import { WOUNDED, closeCuts, healTrees } from './treewounds';
 import type { FogOfWar } from './fog';
 import { ACROSS, FORWARD, type Building, type Wall } from './battlefields';
 import { DOOR, FLOOR_HEIGHT, MAP, RAMPART, RIVER, SPAN, distance, groundOf, randomFrom, type Ground, type Opening, type Point, type Mark } from './map';
@@ -45,6 +46,7 @@ export const sway = (stiffness: string, amount: number) => `
 export interface Landscape { group: THREE.Group; surface: THREE.Mesh; grass: THREE.Object3D; falling: Falling; ground: Ground; scarred: boolean; toppling: Toppling[]; lamps: boolean; chimneys: THREE.Vector3[]; built: THREE.Material; land: Land; doors: Doors | null; lawn?: Lawn; dressed?: boolean; sites: Map<string, THREE.Mesh> } // `built` is for what sappers build
 export function buildLandscape(fog: FogOfWar, ground: Ground, lamps: boolean): Landscape {
   setGround(ground);
+  healTrees();
   const group = new THREE.Group();
   const land = new Land(ground);
   const surface = buildSurface(fog, ground, land);
@@ -94,7 +96,7 @@ export function scar(landscape: Landscape, mark: Mark) {
       rocks.instanceMatrix.needsUpdate = true;
     }
   }
-  if (mark.felled) topple(landscape, mark, mark.felled.heading);
+  if (mark.felled) { closeCuts(mark); topple(landscape, mark, mark.felled.heading); }
   if (mark.raised) group.add(earthwork(mark.raised, mark, landscape.built));
   if (mark.bridge) group.add(bridgeOfTimber(mark.bridge, landscape.built));
   if (mark.planks?.sinks) { const { planks } = mark; group.remove(...group.children.filter(({ userData: { bridge } }) => bridge && distance(bridge, planks) < 0.1)); }
@@ -585,7 +587,7 @@ function buildTrees(fog: FogOfWar, ground: Ground): THREE.InstancedMesh[] {
   return treeModels().flatMap((model, kind) => {
     const trees = ground.trees.filter((t) => t.kind === kind);
     if (!trees.length) return [];
-    const woodMaterial = fog.apply(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 }), { color: 'diffuseColor.rgb *= 0.65 + 0.6 * noise(vec2(vField.x * 9.0 + vField.z * 9.0, vField.y * 2.5));', relief });
+    const woodMaterial = fog.apply(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 }), { ...WOUNDED, color: 'diffuseColor.rgb *= 0.65 + 0.6 * noise(vec2(vField.x * 9.0 + vField.z * 9.0, vField.y * 2.5));' + WOUNDED.color, relief });
     const leafMaterial = fog.apply(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85 }), {
       relief: kind < 2 ? RAGGED + (relief ?? '') : relief, vertex: sway('max(0.0, position.y - 2.0)', 0.028),
       color: `
