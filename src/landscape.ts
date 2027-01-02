@@ -7,10 +7,10 @@ import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { wind } from './flags';
 import { buildBanks, buildFences, buildUndergrowth, buildYards } from './countryside';
 import { Land } from './cover';
-import { WOUNDED, closeCuts, healTrees } from './treewounds';
+import { WOUNDED, breakOff, brokenTrunk, closeCuts, freeFall, healTrees } from './treewounds';
 import type { FogOfWar } from './fog';
 import { ACROSS, FORWARD, type Building, type Wall } from './battlefields';
-import { DOOR, FLOOR_HEIGHT, MAP, RAMPART, RIVER, SPAN, distance, groundOf, randomFrom, type Ground, type Opening, type Point, type Mark } from './map';
+import { DOOR, FLOOR_HEIGHT, MAP, RAMPART, RIVER, SPAN, distance, groundOf, randomFrom, type Ground, type Opening, type Point, type Mark, type Tree } from './map';
 import { simplified } from './simplify';
 import { box, hoop, limb, merge, paint, turned, type V3 } from './shapes';
 
@@ -75,6 +75,7 @@ export function addFinery(landscape: Landscape, fog: FogOfWar) {
 /** Digs a crater into the ground, or knocks a hole in a wall. */
 export function scar(landscape: Landscape, mark: Mark) {
   const { ground, group, surface, grass } = landscape;
+  const felled = mark.felled && ground.trees.find((tree) => distance(tree, mark) < 0.1);
   ground.scar(mark);
   landscape.scarred = true;
   if (mark.depth) {
@@ -96,7 +97,7 @@ export function scar(landscape: Landscape, mark: Mark) {
       rocks.instanceMatrix.needsUpdate = true;
     }
   }
-  if (mark.felled) { closeCuts(mark); topple(landscape, mark, mark.felled.heading); }
+  if (felled) topple(landscape, mark, mark.felled!.heading, felled, closeCuts(mark));
   if (mark.raised) group.add(earthwork(mark.raised, mark, landscape.built));
   if (mark.bridge) group.add(bridgeOfTimber(mark.bridge, landscape.built));
   if (mark.planks?.sinks) { const { planks } = mark; group.remove(...group.children.filter(({ userData: { bridge } }) => bridge && distance(bridge, planks) < 0.1)); }
@@ -107,34 +108,37 @@ export function scar(landscape: Landscape, mark: Mark) {
     else tumbleStones(farms.geometry, stones, breach!, city ? RAMPART.breach / 2 : 1.35);
   }
 }
-/** A tree that falls over its stump, lies there while it is cut up, and is gone. */
-interface Toppling { mesh: THREE.InstancedMesh; i: number; stood: THREE.Matrix4; axis: THREE.Vector3; time: number }
-const TOPPLES = { high: 0.4, seconds: 1.9, lies: 12, turn: 1.5 };
-function topple(landscape: Landscape, { x, z }: Point, heading: number) {
-  const stood = new THREE.Matrix4();
-  let size = 1;
+/** A tree that breaks off where it was cut, falls, slips off its stump, lies there while it is cut up, and is gone. */
+interface Toppling { meshes: { mesh: THREE.InstancedMesh; i: number; stood: THREE.Matrix4 }[]; end: THREE.Mesh; slot: number; foot: THREE.Vector3; heading: number; high: number; time: number }
+const TOPPLES = { seconds: 1.9, lies: 12, turn: 1.5, slips: 0.72, onward: 0.9, rests: 0.3 }; // `slips` is when the trunk slides off, and `rests` how high it lies then
+function topple(landscape: Landscape, { x, z }: Point, heading: number, { kind, size }: Tree, high: number) {
+  const meshes: Toppling['meshes'] = [], stood = new THREE.Matrix4(), ground = groundHeight(x, z);
   for (const mesh of landscape.group.children) if (mesh instanceof THREE.InstancedMesh && mesh.name === 'trees') for (let i = 0; i < mesh.count; i++) {
     mesh.getMatrixAt(i, stood);
-    if (Math.hypot(stood.elements[12] - x, stood.elements[14] - z) > 0.1) continue;
-    size = stood.getMaxScaleOnAxis();
-    landscape.toppling.push({ mesh, i, stood: stood.clone(), axis: new THREE.Vector3(Math.cos(heading), 0, -Math.sin(heading)), time: 0 });
+    if (Math.hypot(stood.elements[12] - x, stood.elements[14] - z) < 0.1) meshes.push({ mesh, i, stood: stood.clone() });
   }
-  const high = TOPPLES.high + 0.2, stump = new THREE.Mesh(merge([paint(new THREE.CylinderGeometry(0.27, 0.36, high, 11).translate(0, high / 2 - 0.2, 0), 0x4f3d2a), paint(new THREE.CylinderGeometry(0.25, 0.25, 0.02, 11).translate(0, TOPPLES.high, 0), 0xc9a873)]), landscape.built);
-  stump.scale.set(size, 1, size);
-  stump.position.set(x, groundHeight(x, z), z);
-  stump.castShadow = stump.receiveShadow = true;
-  landscape.group.add(stump);
+  const { stump, end } = brokenTrunk(kind, size, high, landscape.built);
+  stump.position.set(x, ground, z);
+  landscape.group.add(stump, end);
+  landscape.toppling.push({ meshes, end, slot: freeFall(), foot: new THREE.Vector3(x, ground + high, z), heading, high, time: 0 });
 }
 export function toppleTrees(landscape: Landscape, dt: number) {
-  const turned = new THREE.Matrix4(), foot = new THREE.Vector3();
+  const turned = new THREE.Matrix4(), at = new THREE.Vector3(), up = new THREE.Vector3();
   for (const tree of landscape.toppling) {
     tree.time += dt;
-    const { mesh, i, stood, axis, time } = tree, angle = TOPPLES.turn * Math.min(1, time / TOPPLES.seconds) ** 2.6; // slowly at first
-    foot.setFromMatrixPosition(stood).y += TOPPLES.high;
-    turned.makeRotationAxis(axis, angle).setPosition(foot).multiply(new THREE.Matrix4().makeTranslation(-foot.x, -foot.y, -foot.z)).multiply(stood);
-    mesh.setMatrixAt(i, time < TOPPLES.lies ? turned : turned.makeScale(0, 0, 0));
-    mesh.instanceMatrix.needsUpdate = true;
-    if (time >= TOPPLES.seconds && time - dt < TOPPLES.seconds) mesh.computeBoundingSphere();
+    const { meshes, end, slot, foot, heading, high, time } = tree, t = Math.min(1, time / TOPPLES.seconds), angle = TOPPLES.turn * t ** 2.6, slid = THREE.MathUtils.smoothstep(t, TOPPLES.slips, 1), isGone = time >= TOPPLES.lies; // slowly at first
+    at.copy(foot).add(up.set(Math.sin(heading) * TOPPLES.onward * slid, -Math.max(0, high - TOPPLES.rests) * slid, Math.cos(heading) * TOPPLES.onward * slid));
+    turned.makeRotationAxis(up.set(Math.cos(heading), 0, -Math.sin(heading)), angle);
+    end.quaternion.setFromRotationMatrix(turned);
+    end.position.copy(at);
+    breakOff(slot, isGone ? null : at, up.set(0, 1, 0).applyQuaternion(end.quaternion));
+    turned.setPosition(at).multiply(new THREE.Matrix4().makeTranslation(-foot.x, -foot.y, -foot.z));
+    for (const { mesh, i, stood } of meshes) {
+      mesh.setMatrixAt(i, isGone ? new THREE.Matrix4().makeScale(0, 0, 0) : turned.clone().multiply(stood));
+      mesh.instanceMatrix.needsUpdate = true;
+      if (time >= TOPPLES.seconds && time - dt < TOPPLES.seconds) mesh.computeBoundingSphere();
+    }
+    if (isGone) { end.removeFromParent(); end.geometry.dispose(); }
   }
   landscape.toppling = landscape.toppling.filter(({ time }) => time < TOPPLES.lies);
 }
@@ -587,7 +591,8 @@ function buildTrees(fog: FogOfWar, ground: Ground): THREE.InstancedMesh[] {
   return treeModels().flatMap((model, kind) => {
     const trees = ground.trees.filter((t) => t.kind === kind);
     if (!trees.length) return [];
-    const woodMaterial = fog.apply(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 }), { ...WOUNDED, color: 'diffuseColor.rgb *= 0.65 + 0.6 * noise(vec2(vField.x * 9.0 + vField.z * 9.0, vField.y * 2.5));' + WOUNDED.color, relief });
+    const woodMaterial = fog.apply(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, side: THREE.DoubleSide, shadowSide: THREE.BackSide }), // the inside shows where a trunk is cut
+      { ...WOUNDED, color: 'diffuseColor.rgb *= 0.65 + 0.6 * noise(vec2(vField.x * 9.0 + vField.z * 9.0, vField.y * 2.5));' + WOUNDED.color, relief });
     const leafMaterial = fog.apply(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85 }), {
       relief: kind < 2 ? RAGGED + (relief ?? '') : relief, vertex: sway('max(0.0, position.y - 2.0)', 0.028),
       color: `
