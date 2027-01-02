@@ -1,8 +1,7 @@
-// The winner's reward: a room in a gallery with his painting on the wall and his general standing beside it. You look around with the mouse.
+// The winner's reward: a room in a museum of today with his painting on the wall, and visitors who take pictures of it. You look around with the mouse.
 import * as THREE from 'three';
-import { sculptFigure } from './figures';
 import { box, merge, paint, turned } from './shapes';
-import type { Nation } from './protocol';
+import { inviteVisitors } from './visitors';
 
 const WALL = -3, HUNG = { x: -0.9, y: 2.3, wide: 3.2, high: 3.2 * 940 / 1500 };
 /** The carved frame, from the painting outward: how far out, and how far off the wall. */
@@ -39,62 +38,8 @@ function frame(wide: number, high: number): THREE.BufferGeometry {
   return whole;
 }
 
-/** What a man does while he stands and waits: his head turns and tips, his shoulders follow a little, he breathes and shifts his weight. His boots stay where they are. */
-const moves = () => ({ look: { value: 0 }, tip: { value: 0 }, twist: { value: 0 }, breath: { value: 0 }, lean: { value: 0 } });
-function alive<T extends THREE.Material>(material: T, uniforms: ReturnType<typeof moves>): T {
-  material.onBeforeCompile = (shader) => {
-    Object.assign(shader.uniforms, uniforms);
-    shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', `#include <common>
-        attribute float finish; uniform float look; uniform float tip; uniform float twist; uniform float breath; uniform float lean;
-        vec3 turnHead(vec3 v) { // heads are marked
-          if (finish < 8.0) return v;
-          v.yz = mat2(cos(tip), sin(tip), -sin(tip), cos(tip)) * v.yz;
-          v.xz = mat2(cos(look), -sin(look), sin(look), cos(look)) * v.xz;
-          return v;
-        }
-        mat2 turnedBy(float high) { float a = twist * smoothstep(0.8, 1.42, high); return mat2(cos(a), -sin(a), sin(a), cos(a)); }`)
-      .replace('#include <beginnormal_vertex>', '#include <beginnormal_vertex>\n objectNormal = turnHead(objectNormal); objectNormal.xz = turnedBy(position.y) * objectNormal.xz;')
-      .replace('#include <begin_vertex>', `#include <begin_vertex>
-        transformed = turnHead(transformed - vec3(0.0, ${NECK}, 0.0)) + vec3(0.0, ${NECK}, 0.0);
-        float chest = exp(-pow((position.y - 1.27) / 0.16, 2.0)) * (1.0 - smoothstep(0.17, 0.24, abs(position.x))) * step(finish, 8.0);
-        transformed.z += chest * breath * 0.009 * sign(position.z);
-        transformed.y += breath * 0.005 * smoothstep(1.05, 1.42, position.y);
-        transformed.xz = turnedBy(position.y) * transformed.xz;
-        transformed.x += lean * position.y;`);
-  };
-  return material;
-}
-const NECK = '1.5';
-/** Lets the general look at his painting, at you and around the room, never for the same time twice. */
-function idle(general: THREE.Object3D, uniforms: ReturnType<typeof moves>, camera: THREE.Camera): (dt: number) => void {
-  const { look, tip, twist, breath, lean } = uniforms, EYES = 1.66, painting = new THREE.Vector3(HUNG.x, HUNG.y, WALL), spot = new THREE.Vector3();
-  let time = 0, until = 2, at: 'painting' | 'you' | 'room' = 'painting', nods = -1, weight = 0, shifts = 4;
-  return (dt) => {
-    time += dt;
-    if (time > until) {
-      const chance = Math.random(), next = chance < 0.38 ? 'painting' : chance < 0.74 ? 'you' : 'room';
-      at = next === at ? (at === 'you' ? 'painting' : 'you') : next;
-      until = time + 2.5 + Math.random() * 4;
-      if (at === 'room') spot.set(-3 + Math.random() * 8, 0.9 + Math.random() * 1.8, 4);
-      if (at === 'you' && Math.random() < 0.4) nods = time + 0.9; // he knows you
-    }
-    if (time > shifts) { weight = (Math.random() - 0.5) * 0.03; shifts = time + 5 + Math.random() * 6; }
-    const { x, y, z } = at === 'painting' ? painting : at === 'you' ? camera.position : spot, dx = x - general.position.x, dz = z - general.position.z;
-    let yaw = Math.atan2(dx, dz) - general.rotation.y;
-    yaw = THREE.MathUtils.clamp(Math.atan2(Math.sin(yaw), Math.cos(yaw)), -1.15, 1.15);
-    const pitch = THREE.MathUtils.clamp(-Math.atan2(y - EYES, Math.hypot(dx, dz)), -0.2, 0.2), nod = nods >= 0 && time > nods && time < nods + 0.9 ? Math.sin(((time - nods) / 0.9) * Math.PI) * 0.16 : 0;
-    const follow = (value: { value: number }, goal: number, speed: number) => { value.value += (goal - value.value) * (1 - Math.exp(-dt * speed)); };
-    follow(twist, yaw * 0.22, 1.5); // the shoulders come after the head
-    follow(look, yaw - twist.value + Math.sin(time * 0.7) * 0.015, 3.2);
-    follow(tip, pitch + nod + Math.sin(time * 0.53) * 0.01, nod ? 12 : 3.2);
-    follow(lean, weight, 1.1);
-    breath.value = Math.sin(time * 1.5);
-  };
-}
-
 /** Opens the room on `canvas` and returns what closes it again. */
-export function openGallery(canvas: HTMLCanvasElement, painting: HTMLCanvasElement, nation: Nation, title: string, about: string): () => void {
+export function openGallery(canvas: HTMLCanvasElement, painting: HTMLCanvasElement, title: string, about: string): () => void {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true }), scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(42, 1, 0.1, 40);
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.shadowMap.enabled = true;
@@ -150,16 +95,13 @@ export function openGallery(canvas: HTMLCanvasElement, painting: HTMLCanvasEleme
   });
   put(new THREE.BoxGeometry(1.27, 0.26, 0.02), new THREE.MeshStandardMaterial({ map: plaque, roughness: 0.4, metalness: 0.25 }), HUNG.x, HUNG.y - HUNG.high / 2 - 0.2, WALL + 0.225);
 
-  const motion = moves(), general = put(sculptFigure(nation, 'leader', 0, 'dismounted'), alive(colored(0.6), motion), 2.2, 0, WALL + 1.35);
-  general.rotation.y = -0.5; // half turned toward the painting on his right
-  general.customDepthMaterial = alive(new THREE.MeshDepthMaterial(), motion); // his shadow moves with him
-  const wait = idle(general, motion, camera);
+  const visit = inviteVisitors(scene, picture, HUNG, WALL);
   // Velvet ropes keep the public away.
   const post = turned([[0.01, 0], [0.16, 0], [0.16, 0.03], [0.05, 0.06], [0.025, 0.1], [0.025, 0.86], [0.045, 0.9], [0.05, 0.95], [0.02, 1], [0.01, 1]], 0xd9ab52, { sides: 20, steps: 24 }), posts = [-2.9, -0.9, 1.1];
   for (const x of posts) put(post.clone(), colored(0.28, 0.75), x, 0, WALL + 1.5);
   for (let i = 0; i < 2; i++) { const curve = new THREE.QuadraticBezierCurve3(new THREE.Vector3(posts[i], 0.86, 0), new THREE.Vector3((posts[i] + posts[i + 1]) / 2, 0.3, 0), new THREE.Vector3(posts[i + 1], 0.86, 0)); put(new THREE.TubeGeometry(curve, 30, 0.026, 10), new THREE.MeshStandardMaterial({ color: 0x7d1420, roughness: 0.8 }), 0, 0, WALL + 1.5); }
 
-  // Warm lamps up by the ceiling, one on the painting and one on the general, and a little light from everywhere.
+  // Warm lamps up by the ceiling, one on the painting and one beside it, and a little light from everywhere.
   const lamp = (from: number[], to: number[], strength: number, angle: number) => {
     const light = new THREE.SpotLight(0xffdcae, strength, 0, angle, 0.7, 2);
     light.position.fromArray(from);
@@ -195,7 +137,6 @@ export function openGallery(canvas: HTMLCanvasElement, painting: HTMLCanvasEleme
   renderer.setAnimationLoop((time) => {
     const dt = Math.min(0.1, Math.max(0, time - before) / 1000), ease = 1 - Math.exp(-dt * 3.2);
     before = time;
-    wait(dt);
     for (const key of ['around', 'up', 'near'] as const) now[key] += (wish[key] - now[key]) * ease;
     const { clientWidth: w, clientHeight: h } = canvas;
     if (canvas.width !== Math.round(w * renderer.getPixelRatio()) || camera.aspect !== w / h) {
@@ -208,11 +149,11 @@ export function openGallery(canvas: HTMLCanvasElement, painting: HTMLCanvasEleme
     target.set(THREE.MathUtils.lerp(0.35, HUNG.x, close), THREE.MathUtils.lerp(1.78, HUNG.y, close), WALL);
     camera.position.set(THREE.MathUtils.clamp(target.x + Math.sin(around) * far, -5.6, 5.6), THREE.MathUtils.clamp(target.y + Math.sin(up) * far, 0.4, 4.1), WALL + Math.cos(around) * far);
     camera.lookAt(target);
+    visit(dt, camera);
     renderer.render(scene, camera);
   });
 
   return () => {
-    general.customDepthMaterial?.dispose();
     hands.abort();
     renderer.setAnimationLoop(null);
     scene.traverse((thing) => { if (thing instanceof THREE.Mesh) { thing.geometry.dispose(); const { map, bumpMap } = thing.material; map?.dispose(); bumpMap?.dispose(); thing.material.dispose(); } });

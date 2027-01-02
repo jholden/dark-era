@@ -28,6 +28,7 @@ import { joinParty, openParty, readCode, type Line } from './party';
 import { readSaved, save } from './saved';
 import { FIRST_MAP, TitleShow } from './title';
 import { Tutorial } from './tutorial';
+import { HousePlan } from './houseplan';
 import { showUpdates } from './updates';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -157,6 +158,7 @@ function receive(text: string) {
     warMap.addMarks(battle.marks);
     legionCards.show(field.living().filter((f) => field.obeys(f.recruit)), selected, new Map(battle.legions.map(([id, morale]) => [id, morale])), (f) => portraits(f.nation)[f.recruit.type as SlotType], KINDS);
     showSelection();
+    housePlan.show(field.ground, field.mine(side), selected);
     tutorial.watch(battle, { chosen: chosen(), mine: field.mine(side), enemies: field.living().filter((f) => f.recruit.side !== side), camera: field.viewpoint });
   } else if (message.type === 'replay') replay?.add(message.part, message.last);
   else {
@@ -175,6 +177,7 @@ function hangUp() {
 // --- Screens
 type Screen = 'menu' | 'settings' | 'lobby' | 'battle';
 function goTo(screen: Screen) {
+  housePlan.open(null);
   letter.clear();
   for (const id of ['menu', 'settings', 'lobby'] as const) $(id).hidden = id !== screen;
   $('hud').hidden = $('orders').hidden = $('general-orders').hidden = $('war-map').hidden = $('legions').hidden = screen !== 'battle';
@@ -447,7 +450,7 @@ let opening = false; // it begins with your general, as the battle did
 $('watch').onclick = () => {
   painted ??= field.bestMoment;
   $('result').hidden = true;
-  $('replay').hidden = false;
+  $('replay').hidden = $('war-map').hidden = false;
   if (replay) replay.restart(); else { replay = new Replay(); send({ type: 'replay' }); } // he may have watched it before
   setTheScene();
   showReplay();
@@ -467,7 +470,7 @@ function playOrPause() {
 $('replay-play').onclick = () => { playOrPause(); $('replay-play').blur(); };
 /** Back to how the battle ended. */
 function stopReplay() {
-  $('replay').hidden = true;
+  $('replay').hidden = $('war-map').hidden = true;
   $('result').hidden = false;
   field.tempo = 0;
 }
@@ -489,12 +492,12 @@ function returnToLobby() {
   goTo('lobby');
 }
 let closeGallery = () => {};
-/** The winner's reward: the best moment of the battle in oil, with the general who won it standing beside. */
+/** The winner's reward: the best moment of the battle in oil, with visitors from our own time around it. */
 function showGallery(moment: HTMLCanvasElement) {
   const painting = document.createElement('canvas'), names = (of: Side) => armies.filter((a) => a.side === of).map((a) => (a.name ? `${a.name} of ${NATIONS[a.nation].name}` : NATIONS[a.nation].name)).join(' and ');
   paintBattle(moment, painting);
   $('gallery').hidden = false;
-  closeGallery = openGallery($<HTMLCanvasElement>('room'), painting, ownNation(), nameForPainting(), `${names(side)} victorious over ${names(otherSide(side))}${battleMap === 'random' ? '' : `, ${mapInfo(battleMap).name}`}, after ${$('clock').textContent}`);
+  closeGallery = openGallery($<HTMLCanvasElement>('room'), painting, nameForPainting(), `${names(side)} victorious over ${names(otherSide(side))}${battleMap === 'random' ? '' : `, ${mapInfo(battleMap).name}`}, after ${$('clock').textContent}`);
 }
 $('leave').onclick = () => {
   closeGallery();
@@ -736,6 +739,7 @@ function showHud(b: BattleView) {
 }
 function showFinale(winner: Outcome, b: BattleView) {
   selected.clear();
+  housePlan.open(null);
   letter.putAway();
   $('hud').hidden = $('orders').hidden = $('general-orders').hidden = $('war-map').hidden = $('legions').hidden = true;
   field.celebrate(winner, side);
@@ -901,6 +905,17 @@ function scatter(at: Point): { wide: number; inRange: boolean } {
   const enemy = field.nearestEnemy(side, at), isWatched = enemy && Math.hypot(enemy.x - at.x, enemy.z - at.z) < SHELL.watched;
   return { wide: (SHELL.spread + Math.max(minRange, Math.min(range, away)) * SHELL.spreadPerMeter) * (isWatched ? 1 : SHELL.unseen), inRange: away <= range && away >= minRange };
 }
+const pickMen = (men: Figure[]) => { selected.clear(); for (const f of men) selected.add(f.recruit.id); showSelection(); housePlan.show(field.ground, field.mine(side), selected); };
+const housePlan = new HousePlan($('house-plan'), {
+  pick: pickMen,
+  name: (man) => called(man.recruit),
+  post: (man, window) => { orderSelected({ kind: 'window', window }, [man.recruit.id]); field.sound.order('roll', ownNation()); pickMen([man]); },
+  leave: (men, house) => {
+    const door = field.ground.atDoor(house, 6);
+    orderSelected({ kind: 'move', ...door }, men.map((f) => f.recruit.id));
+    field.sound.order('march', ownNation());
+  },
+});
 const SNAPS = 16; // how far from the river the pointer may be for a bridge
 /** The order that would build it where the pointer is, and what that looks like. */
 function plan(): { command: Command; site: Parameters<typeof field.showPlan>[0]; fits: boolean } | null {
@@ -1064,6 +1079,9 @@ canvas.addEventListener('pointerdown', (event) => {
   if (event.button === 0) {
     dragStart = { x: event.clientX, y: event.clientY };
     canvas.setPointerCapture(event.pointerId);
+  } else if (event.button === 2 && !selected.size) { // a look inside
+    const garrison = field.garrisonAt(event.clientX, event.clientY).filter((f) => field.obeys(f.recruit));
+    if (garrison.length) { housePlan.open(field.holdAt(event.clientX, event.clientY)); pickMen(garrison); }
   } else if (event.button === 2 && selected.size) {
     const target = field.figureAt(event.clientX, event.clientY) ?? field.garrisonAt(event.clientX, event.clientY).find((f) => f.recruit.side !== side); // a house full of enemies stands for them
     if (target && target.recruit.side !== side) {
@@ -1114,6 +1132,7 @@ addEventListener('pointerup', (event) => {
     const own = man && field.obeys(man.recruit) && !man.routing ? man : null;
     // A flag stands for its legion, so clicking it selects everyone. So does a house for the men in it.
     const garrison = field.garrisonAt(event.clientX, event.clientY).filter((f) => field.obeys(f.recruit));
+    housePlan.open(garrison.length ? field.holdAt(event.clientX, event.clientY) : null);
     men = garrison.length ? garrison : own?.recruit.role === 'flag' ? field.mine(side).filter((f) => f.recruit.regiment === own.recruit.regiment) : own ? [own] : [];
   }
   if (!event.shiftKey) selected.clear();
@@ -1154,7 +1173,7 @@ addEventListener('keydown', (event) => {
     return;
   }
   if (event.ctrlKey || event.metaKey || event.altKey) return;
-  if (key === 'ESCAPE') { aimMortars(false); openBuildMenu(false); }
+  if (key === 'ESCAPE') { aimMortars(false); openBuildMenu(false); housePlan.open(null); }
   if (key === 'M') field.sound.toggle();
   if (key === 'H') callReinforcements();
   if (key === 'Y') writeOrRead();
@@ -1210,6 +1229,7 @@ function frame(now: number) {
   if (here && here !== shownTo && !field.overHead(here)) field.lookAt(here, 38); // once, if he can't see whom to click
   shownTo = here;
   mark($('click-here'), here);
+  if (isWatching()) warMap.draw(field.living(), side, seat, selected, field.viewCorners());
   if (battle && !battle.winner) {
     warMap.draw(field.living(), side, seat, selected, field.viewCorners());
     if (now > nextLook) { // crossed swords over an enemy you could attack

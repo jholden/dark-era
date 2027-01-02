@@ -716,9 +716,14 @@ export class Field {
     return house === null ? null : this.ground.buildings[house];
   }
   /** Everyone in the house under the pointer, from any window of it. */
-  garrisonAt(screenX: number, screenY: number): Figure[] {
+  garrisonAt(screenX: number, screenY: number): Figure[] { return this.garrison(this.holdAt(screenX, screenY)); }
+  /** Which house is under the pointer, or under the man in one of its windows. */
+  holdAt(screenX: number, screenY: number): number | null {
+    const man = this.figureAt(screenX, screenY);
+    return man ? (man.floor === null ? null : this.ground.houseNear(man, 0)) : this.under(screenX, screenY, 6, (p) => this.ground.houseNear(p, 0));
+  }
+  private garrison(house: number | null): Figure[] {
     const inHouse = (f: Figure) => (f.floor === null ? null : this.ground.houseNear(f, 0));
-    const man = this.figureAt(screenX, screenY), house = man ? inHouse(man) : this.under(screenX, screenY, 6, (p) => this.ground.houseNear(p, 0));
     return house === null ? [] : this.living().filter((f) => inHouse(f) === house);
   }
   /** The low wall under the pointer, or the city wall. */

@@ -129,6 +129,22 @@ progress.low::-webkit-progress-value { background: linear-gradient(#e8685a, #8f1
 #tutorial.done { border-left-color: #7fa04a; }
 #click-here { color: #ffe08a; font-size: 22px; animation: bob 1s ease-in-out infinite alternate; }
 @keyframes bob { to { margin-top: -10px; } }
+#house-plan { position: fixed; left: 12px; top: 12px; z-index: 2; width: 250px; padding: 12px 16px 14px; background: var(--plate); border-top: 3px solid var(--nation); box-shadow: inset 0 2px 0 var(--bronze), 0 8px 26px #0009; }
+#house-plan[hidden] { display: none; }
+#house-plan h3 { margin: 0 0 6px; font-size: 17px; }
+#house-plan small, #house-plan .hint { color: var(--muted); font-size: 13px; }
+#house-plan .floor { margin-bottom: 20px; }
+#house-plan .plan { position: relative; height: 74px; margin: 17px 20px 0; background: repeating-linear-gradient(90deg, #4a3520 0 13px, #422f1c 13px 14px); box-shadow: 0 0 0 4px #8b8371, 0 0 0 5px #000; }
+#house-plan .door { position: absolute; left: calc(50% - 9px); bottom: -5px; width: 18px; height: 6px; background: #b98a4c; }
+#house-plan .man, #house-plan .free { width: 25px; height: 25px; padding: 0; border-radius: 50%; }
+#house-plan .plan button { position: absolute; translate: -50% -50%; }
+#house-plan .free { background: #2b3436; box-shadow: inset 0 0 0 2px #9fc4d8; }
+#house-plan .man { background: radial-gradient(circle at 50% 34%, #e9c9a4 0 24%, #0000 26%), radial-gradient(circle at 50% 100%, var(--nation) 0 52%, #0000 54%), #20282a; box-shadow: inset 0 0 0 2px var(--gold); }
+#house-plan .picked { box-shadow: 0 0 0 3px #ffe08a; }
+#house-plan p { margin: 4px 0 8px; }
+#house-plan .waiting { display: flex; flex-wrap: wrap; gap: 5px; }
+#house-plan .actions { display: flex; gap: 8px; margin: 0; }
+#house-plan .actions button { font-size: 14px; padding: 6px 11px; }
 .learning #general-orders { display: none; }
 .mark { position: fixed; top: 0; left: 0; font: 700 19px/1 var(--display); color: var(--bright); text-shadow: 0 0 3px #000, 0 1px 3px #000, 0 0 12px #000; pointer-events: none; }
 .mark::after { content: ''; display: block; width: 0; margin: 3px auto 0; border: 5px solid transparent; border-top-color: var(--gold); border-bottom: 0; }

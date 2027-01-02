@@ -418,7 +418,7 @@ export function command(battle: Battle, side: Side, ids: number[], order: Comman
     return;
   }
   const wanted = new Set(ids);
-  const men = battle.soldiers.filter((s) => wanted.has(s.id) && s.side === side && seats.includes(s.seat) && !s.arriving && !isRouting(battle, s) && (s.house === null || CALLS_OUT.has(order.kind)));
+  const men = battle.soldiers.filter((s) => wanted.has(s.id) && s.side === side && seats.includes(s.seat) && !s.arriving && !isRouting(battle, s) && (s.house === null || order.kind === 'window' || CALLS_OUT.has(order.kind)));
   if (men.length === 0) return;
 
   const attackers = withoutGeneral(men);
@@ -848,7 +848,8 @@ function isIndoors(battle: Battle, s: Soldier): boolean {
 /** One man in a house goes to a window and keeps to it. Whoever has it takes his. */
 function keepWindow(battle: Battle, man: Soldier | undefined, window: number) {
   if (!man || man.within === null || !battle.ground.postsIn(battle.ground.buildings[man.within])[window]) return;
-  for (const s of battle.soldiers) if (s !== man && s.within === man.within && (s.window === window || s.station === window)) { s.station = s.station === window ? man.station : s.station; s.window = null; }
+  const left = man.station ?? man.window;
+  for (const s of battle.soldiers) if (s !== man && s.within === man.within && (s.window === window || s.station === window)) s.station = s.window = left;
   man.station = man.window = window;
 }
 function holdHouse(battle: Battle, s: Soldier, dt: number, wound: (s: Soldier) => void, events: Events) {
