@@ -647,15 +647,15 @@ function buttons(u: Outfit): THREE.BufferGeometry[] {
 }
 
 const bell = (v: number, at: number, width: number) => Math.exp(-(((v - at) / width) ** 2));
-/** What makes one man's face different from another's. `wide` and `long` shape the whole head; keep `long` at 1.03 or less, because longer faces look wrong. Shares are 1 for an ordinary face, and `age` runs from 0 to 1. */
+/** What makes one man's face different from another's. `wide` and `long` shape the whole head; keep `long` below 1, because longer faces look wrong. Shares are 1 for an ordinary face, and `age` runs from 0 to 1. */
 interface Features { wide: number; long: number; jaw: number; chin: number; cheekbone: number; hollow: number; nose: number; broad: number; hook: number; brow: number; gap: number; open: number; mouth: number; lips: number; age: number; iris: number }
 const PEOPLE: Features[] = [
-  { wide: 1, long: 1, jaw: 1, chin: 1, cheekbone: 1, hollow: 0.3, nose: 1, broad: 1, hook: 0.2, brow: 1, gap: 0.0325, open: 1, mouth: 1, lips: 1, age: 0.3, iris: 0x4a3222 },
-  { wide: 1.05, long: 0.97, jaw: 1.6, chin: 1.2, cheekbone: 0.9, hollow: 0.1, nose: 1.05, broad: 1.3, hook: 0, brow: 1.35, gap: 0.034, open: 0.82, mouth: 1.05, lips: 0.8, age: 1, iris: 0x55606a }, // an old soldier
+  { wide: 1, long: 0.965, jaw: 1, chin: 1, cheekbone: 1, hollow: 0.3, nose: 1, broad: 1, hook: 0.2, brow: 1, gap: 0.0325, open: 1, mouth: 1, lips: 1, age: 0.3, iris: 0x4a3222 },
+  { wide: 1.05, long: 0.945, jaw: 1.6, chin: 1.2, cheekbone: 0.9, hollow: 0.1, nose: 1.05, broad: 1.3, hook: 0, brow: 1.35, gap: 0.034, open: 0.82, mouth: 1.05, lips: 0.8, age: 1, iris: 0x55606a }, // an old soldier
   { wide: 1.03, long: 0.92, jaw: 0.95, chin: 0.7, cheekbone: 0.8, hollow: 0, nose: 0.78, broad: 0.88, hook: 0, brow: 0.75, gap: 0.033, open: 1.14, mouth: 0.92, lips: 1.2, age: 0, iris: 0x4d6b80 }, // a conscript of eighteen
-  { wide: 0.94, long: 1.01, jaw: 0.7, chin: 1.3, cheekbone: 1.5, hollow: 1, nose: 1.22, broad: 0.86, hook: 1, brow: 1.1, gap: 0.031, open: 0.9, mouth: 0.95, lips: 0.75, age: 0.7, iris: 0x3a2a1e }, // gaunt and hook-nosed
-  { wide: 0.96, long: 1.02, jaw: 1.3, chin: 1.45, cheekbone: 1.35, hollow: 0.5, nose: 1.02, broad: 0.92, hook: 0.35, brow: 1.2, gap: 0.0325, open: 0.94, mouth: 1.05, lips: 0.95, age: 0.15, iris: 0x5a6b4a },
-  { wide: 1.09, long: 1.01, jaw: 1.9, chin: 0.9, cheekbone: 0.7, hollow: 0, nose: 0.98, broad: 1.45, hook: 0.1, brow: 1.45, gap: 0.0345, open: 0.84, mouth: 1.12, lips: 0.9, age: 0.75, iris: 0x4a3222 }, // heavy and broad
+  { wide: 0.96, long: 0.965, jaw: 0.7, chin: 1.3, cheekbone: 1.5, hollow: 1, nose: 1.22, broad: 0.86, hook: 1, brow: 1.1, gap: 0.031, open: 0.9, mouth: 0.95, lips: 0.75, age: 0.7, iris: 0x3a2a1e }, // gaunt and hook-nosed
+  { wide: 0.97, long: 0.97, jaw: 1.3, chin: 1.45, cheekbone: 1.35, hollow: 0.5, nose: 1.02, broad: 0.92, hook: 0.35, brow: 1.2, gap: 0.0325, open: 0.94, mouth: 1.05, lips: 0.95, age: 0.15, iris: 0x5a6b4a },
+  { wide: 1.09, long: 0.975, jaw: 1.9, chin: 0.9, cheekbone: 0.7, hollow: 0, nose: 0.98, broad: 1.45, hook: 0.1, brow: 1.45, gap: 0.0345, open: 0.84, mouth: 1.12, lips: 0.9, age: 0.75, iris: 0x4a3222 }, // heavy and broad
 ];
 const EYE_LINE = 1.665, EYE_SIZE = 1.22, NOSE_TOP = 1.685, noseTip = (f: Features) => 1.635 - Math.max(0, f.nose - 1) * 0.045; // from here to the chin is about as far as up to the brows
 /** How far the nose stands out from the face at this point. */
@@ -666,14 +666,15 @@ function noseAt(x: number, y: number, f: Features): number {
   const wide = 0.0072 + 0.0052 * f.broad * t ** 1.6;
   return ridge * ends * bell(x, 0, wide) + 0.0085 * bell(Math.abs(x), 0.0118 * f.broad, 0.0052) * bell(y, tip - 0.003, 0.0068);
 }
-const headWidth = (low: number, f: Features) => 0.084 - (0.041 - 0.014 * f.jaw) * low ** (1.3 + 0.35 * f.jaw);
+const headWidth = (low: number, f: Features) => 0.0765 - (0.0315 - 0.0135 * f.jaw) * low ** (1.3 + 0.35 * f.jaw);
 /** Moves a point on a unit ball to where it belongs on a man's head. */
 function skullPoint(x: number, y: number, z: number, f: Features) {
   const front = Math.max(0, z), low = Math.max(0, -y), side = Math.abs(x);
   const socket = front * bell(side, 0.4, 0.17) * bell(y, 0.09, 0.15);
   const cheek = front * bell(side, 0.62, 0.19) * bell(y, -0.12, 0.16);
   const hollow = front * bell(side, 0.6, 0.22) * bell(y, -0.46, 0.17) * f.hollow;
-  const px = x * headWidth(low, f) + Math.sign(x) * (0.007 * cheek * f.cheekbone - 0.007 * hollow), py = 1.655 + y * 0.12;
+  const corner = bell(side, 0.72, 0.17) * bell(y, -0.56, 0.17) * bell(z, 0.25, 0.42); // where the jaw turns up toward the ear
+  const px = x * headWidth(low, f) + Math.sign(x) * (0.006 * cheek * f.cheekbone - 0.006 * hollow + 0.0065 * corner * (0.5 + 0.5 * f.jaw)), py = 1.655 + y * 0.12;
   const pz = z * 0.102 + front * (0.008 * f.brow * bell(y, 0.29, 0.12) - 0.017 * socket + (0.038 + 0.013 * f.chin) * bell(side, 0, 0.35) * bell(y, -0.83, 0.15) + 0.0105 * bell(side, 0, 0.36) * bell(y, -0.49, 0.17) - 0.004 * bell(side, 0, 0.3) * bell(y, -0.65, 0.06))
     - low ** 2 * 0.018 * (z < 0 ? -1 : 0.4) + 0.004 + cheek * 0.0045 * f.cheekbone - hollow * 0.004 + (z > 0 ? noseAt(px, py, f) : 0);
   return { at: [px, py, pz] as V3, front, socket, cheek, hollow };
@@ -725,7 +726,7 @@ function sheet(points: V3[], around: number, closed: boolean, color: number): TH
 /** An ear: a shallow bowl inside a rolled rim, with a fold, a hollow and a lobe. It leans back a little, and its back edge stands out from the head. */
 function ear(s: 1 | -1): THREE.BufferGeometry[] {
   // So far forward, up and out from the middle of the ear.
-  const at = (ahead: number, up: number, out: number): V3 => [s * (0.089 + out + (0.014 - ahead) * 0.5), 1.655 + up, -0.004 + ahead - up * 0.2];
+  const at = (ahead: number, up: number, out: number): V3 => [s * (0.0805 + out + (0.014 - ahead) * 0.36), 1.655 + up, -0.004 + ahead - up * 0.2];
   const ridge = (points: [number, number][], out: number, radii: number[]) => limb(points.map(([ahead, up]) => at(ahead, up, out)), radii, SKIN, { sides: 6, rings: 18 });
   const bowl = ball([0, 0, 0], [0.0045, 0.028, 0.0155], SKIN, 9), spots = bowl.attributes.position;
   for (let i = 0; i < spots.count; i++) spots.setXYZ(i, ...at(spots.getZ(i) - 0.001, spots.getY(i) + 0.003, s * spots.getX(i) - 0.002));
@@ -759,7 +760,7 @@ function face(f: Features, showsEars: boolean): THREE.BufferGeometry[] {
   const both = (make: (s: 1 | -1) => THREE.BufferGeometry[]) => [...make(-1), ...make(1)];
   const shared = [
     skull, limb([[0, 1.55, 0], [0, 1.47, -0.012]], [0.05, 0.054], SKIN, { rings: 3 }),
-    ...both((s) => (!showsEars ? [] : fine ? ear(s) : [ball([s * 0.09, 1.655, -0.008], [0.011, 0.031, 0.018], SKIN, 6)])),
+    ...both((s) => (!showsEars ? [] : fine ? ear(s) : [ball([s * 0.082, 1.655, -0.008], [0.01, 0.031, 0.018], SKIN, 6)])),
   ];
   const eye = f.gap, depth = onFace(f, eye, EYE_LINE, 0)[2];
   if (!fine) return [...shared, limb([[0, 1.678, 0.098], [0, 1.652, 0.112], [0, noseTip(f), 0.12]], [0.0085, 0.0095, 0.0145], SKIN, { sides: 7, rings: 5 }), ...both((s) => [ball([s * eye, EYE_LINE, depth], [0.011, 0.006, 0.005], 0x2b2119, 5)])];
@@ -876,7 +877,7 @@ const COVERS_EARS = [3, 4]; // the long ways to wear it
 /** Six ways to wear hair and whiskers. */
 function hair(style: number, f: Features): THREE.BufferGeometry[] {
   const both = (make: (s: 1 | -1) => THREE.BufferGeometry[]) => [...make(-1), ...make(1)];
-  const crop = ball([0, 1.665, -0.03], [0.099, 0.11, 0.095], HAIR, 9);
+  const crop = ball([0, 1.665, -0.03], [0.0915, 0.11, 0.095], HAIR, 9);
   // Whiskers lie on the cheek just in front of the ear.
   const sideburns = (length: number) => both((s) => [limb([onCheek(f, s * 1.4, 1.705, 0), onCheek(f, s * 1.36, 1.66, 0), onCheek(f, s * 1.3, 1.625, 0), onCheek(f, s * 1.18, 1.622 - length, 0)], [0.012, 0.0125, 0.012, 0.004], HAIR, { sides: 7, rings: 7 })]);
   const moustache = (width: number, lift: number) => both((s) => [limb([onFace(f, 0, MOUTH[1] + 0.019, 0.003), onFace(f, s * width * 0.55, MOUTH[1] + 0.013, 0.003), onFace(f, s * Math.min(width, 0.05), MOUTH[1] + 0.013 + lift, width > 0.05 ? 0.014 : 0.002)], [0.01, 0.009, 0.003], HAIR, { sides: 5, rings: 4 })]);
@@ -887,13 +888,13 @@ function hair(style: number, f: Features): THREE.BufferGeometry[] {
       crop, limb([[0, 1.66, -0.11], [0, 1.54, -0.155], [0, 1.36, -0.15]], [0.034, 0.026, 0.01], HAIR, { rings: 7 }), ball([0, 1.575, -0.15], [0.036, 0.016, 0.026], DARK, 6),
     ];
     case 3: return [ // shoulder length
-      crop, ball([0, 1.59, -0.055], [0.112, 0.125, 0.07], HAIR, 9),
-      ...both((s) => [limb([[s * 0.095, 1.7, 0.0], [s * 0.108, 1.58, 0.0], [s * 0.1, 1.49, 0.01]], [0.024, 0.032, 0.012], HAIR, { rings: 6 })]),
+      crop, ball([0, 1.59, -0.055], [0.105, 0.125, 0.07], HAIR, 9),
+      ...both((s) => [limb([[s * 0.088, 1.7, 0.0], [s * 0.101, 1.58, 0.0], [s * 0.096, 1.49, 0.01]], [0.024, 0.032, 0.012], HAIR, { rings: 6 })]),
     ];
     case 4: return [ // wavy hair and a goatee
       crop, ...Array.from({ length: 13 }, (_, i) => { // wavy locks all around the back, from one temple to the other
         const a = 1.25 + (i / 12) * (Math.PI * 2 - 2.5), long = 0.1 + 0.03 * Math.sin(i * 2.4), x = Math.sin(a), z = Math.cos(a);
-        const lock = (y: number, out: number, wave: number): V3 => [x * (0.09 + out) + z * wave, y, z * (0.094 + out) - 0.018 - x * wave];
+        const lock = (y: number, out: number, wave: number): V3 => [x * (0.0835 + out) + z * wave, y, z * (0.094 + out) - 0.018 - x * wave];
         return limb([lock(1.71, 0, 0), lock(1.67, 0.012, 0.008), lock(1.71 - long * 0.75, 0.008, -0.008), lock(1.71 - long, 0.02, 0.004)], [0.02, 0.023, 0.018, 0.005], HAIR, { sides: 6, rings: 7 });
       }),
       limb([onFace(f, 0, 1.576, 0), onFace(f, 0, 1.559, 0), [0, 1.532, 0.082]], [0.007, 0.0165, 0.006], HAIR, { sides: 7, rings: 5 }),
