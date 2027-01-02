@@ -51,6 +51,21 @@ const BEAMS = 1; // how thick the sunbeams are on a clear day
 const HEARTH_EVERY = 0.5; // seconds between puffs from a chimney
 const TOO_SLOW = 1 / 32; // seconds per frame
 
+/** A see-through disc that lies on the ground, brightest along its edge. */
+function buildAim() {
+  const RINGS = 9, AROUND = 56, round: number[] = [], colors: number[] = [], index: number[] = [];
+  for (let r = 0; r <= RINGS; r++) for (let a = 0; a < AROUND; a++) {
+    const out = r === RINGS ? 1 : r === RINGS - 1 ? 0.965 : (r / (RINGS - 1)) * 0.96, turn = (a / AROUND) * Math.PI * 2;
+    round.push(Math.cos(turn) * out, Math.sin(turn) * out);
+    colors.push(1, 0.55, 0.2, r >= RINGS - 1 ? 0.9 : 0.16);
+    if (r < RINGS) { const b = (a + 1) % AROUND, i = r * AROUND; index.push(i + a, i + b, i + AROUND + a, i + b, i + AROUND + b, i + AROUND + a); }
+  }
+  const disc = new THREE.BufferGeometry().setIndex(index).setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array((round.length / 2) * 3), 3)).setAttribute('color', new THREE.Float32BufferAttribute(colors, 4));
+  const mesh = new THREE.Mesh(disc, new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 }));
+  Object.assign(mesh, { visible: false, frustumCulled: false, renderOrder: 3, userData: { round } });
+  return mesh;
+}
+
 export class Field {
   readonly sound = new Sound();
   private readonly renderer: THREE.WebGLRenderer;
@@ -110,7 +125,7 @@ export class Field {
     this.sun.shadow.mapSize.set(2048, 2048);
     this.sun.shadow.normalBias = 0.05;
     this.sun.shadow.radius = 3;
-    this.scene.add(this.sky, this.sun, this.sun.target, this.army.group, this.smoke.group, this.winter.prints, buildMist(this.fog));
+    this.scene.add(this.sky, this.sun, this.sun.target, this.army.group, this.smoke.group, this.winter.prints, buildMist(this.fog), this.aim);
     this.setMap(map);
     addEventListener('resize', () => this.resize());
     this.resize();
@@ -237,6 +252,8 @@ export class Field {
     this.applyQuality();
   }
 
+  /** What the camera looks at, and how. */
+  get viewpoint() { return { ...this.focus, turned: this.turned, zoom: this.zoomGoal }; }
   lookAt(p: Point, zoom?: number) {
     this.focus = { x: p.x, z: p.z };
     if (zoom) this.zoom = this.zoomGoal = zoom;
@@ -647,6 +664,19 @@ export class Field {
     camera.updateProjectionMatrix();
   }
 
+  private readonly aim = buildAim();
+  /** Shows where shells may come down, `wide` around a place, or nothing. It is paler if the mortars have to walk there first. */
+  showAim(at: Point | null, wide = 0, inRange = true) {
+    this.aim.visible = at !== null;
+    if (!at) return;
+    const { position } = this.aim.geometry.attributes;
+    for (let i = 0; i < position.count; i++) {
+      const [x, z] = [at.x + this.aim.userData.round[i * 2] * wide, at.z + this.aim.userData.round[i * 2 + 1] * wide];
+      position.setXYZ(i, x, groundHeight(x, z) + 0.14, z);
+    }
+    position.needsUpdate = true;
+    this.aim.material.opacity = inRange ? 1 : 0.45;
+  }
   private plan: { shown: THREE.Group; key: string } | null = null;
   /** Shows what sappers would build, or nothing. It is only made anew when it moves. */
   showPlan(site: Parameters<typeof planned> | null) {

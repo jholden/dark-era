@@ -77,6 +77,8 @@ export type ClientMessage =
   | { type: 'surrender' }
   | { type: 'command'; ids: number[]; command: Command }
   | { type: 'replay' } // asks for the whole battle, once it is over
+  | { type: 'tutorial' } // a battle to learn from, alone
+  | { type: 'leaveTutorial' }
   | { type: 'rematch' };
 
 export type ServerMessage =
@@ -84,7 +86,7 @@ export type ServerMessage =
     type: 'lobby'; side: Side; flags: number; ready: boolean; nation: Nation; taken: Nation[]; mode: Mode; seats: Seat[]; slots: number; reserveSlots: number;
     difficulty: Difficulty | null; map: MapId; forecast: Forecast; night: boolean; testing: boolean; host: boolean; locked: boolean; // `locked` once someone is ready
   }
-  | { type: 'start'; side: Side; seat: number; armies: Muster[]; map: MapId; mapSeed: number; night: boolean }
+  | { type: 'start'; side: Side; seat: number; armies: Muster[]; map: MapId; mapSeed: number; night: boolean; lesson: boolean }
   | { type: 'state'; view: BattleView }
   | { type: 'replay'; part: string; last: boolean } // see `Recording`
   | { type: 'error'; message: string; fatal: boolean };

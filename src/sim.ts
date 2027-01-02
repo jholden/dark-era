@@ -471,7 +471,7 @@ export function command(battle: Battle, side: Side, ids: number[], order: Comman
 }
 
 /** Marching men change formation a few steps ahead, then carry on to where they were going. False if they weren't going anywhere. */
-const REFORM = { foot: 8, mounted: 16, patience: 14, together: 0.8 };
+const REFORM = { nearest: 6, farthest: 40, hurry: 1.3, linger: 0.5, mounted: 1.5, there: 1.2, patience: 20 };
 function reformOnTheMarch(battle: Battle, men: Soldier[], form: (at: Point, heading: number) => void): boolean {
   const bound = men.flatMap((s) => { const goal = s.onward?.goal ?? s.goal; return goal && s.chase === null ? [{ s, goal }] : []; });
   const leading = men.filter((s) => s.role !== 'crew' && s.role !== 'guard'); // the others go wherever their gun or their general does
@@ -479,19 +479,29 @@ function reformOnTheMarch(battle: Battle, men: Soldier[], form: (at: Point, head
   const here = middle(bound.map(({ s }) => s)), there = middle(bound.map(({ goal }) => goal)), left = distance(here, there);
   if (left < 4) return false;
   const heading = Math.atan2(bound.reduce((sum, { goal }) => sum + Math.sin(goal.heading), 0), bound.reduce((sum, { goal }) => sum + Math.cos(goal.heading), 0));
-  const attacking = men.filter((s) => s.attacking), steps = isMounted(men[0].type) ? REFORM.mounted : REFORM.foot;
+  const attacking = men.filter((s) => s.attacking), way = { x: (there.x - here.x) / left, z: (there.z - here.z) / left };
   release(men);
   for (const s of attacking) s.attacking = true;
-  if (left < steps * 1.5) { form(there, heading); return true; }
-  const share = steps / left, near = { x: here.x + (there.x - here.x) * share, z: here.z + (there.z - here.z) * share };
-  form(near, heading);
-  for (const s of men) if (s.goal) s.onward = { goal: { ...clampToMap({ x: s.goal.x + there.x - near.x, z: s.goal.z + there.z - near.z }), heading: s.goal.heading }, by: battle.time + REFORM.patience };
+  form(here, heading);
+  // They change while they walk. The place for it is so far ahead that the men with the longest way can just make it, and nobody has to turn back.
+  const places = men.flatMap((s) => (s.goal && s.role !== 'flag' ? [{ onward: (s.goal.x - s.x) * way.x + (s.goal.z - s.z) * way.z, aside: (s.goal.x - s.x) * way.z - (s.goal.z - s.z) * way.x }] : []));
+  let ahead = REFORM.nearest;
+  while (ahead < REFORM.farthest && places.some(({ onward, aside }) => ahead + onward < ahead * REFORM.linger || Math.hypot(ahead + onward, aside) > ahead * REFORM.hurry)) ahead++;
+  if (isMounted(men[0].type)) ahead *= REFORM.mounted; // horses need room to turn
+  const shift = (goal: NonNullable<Soldier['goal']>, by: number) => ({ ...clampToMap({ x: goal.x + way.x * by, z: goal.z + way.z * by }), heading: goal.heading });
+  for (const s of men) if (s.goal) {
+    const last = shift(s.goal, left);
+    if (ahead > left * 0.7) { s.goal = last; continue; } // they are nearly there anyway
+    s.onward = { goal: last, by: battle.time + REFORM.patience };
+    s.goal = shift(s.goal, ahead);
+  }
   return true;
 }
 /** Sends each regiment on its way again once most of its men have found their places. */
 function marchOn(battle: Battle) {
   for (const group of byRegiment(battle.soldiers.filter((s) => s.onward))) {
-    if (group.filter((s) => !s.goal).length < group.length * REFORM.together && battle.time < group[0].onward!.by) continue;
+    const left = group.reduce((sum, s) => sum + (s.goal ? distance(s, s.goal) : 0), 0) / group.length;
+    if (left > REFORM.there && battle.time < group[0].onward!.by) continue; // and on without a stop
     for (const s of group) { s.goal = s.onward!.goal; s.onward = null; }
   }
 }
@@ -1164,7 +1174,7 @@ export function step(battle: Battle, dt: number): Events {
   marchOn(battle);
   const targets = enemiesByRegiment(battle);
   const bands = playingBands(battle);
-  const flagSeekers = sendForFlags(battle);
+  const flagSeekers = sendForFlags(battle), toGo = wayLeft(battle);
   for (const s of battle.soldiers) {
     if (s.arriving && Math.abs(s.x) < MAP.halfWidth - 2 && Math.abs(s.z) < MAP.halfDepth - 2) s.arriving = false;
     s.strikeLeft = Math.max(0, s.strikeLeft - dt);
@@ -1198,7 +1208,7 @@ export function step(battle: Battle, dt: number): Events {
       const music = !isMounted(s.type) && hearsBand(s, bands) ? BAND_MARCH : 1;
       // Neighbors drift together, so a marching line bends instead of falling apart.
       const sway = s.role === 'gun' || s.role === 'crew' ? 1 : 1 + SWAY * Math.sin(s.x * 0.3 + s.z * 0.21 + battle.time * 0.9 + s.regiment);
-      if (walk(battle, s, s.goal, dt, shape * pull * music * sway * inStep(battle, s))) {
+      if (walk(battle, s, s.goal, dt, shape * pull * music * sway * inStep(s, toGo.get(s.regiment)))) {
         s.heading = s.goal.heading;
         s.goal = null;
       }
@@ -1598,13 +1608,25 @@ function guardGeneral(battle: Battle, s: Soldier, grid: Grid, dt: number): boole
   return true;
 }
 
-/** A flag bearer slows down or hurries so that he has as far to go as the rest of his legion, or its guns. Everyone else walks at his own pace. */
-function inStep(battle: Battle, s: Soldier): number {
-  if (s.role !== 'flag' || s.type === 'general' || s.arriving) return 1;
-  const others = battle.soldiers.filter((m) => m.regiment === s.regiment && m !== s && m.role !== 'crew');
-  if (!others.length) return 1;
-  const left = others.reduce((sum, m) => sum + (m.goal ? distance(m, m.goal) : 0), 0) / others.length;
-  return Math.max(0.15, Math.min(1.3, 1 + (distance(s, s.goal!) - left) * 0.4));
+/** How much men hurry for each meter that they are behind the rest of their legion, and wait for each that they are ahead. A flag bearer keeps closest to the others. */
+const TOGETHER = { flag: { perMeter: 0.4, least: 0.15, most: 1.3 }, man: { perMeter: 0.14, least: 0.6, most: 1.45 } };
+/** How far each legion still has to go, on average. */
+function wayLeft(battle: Battle): Map<number, number> {
+  const legions = new Map<number, { left: number; men: number }>();
+  for (const s of battle.soldiers) {
+    if (s.role === 'crew' || s.type === 'general' || s.chase !== null || s.within !== null) continue;
+    const legion = legions.get(s.regiment) ?? { left: 0, men: 0 };
+    legion.left += s.goal ? distance(s, s.goal) : 0;
+    legion.men++;
+    legions.set(s.regiment, legion);
+  }
+  return new Map([...legions].map(([id, { left, men }]) => [id, left / men]));
+}
+/** A man slows down or hurries so that he has as far to go as the rest of his legion. Guns roll at their own pace. */
+function inStep(s: Soldier, left: number | undefined): number {
+  if (left === undefined || s.type === 'general' || s.arriving || s.role === 'gun' || s.role === 'crew') return 1;
+  const { perMeter, least, most } = s.role === 'flag' ? TOGETHER.flag : TOGETHER.man;
+  return Math.max(least, Math.min(most, 1 + (distance(s, s.goal!) - left) * perMeter));
 }
 
 /** Crews keep their hands on their gun, and guards keep their places around their general. */

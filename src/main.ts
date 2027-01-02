@@ -18,7 +18,7 @@ import { openGallery } from './gallery';
 import { portraits } from './portraits';
 import { MODES, NAME_LENGTH, NATIONS, cleanName, type BattleView, type ClientMessage, type Mode, type Muster, type Nation, type Recruit, type ServerMessage } from './protocol';
 import {
-  TEST_SLOTS, otherSide, dealFlags, hasEnoughFlags, hasFlagLeft, isBattery, RESERVE_SLOTS, SLOTS, SLOT_TYPES, isMounted, isMusketeer, isValidLoadout, middle, type Command, type Loadout, type Outcome, type Side, type SlotType, isRoomy,
+  TEST_SLOTS, otherSide, dealFlags, hasEnoughFlags, hasFlagLeft, isBattery, RESERVE_SLOTS, SLOTS, SLOT_TYPES, isMounted, isMusketeer, isValidLoadout, middle, type Command, type Loadout, type Outcome, type Side, type SlotType, isRoomy, SHELL, STATS,
 } from './sim';
 import { chartPicture } from './chart';
 import { Letter, type Writer } from './letter';
@@ -27,6 +27,7 @@ import { Replay } from './replay';
 import { joinParty, openParty, readCode, type Line } from './party';
 import { readSaved, save } from './saved';
 import { FIRST_MAP, TitleShow } from './title';
+import { Tutorial } from './tutorial';
 import { showUpdates } from './updates';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -98,10 +99,13 @@ function receive(text: string) {
   if (message.type === 'lobby') {
     if (toldName !== line) tellName(); // a game you have just joined
     showLobby(message);
-    if (battle && leaving) returnToLobby();
+    $<HTMLButtonElement>('learn').disabled = message.seats.some(({ who }) => who === 'human'); // it is for one, so not while friends are here
+    if (tutorial.isOn && leaving) leaveLesson();
+    else if (battle && leaving) returnToLobby();
     else if (battle) lobbyWaits = true; // the other player has left the end screen, but you are still looking at yours
   } else if (message.type === 'start') {
     leaving = lobbyWaits = false;
+    if (message.lesson) tutorial.begin(); else tutorial.end();
     battleMap = message.map;
     battleSeed = message.mapSeed;
     battleNight = message.night;
@@ -153,6 +157,7 @@ function receive(text: string) {
     warMap.addMarks(battle.marks);
     legionCards.show(field.living().filter((f) => field.obeys(f.recruit)), selected, new Map(battle.legions.map(([id, morale]) => [id, morale])), (f) => portraits(f.nation)[f.recruit.type as SlotType], KINDS);
     showSelection();
+    tutorial.watch(battle, { chosen: chosen(), mine: field.mine(side), enemies: field.living().filter((f) => f.recruit.side !== side), camera: field.viewpoint });
   } else if (message.type === 'replay') replay?.add(message.part, message.last);
   else {
     $('status').textContent = message.message;
@@ -173,12 +178,22 @@ function goTo(screen: Screen) {
   letter.clear();
   for (const id of ['menu', 'settings', 'lobby'] as const) $(id).hidden = id !== screen;
   $('hud').hidden = $('orders').hidden = $('general-orders').hidden = $('war-map').hidden = $('legions').hidden = screen !== 'battle';
+  document.body.classList.toggle('learning', screen === 'battle' && tutorial.isOn);
   $('result').hidden = $('countdown').hidden = true;
   field.sound.playMusic(screen !== 'battle');
   if (screen === 'battle') $('gallery').hidden = true;
   if (screen === 'lobby') { showSlots(); field.prepare(nation); void drawMaps(); }
 }
 $('play').onclick = () => goTo('lobby');
+const tutorial = new Tutorial($('tutorial'), () => { leaving = true; send({ type: 'leaveTutorial' }); });
+$('learn').onclick = () => send({ type: 'tutorial' });
+/** From the practice field back to the menu. */
+function leaveLesson() {
+  tutorial.end();
+  document.body.classList.remove('learning');
+  returnToLobby();
+  goTo('menu');
+}
 $('back').onclick = () => goTo('menu');
 $('open-settings').onclick = () => goTo('settings');
 $('close-settings').onclick = () => goTo('menu');
@@ -187,9 +202,10 @@ showUpdates($<HTMLButtonElement>('update'));
 $('quit').hidden = !navigator.userAgent.includes('Electron'); // a browser tab can't close itself
 
 // --- Settings, kept between games
-interface Settings { music: number; effects: number; graphics: Graphics; name: string }
-const settings: Settings = { music: 60, effects: 80, graphics: 'auto', name: '' };
+interface Settings { music: number; effects: number; graphics: Graphics; name: string; armies: Record<string, { loadout: Loadout; reserves: Loadout }> } // `armies` has the last one he led of each size
+const settings: Settings = { music: 60, effects: 80, graphics: 'auto', name: '', armies: {} };
 Object.assign(settings, readSaved());
+if (typeof settings.armies !== 'object' || !settings.armies) settings.armies = {};
 function applySettings() {
   field.sound.setLevels(settings.effects / 100, settings.music / 100);
   field.setGraphics(settings.graphics);
@@ -232,7 +248,7 @@ const KINDS: Record<SlotType, { name: string; about: string }> = {
   sabers: { name: 'Sword cavalry', about: '12 riders. The best against other cavalry' },
   lancers: { name: 'Lancers', about: '12 spears. Best on the charge' },
   artillery: { name: 'Artillery', about: '2 cannon, 8 crew. Hit hard from far away' },
-  mortars: { name: 'Mortars', about: '2 mortars, 8 crew. Shoot over walls, but slow and wild' },
+  mortars: { name: 'Mortars', about: '2 mortars, 8 crew. Press Aim to shell any place, even behind walls or in the woods. Slow and wild' },
   sappers: { name: 'Sappers', about: '8 men with axes, hammers and shovels. Dig earth walls, lay bridges and break down walls, but poor fighters. Can build 4 things, and chop trees for more timber' },
   band: { name: 'Band', about: 'Men nearby march and reload faster, and stay brave' },
 };
@@ -281,6 +297,17 @@ const difficultyButtons = DIFFICULTIES.map((id) => [id, choice('computer', DIFFI
 function resize(army: Loadout, slots: number) {
   while (army.length < slots) army.push(null);
   army.length = slots;
+}
+let armySize = 0;
+/** Keeps the army for the next time he leads one of this size. */
+function keepArmy() { settings.armies[armySize] = { loadout: [...loadout], reserves: [...reserves] }; }
+/** Brings back the last army of this size, or makes the present one fit. */
+function changeArmy(slots: number) {
+  if (armySize) keepArmy();
+  armySize = slots;
+  const last = settings.armies?.[slots], known = (army: unknown): army is Loadout => Array.isArray(army) && army.length > 0 && army.every((slot) => slot === null || SLOT_TYPES.includes(slot));
+  if (last && known(last.loadout) && known(last.reserves)) { loadout.splice(0, Infinity, ...last.loadout); reserves.splice(0, Infinity, ...last.reserves); }
+  resize(loadout, slots);
 }
 const slotButtons = ([['slots', loadout, TEST_SLOTS], ['reserve-slots', reserves, RESERVE_SLOTS * 2]] as const).flatMap(([row, army, most]) =>
   Array.from({ length: most }, (_, i) => [army, i, choice(row, '', () => { army[i] = null; showSlots(); })] as const));
@@ -393,7 +420,10 @@ $('join').onsubmit = (event) => {
   if (invite.protocol === 'http:' && invite.searchParams.has('room')) location.href = invite.href;
   else $('status').textContent = 'That is not a Dark Era invite.';
 };
-$('ready').onclick = () => send(ready ? { type: 'unready' } : { type: 'ready', nation, loadout, reserves });
+$('ready').onclick = () => {
+  if (!ready) { keepArmy(); save(settings); }
+  send(ready ? { type: 'unready' } : { type: 'ready', nation, loadout, reserves });
+};
 let painted: HTMLCanvasElement | null = null; // the best moment, kept while he watches the battle again
 $('rematch').onclick = () => { const moment = painted ?? field.bestMoment; if (moment && $('result').classList.contains('won')) showGallery(moment); else backToLobby(); };
 
@@ -504,7 +534,7 @@ function showLobby(lobby: Extract<ServerMessage, { type: 'lobby' }>) {
   map = lobby.map;
   taken = lobby.taken;
   Object.assign(flags, { first: lobby.flags, seat: lobby.seats.find(({ who }) => who === 'you')?.seat ?? 0 });
-  resize(loadout, lobby.slots);
+  if (lobby.slots !== armySize) changeArmy(lobby.slots);
   resize(reserves, lobby.reserveSlots);
   $('slots').classList.toggle('many', lobby.slots > SLOTS);
   if (nation !== lobby.nation) { nation = lobby.nation; field.prepare(nation); wearColors(nation); }
@@ -774,7 +804,7 @@ surrender.onclick = () => {
 
 const ACTIONS: { action: Action; key: string; label: string; hint: string }[] = [
   { action: 'ready', key: 'R', label: 'Ready', hint: 'Halt and raise muskets' },
-  { action: 'aim', key: 'T', label: 'Aim', hint: 'Take aim. Get ready first' },
+  { action: 'aim', key: 'T', label: 'Aim', hint: 'Take aim. Get ready first. With mortars: choose any place to shell, even one you can’t see into' },
   { action: 'fire', key: 'F', label: 'Fire', hint: 'Fire. Aim first' },
   { action: 'reload', key: 'G', label: 'Reload', hint: 'Load again after firing. Muskets take about 4 seconds, rifles longer' },
   { action: 'atWill', key: 'V', label: 'Fire at will', hint: 'Let them aim, fire and reload on their own' },
@@ -788,19 +818,22 @@ const ACTIONS: { action: Action; key: string; label: string; hint: string }[] = 
   { action: 'stop', key: 'X', label: 'Stop', hint: 'Halt and shoulder arms' },
   { action: 'general', key: 'Space', label: 'You', hint: 'Find and select yourself' },
 ];
-const DRILL_ACTIONS: Action[] = ['ready', 'aim', 'fire', 'reload'];
+/** Which group each button belongs to, in the order they are pressed. */
+const GROUPS: [string, Action[]][] = [['drill', ['ready', 'aim', 'fire', 'reload', 'atWill']], ['formations', ['line', 'column', 'square', 'skirmish', 'face']], ['orders-other', ['charge', 'build', 'stop', 'general']]];
 const isFormation = (action: Action): action is Formation => (FORMATIONS as readonly string[]).includes(action);
-const buttons = new Map(ACTIONS.map(({ action, key, label, hint }) => {
-  const button = Object.assign(document.createElement('button'), { type: 'button', title: hint });
+const buttons = new Map(GROUPS.flatMap(([group, actions]) => actions.map((action) => {
+  const { key, label, hint } = ACTIONS.find((one) => one.action === action)!, button = Object.assign(document.createElement('button'), { type: 'button', title: hint, className: action });
   button.innerHTML = ICONS[action];
   button.append(Object.assign(document.createElement('span'), { textContent: label }), Object.assign(document.createElement('kbd'), { textContent: key }));
   button.onclick = () => { perform(action); button.blur(); };
-  $(DRILL_ACTIONS.includes(action) ? 'drill' : isFormation(action) ? 'formations' : 'orders-other').append(button);
+  $(group).append(button);
   return [action, button] as const;
-}));
+})));
 
 function orderSelected(command: Command, ids = [...selected]) {
-  if (ids.length && battle && !battle.winner) send({ type: 'command', ids, command });
+  if (!ids.length || !battle || battle.winner) return;
+  send({ type: 'command', ids, command });
+  tutorial.heard(command, chosen());
 }
 const chosen = () => field.mine(side).filter((f) => selected.has(f.recruit.id));
 const allAtWill = (men: Figure[]) => men.length > 0 && men.every((f) => f.atWill);
@@ -852,6 +885,22 @@ function showBuildMenu() {
   buttons.get('build')!.setAttribute('aria-pressed', String(!$('build-menu').hidden));
   if (!placing) { field.showPlan(null); $('field').classList.remove('placing', 'unfit'); }
 }
+/** Whether he is choosing where his mortars shoot. */
+let aiming = false;
+const isMortar = (f: Figure) => f.recruit.type === 'mortars';
+function aimMortars(on: boolean) {
+  aiming = on && chosen().some(isMortar);
+  if (aiming) openBuildMenu(false);
+  else { field.showAim(null); $('field').classList.remove('placing'); }
+  buttons.get('aim')!.setAttribute('aria-pressed', String(aiming));
+  showSelection();
+}
+/** How far around a place the shells of these mortars may come down. They scatter most where no enemy is in sight. */
+function scatter(at: Point): { wide: number; inRange: boolean } {
+  const guns = chosen().filter((f) => isMortar(f) && f.recruit.role === 'gun'), away = guns.reduce((sum, f) => sum + Math.hypot(f.x - at.x, f.z - at.z), 0) / Math.max(1, guns.length), { range, minRange } = STATS.mortars;
+  const enemy = field.nearestEnemy(side, at), isWatched = enemy && Math.hypot(enemy.x - at.x, enemy.z - at.z) < SHELL.watched;
+  return { wide: (SHELL.spread + Math.max(minRange, Math.min(range, away)) * SHELL.spreadPerMeter) * (isWatched ? 1 : SHELL.unseen), inRange: away <= range && away >= minRange };
+}
 const SNAPS = 16; // how far from the river the pointer may be for a bridge
 /** The order that would build it where the pointer is, and what that looks like. */
 function plan(): { command: Command; site: Parameters<typeof field.showPlan>[0]; fits: boolean } | null {
@@ -901,10 +950,15 @@ function soundCharge() {
 function perform(action: Action) {
   if (action === 'general') return findGeneral();
   if (!selected.size) return;
+  if (action === 'aim' && chosen().some(isMortar)) { // mortars take aim at a place, and the others as usual
+    const others = chosen().filter((f) => !isMortar(f));
+    if (others.length && !aiming) orderSelected({ kind: 'aim' }, others.map((f) => f.recruit.id));
+    return aimMortars(!aiming);
+  }
   if (isFormation(action)) orderSelected({ kind: 'form', formation: action });
   else if (action === 'atWill') orderSelected({ kind: 'atWill', on: !allAtWill(chosen().filter(armed)) });
   else if (action === 'stop' || action === 'face' || action === 'ready' || action === 'aim' || action === 'fire' || action === 'reload' || action === 'charge') orderSelected({ kind: action });
-  else if (action === 'build') openBuildMenu(!!$('build-menu').hidden);
+  else if (action === 'build') { aimMortars(false); openBuildMenu(!!$('build-menu').hidden); }
   // The men's own guns answer the rest of the drill.
   const canCharge = () => field.seesEnemies(side) && chosen().some((f) => !isBattery(f.recruit.type) && f.recruit.type !== 'band');
   if (action === 'fire') field.sound.order(action, ownNation());
@@ -938,10 +992,10 @@ function showSelection() {
   ].filter(([n]) => n).map(([n, name]) => `${n} ${name}`);
   const doing = (['ready', 'aim', 'empty', 'reload'] as const).map((pose) => [guns.filter((f) => f.pose === pose).length, { ready: 'ready', aim: 'aiming', empty: 'need to reload', reload: 'reloading' }[pose]] as const)
     .filter(([n]) => n).map(([n, name]) => `${n} ${name}`);
-  $('chosen').textContent = men.length === 1 && men[0].recruit.role === 'leader' ? 'You, the general. Your bodyguards follow you.' : men.length === 1 ? aboutOne(men[0]) + groundUnder(men) : men.length ? parts.join(', ') + (doing.length ? `: ${doing.join(', ')}` : '') + groundUnder(men) + (men.some((f) => f.recruit.type === 'mortars') ? '. Shift + right-click the ground to shell it' : '') + (men.every(isSapper) ? '. Press Build to choose what they build, or right-click a wall to break it or a tree to chop it' : '') : 'Drag to select soldiers. Click a flag bearer to select his whole legion.';
+  $('chosen').textContent = aiming ? 'Click where the shells should land. Right-click or Esc to cancel' : men.length === 1 && men[0].recruit.role === 'leader' ? 'You, the general. Your bodyguards follow you.' : men.length === 1 ? aboutOne(men[0]) + groundUnder(men) : men.length ? parts.join(', ') + (doing.length ? `: ${doing.join(', ')}` : '') + groundUnder(men) + (men.some((f) => f.recruit.type === 'mortars') ? '. Press Aim to choose a place to shell' : '') + (men.every(isSapper) ? '. Press Build to choose what they build, or right-click a wall to break it or a tree to chop it' : '') : 'Drag to select soldiers. Click a flag bearer to select his whole legion.';
   $('help').hidden = men.length > 0;
   const most = (pose: string) => guns.length > 0 && guns.filter((f) => f.pose === pose).length > guns.length / 2;
-  const next: Action | null = most('march') ? 'ready' : most('ready') ? 'aim' : most('aim') ? 'fire' : most('empty') ? 'reload' : null;
+  const next: Action | null = guns.length > 0 && guns.every(isMortar) ? 'aim' : most('march') ? 'ready' : most('ready') ? 'aim' : most('aim') ? 'fire' : most('empty') ? 'reload' : null;
   for (const [action, button] of buttons) {
     button.disabled = men.length === 0 && action !== 'general';
     button.classList.toggle('next', action === next);
@@ -993,6 +1047,15 @@ addEventListener('pointerdown', () => field.sound.start());
 canvas.addEventListener('pointerdown', (event) => {
   Object.assign(mouse, { x: event.clientX, y: event.clientY });
   if (!battle || battle.winner) return;
+  if (aiming) { // any place he points at, even one nobody can see
+    const at = event.button === 0 && field.groundAt(event.clientX, event.clientY);
+    if (at) {
+      orderSelected({ kind: 'bombard', ...at }, chosen().filter(isMortar).map((f) => f.recruit.id));
+      field.sound.order('fire', ownNation());
+      announce('Your mortars are shelling that place', 'good');
+    }
+    return aimMortars(false);
+  }
   if (placing) {
     if (event.button === 0) { placing.from = field.groundAt(event.clientX, event.clientY); canvas.setPointerCapture(event.pointerId); }
     else if (event.button === 2) { placing = null; showBuildMenu(); }
@@ -1014,12 +1077,6 @@ canvas.addEventListener('pointerdown', (event) => {
       if (!destination) return;
       // Cannons sent to a city wall break it down, unless it is their own.
       const { ground } = field;
-      // Mortars shell any place you point at, even one nobody can see.
-      if (event.shiftKey && chosen().some((f) => f.recruit.type === 'mortars')) {
-        orderSelected({ kind: 'bombard', ...destination });
-        field.sound.order('fire', ownNation());
-        return;
-      }
       if (ground.spec.siege && ground.spec.uneven!.defender !== side && ground.toRampart(destination) < 5 && chosen().some((f) => f.recruit.type === 'artillery')) {
         orderSelected({ kind: 'bombard', ...destination });
         field.sound.order('march', ownNation());
@@ -1096,7 +1153,7 @@ addEventListener('keydown', (event) => {
     return;
   }
   if (event.ctrlKey || event.metaKey || event.altKey) return;
-  if (key === 'ESCAPE') openBuildMenu(false);
+  if (key === 'ESCAPE') { aimMortars(false); openBuildMenu(false); }
   if (key === 'M') field.sound.toggle();
   if (key === 'H') callReinforcements();
   if (key === 'Y') writeOrRead();
@@ -1104,7 +1161,7 @@ addEventListener('keydown', (event) => {
   if (action && battle) { event.preventDefault(); perform(action); }
 });
 const held = (...names: string[]) => Number(names.some((name) => keys.has(name)));
-let last = performance.now(), nextLook = 0;
+let last = performance.now(), nextLook = 0, shownTo: Figure | undefined;
 /** Floats a word above someone's head. */
 function mark(word: HTMLElement, of: Figure | undefined) {
   const at = field.overHead(of);
@@ -1122,6 +1179,12 @@ function frame(now: number) {
     pan.x = Math.sign(edge.x + held('d', 'arrowright') - held('a', 'arrowleft'));
     pan.z = Math.sign(edge.z + held('s', 'arrowdown') - held('w', 'arrowup'));
     spin = held('q') - held('e');
+  }
+  if (aiming) {
+    const at = battle && !battle.winner && mouse.inside ? field.groundAt(mouse.x, mouse.y) : null, around = at && scatter(at);
+    field.showAim(at, around?.wide, around?.inRange);
+    canvas.classList.add('placing');
+    if (!battle || battle.winner || !chosen().some(isMortar)) aimMortars(false);
   }
   if (placing) {
     const planned = battle && !battle.winner ? plan() : null;
@@ -1142,6 +1205,10 @@ function frame(now: number) {
   const fighting = battle && !battle.winner;
   mark($('you'), fighting ? field.leader(side) : undefined);
   mark($('ally'), fighting ? field.ally() : undefined);
+  const here = fighting ? tutorial.pointsAt : undefined;
+  if (here && here !== shownTo && !field.overHead(here)) field.lookAt(here, 38); // once, if he can't see whom to click
+  shownTo = here;
+  mark($('click-here'), here);
   if (battle && !battle.winner) {
     warMap.draw(field.living(), side, seat, selected, field.viewCorners());
     if (now > nextLook) { // crossed swords over an enemy you could attack

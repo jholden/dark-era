@@ -5,13 +5,16 @@ import { FORMATIONS } from '../src/formation';
 import { MAPS, MAP_IDS, type MapId } from '../src/battlefields';
 import { MODES, NATIONS, POSES, cleanName, poseOf, type BattleView, type ClientMessage, type Mode, type Muster, type Nation, type Seat, type ServerMessage } from '../src/protocol';
 import {
-  DRAWN, LEADER_HP, PAIR_SLOTS, PLAIN_ORDERS, RESERVE_SLOTS, SLOTS, TEST_PAIR_SLOTS, TEST_SLOTS, TICK, commandedBy, leaveArmy, areValidReserves, armyMorale, worksOf, choppedTrees, openDoors, firstBanner, hasEnoughFlags, giveOrder, createBattle, finish, surrender, isRouting, isValidLoadout, otherSide, dutyOf, step, stormNow,
+  DRAWN, LEADER_HP, PAIR_SLOTS, PLAIN_ORDERS, RESERVE_SLOTS, SLOTS, TEST_PAIR_SLOTS, TEST_SLOTS, TICK, commandedBy, leaveArmy, areValidReserves, armyMorale, worksOf, choppedTrees, openDoors, firstBanner, hasEnoughFlags, giveOrder, middle, createBattle, finish, surrender, isRouting, isValidLoadout, otherSide, dutyOf, step, stormNow,
   type Battle, type Command, type Events, type Loadout, type Side,
 } from '../src/sim';
+import { distance } from '../src/map';
 import { FORECASTS, forecastWeather, type Forecast } from '../src/weather';
 
 const PATIENCE = 90; // seconds to wait for a slow computer to load
 const newSeed = () => Math.floor(Math.random() * 2 ** 31);
+/** The tutorial: a small army against one that stands still, this close by, on open ground. */
+const LESSON: { map: MapId; yours: Loadout; theirs: Loadout; apart: number } = { map: 'plains', yours: ['infantry', 'infantry', 'sabers', 'mortars', 'sappers'], theirs: ['infantry', 'infantry', 'infantry'], apart: 45 };
 const QUIET: Events = { shots: [], deaths: [], clashes: [], flags: [], marks: [], kills: [], parries: [], crews: [], blasts: [] };
 
 interface Player {
@@ -39,6 +42,8 @@ export class Room {
   private night = false;
   private testing = false; // larger armies
   private difficulty: Difficulty = 'medium'; // of the computers, if any are playing
+
+  private beforeLesson: (() => void) | null = null; // puts the lobby back the way it was
 
   get isEmpty() { return !this.players.some((p) => p.socket); }
 
@@ -129,13 +134,15 @@ export class Room {
       return;
     }
     if (message.type === 'rematch') {
-      if (!this.battle?.winner) return;
-      this.battle = null;
-      for (const p of this.players) p.choice = null;
-      this.sendLobby();
+      if (this.battle?.winner) this.reopen();
+      return;
+    }
+    if (message.type === 'leaveTutorial') {
+      if (this.beforeLesson) this.reopen();
       return;
     }
     if (this.battle) return;
+    if (message.type === 'tutorial') return this.teach(player);
 
     if (message.type === 'addComputer') {
       if (player.choice || !DIFFICULTIES.includes(message.difficulty)) return;
@@ -206,6 +213,30 @@ export class Room {
     if (message.type === 'ready') this.startIfReady();
   }
 
+  /** Back to the lobby, after a battle. */
+  private reopen() {
+    clearInterval(this.timer);
+    this.loading.clear();
+    this.battle = null;
+    this.beforeLesson?.();
+    this.beforeLesson = null;
+    for (const p of this.players) p.choice = null;
+    this.sendLobby();
+  }
+  private teach(player: Player) {
+    if (this.players.some((p) => p !== player && p.socket)) return;
+    const { players, mode, map, forecast, night, testing, difficulty } = this, { side, seat, nation } = player;
+    this.beforeLesson = () => { Object.assign(this, { players: this.players.includes(player) ? players : [], mode, map, forecast, night, testing, difficulty }); Object.assign(player, { side, seat, nation }); };
+    Object.assign(this, { players: [player], mode: '1v1', map: LESSON.map, forecast: 'clear', night: false, testing: false, difficulty: 'idle' });
+    Object.assign(player, { side: 'west', seat: 0 });
+    player.choice = { loadout: LESSON.yours, reserves: [] };
+    this.sit({ side: 'east', seat: 0 }, null, this.freeNation()).choice = { loadout: LESSON.theirs, reserves: [] };
+    this.startIfReady();
+    // They wait nearby, so that nobody has to march across the whole map first.
+    const { soldiers } = this.battle!, at = (side: Side) => middle(soldiers.filter((s) => s.side === side && s.type === 'infantry')), you = at('west'), they = at('east'), closer = 1 - LESSON.apart / distance(you, they);
+    for (const s of soldiers) if (s.side === 'east') { s.x += (you.x - they.x) * closer; s.z += (you.z - they.z) * closer; }
+  }
+
   private seed = newSeed(); // of the next battle, known early so the lobby can show which flags it deals
   /** The host picks the map and the weather, until someone has chosen an army for them. */
   private mayChooseField(player: Player) { return player === this.players[0] && !this.players.some((p) => p.choice); }
@@ -227,7 +258,7 @@ export class Room {
     this.recording = new Recording();
     this.audience.clear();
     const armies = this.players.map(({ side, seat, name, nation, choice }): Muster => ({ side, seat, name, nation, types: [...new Set([...choice!.loadout, ...choice!.reserves].filter((slot) => slot !== null))] }));
-    for (const p of this.players) send(p, { type: 'start', side: p.side, seat: p.seat, armies, map: this.map, mapSeed, night: this.night });
+    for (const p of this.players) send(p, { type: 'start', side: p.side, seat: p.seat, armies, map: this.map, mapSeed, night: this.night, lesson: this.beforeLesson !== null });
     this.loading = new Set(this.players.filter((p) => p.socket));
     this.timer = setTimeout(() => this.begin(), PATIENCE * 1000);
   }
