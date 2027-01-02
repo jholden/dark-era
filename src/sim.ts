@@ -1190,7 +1190,7 @@ export function step(battle: Battle, dt: number): Events {
     else if (!peace && !carriesFlag(s) && (!s.goal || s.attacking) && survive(battle, s, grid, dt)) continue;
     else if (s.goal) {
       const shape = isMusketeer(s.type) ? FORMATION_SPEED[s.formation] : 1;
-      const pull = s.role === 'gun' ? Math.max(0.2, crewOf(battle, s).length / 4) : 1;
+      const pull = s.role === 'gun' ? Math.max(0.2, crewOf(battle, s).length / 4) * inConvoy(battle, s) : 1;
       const music = !isMounted(s.type) && hearsBand(s, bands) ? BAND_MARCH : 1;
       // Neighbors drift together, so a marching line bends instead of falling apart.
       const sway = s.role === 'gun' || s.role === 'crew' ? 1 : 1 + SWAY * Math.sin(s.x * 0.3 + s.z * 0.21 + battle.time * 0.9 + s.regiment);
@@ -1206,7 +1206,7 @@ export function step(battle: Battle, dt: number): Events {
     }
   }
   stormHouses(battle, dt);
-  separate(battle, new Grid(battle.soldiers.filter((s) => s.within === null && !s.doorway)));
+  separate(battle, new Grid(battle.soldiers.filter((s) => s.within === null && !s.doorway)), dt);
   burstShells(battle, byId, woundBy, events);
 
   // Applied together, so neither side gains from being earlier in the list.
@@ -1785,15 +1785,36 @@ function walk(battle: Battle, s: Soldier, place: Point, dt: number, multiplier: 
   return false;
 }
 
+/** Guns on the march never roll into each other. `gap` is how close behind another one a gun waits, creeping on so that they can't all wait for each other, `apart` is the room each needs, and `shove` how far a step to the side it takes at most. */
+const CONVOY = { gap: 3.8, creep: 0.12, apart: 2.7, shove: 0.9, around: 0.6, near: 0.6 };
+/** Share of its pace that a gun keeps while another one is right in front of it. */
+function inConvoy(battle: Battle, gun: Soldier): number {
+  const isAhead = (of: Soldier, other: Soldier) => Math.cos(headingTo(of, other) - of.heading) > 0.35;
+  const waits = battle.crowd.within(gun, CONVOY.gap).some((b) => b !== gun && b.role === 'gun' && b.side === gun.side && b.goal !== null && isAhead(gun, b) && (!isAhead(b, gun) || b.id < gun.id));
+  return waits ? CONVOY.creep : 1;
+}
+/** Steers guns on the march away from others that are too close, and around those that stand still. */
+function partGuns(guns: Soldier[], dt: number) {
+  for (const gun of guns) {
+    if (!gun.goal || distance(gun, gun.goal) < CONVOY.near) continue;
+    for (const b of guns) {
+      const gap = distance(gun, b);
+      if (b === gun || gap >= CONVOY.apart) continue;
+      const way = headingTo(b, gun) + CONVOY.around, push = CONVOY.shove * dt * Math.min(1, (CONVOY.apart - gap) * 1.5);
+      Object.assign(gun, keptOnMap(gun, { x: gun.x + Math.sin(way) * push, z: gun.z + Math.cos(way) * push }));
+    }
+  }
+}
 const keptOnMap = (s: Soldier, p: Point) => (s.arriving ? p : clampToMap(p));
 /** Nobody shoves a cannon aside, or a flag bearer who has taken his place. */
 const standsFast = (s: Soldier) => s.role === 'gun' || (s.role === 'flag' && !s.goal && s.chase === null);
 /** A horse at a gallop isn't held up by men on foot, unless they stand in a square. */
 const ridesOver = (rider: Soldier, man: Soldier) => rider.through !== null && rider.side !== man.side && !isMounted(man.type) && man.role !== 'gun' && !holdsSquare(man);
 /** Keeps bodies from overlapping. */
-function separate(battle: Battle, grid: Grid) {
+function separate(battle: Battle, grid: Grid, dt: number) {
   // The crowd can't push anyone through a wall of a house.
   const outside = battle.soldiers.filter((s) => s.within === null && !s.doorway);
+  partGuns(outside.filter((s) => s.role === 'gun'), dt);
   for (const s of outside) { const { x, z } = battle.ground.outside(s, elbowRoom(s), isMounted(s.type)); s.x = x; s.z = z; }
   for (const a of outside) {
     for (const b of grid.near(a, 2)) {
