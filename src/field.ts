@@ -1,7 +1,7 @@
 // The battlefield on screen: camera, light, and finding who is under the mouse.
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
-import { Army, type Blow, type Detail, type Figure } from './army';
+import { Army, type Blow, type Detail, type Figure, onGun } from './army';
 import { blow, turnWind } from './flags';
 import { FogOfWar } from './fog';
 import { Shine } from './shine';
@@ -400,6 +400,7 @@ export class Field {
       const ahead = cannon ? 1.3 : 1.65;
       const muzzle = new THREE.Vector3(shot.x + Math.sin(shot.heading) * ahead, 0, shot.z + Math.cos(shot.heading) * ahead);
       muzzle.y = (shooter?.floor != null ? shooter.y : groundHeight(shot.x, shot.z)) + (cannon ? 1.08 : 1.47 * (shooter?.recruit.height ?? 1));
+      if (cannon && shooter) onGun(shooter, 0, 1.08, ahead, muzzle);
       this.smoke.shot(muzzle, shot.heading, cannon);
       if (this.night && !STILL) this.fog.flash(muzzle, cannon ? 4 : 1.5);
       this.army.fired(shot.from);

@@ -132,7 +132,7 @@ function outfitFor(nation: Nation, kind: FigureKind, look: number): Outfit {
 /** What the hands do in each pose. `elbow` is which way the right one points, if not down and back. `firing` puts his finger on the trigger. `clasp` closes both hands on something that runs from side to side. `wide` raises both elbows to the sides. A `slung` tool is strapped to his back. `thumbBack` turns the right thumb toward him instead of along the weapon. `twist` turns his chest so the left shoulder comes forward. `drop` lowers the whole man onto bent knees. `unfixed` has the bayonet back in its scabbard. `cartridge` is which way the one in his right hand points. `rod` is how far along the musket its ramrod starts. A long tool runs from `butt` in direction `along`; hands grip it. */
 /** Something round between his palms. `right` and `left` point from its middle to where each palm lies, and `fingers` is the way they stretch. */
 interface Round { at: V3; size: number; right: V3; left: V3; fingers: V3 }
-interface Hold { butt: V3; along: V3; right: number | V3; left: number | V3; elbow?: V3; firing?: boolean; thumbBack?: boolean; clasp?: boolean; slung?: boolean; lean?: number; twist?: number; tilt?: V3; rod?: number; drop?: number; unfixed?: boolean; round?: Round; wide?: boolean; cartridge?: V3 }
+interface Hold { butt: V3; along: V3; right: number | V3; left: number | V3; elbow?: V3; firing?: boolean; thumbBack?: boolean; clasp?: boolean; slung?: boolean; edge?: V3; lean?: number; twist?: number; tilt?: V3; rod?: number; drop?: number; unfixed?: boolean; round?: Round; wide?: boolean; cartridge?: V3 }
 /** Limp arms for each death pose, with the weapon lying close along the body. */
 function limp(weapon: Pick<Hold, 'butt' | 'along'>): Record<(typeof DEATH_POSES)[number], Hold> {
   return {
@@ -208,6 +208,9 @@ const TOOL: PerPose<Hold> = (() => {
     march, strideLeft: march, strideRight: march, aim: across, reload: across, kick: across,
     ready: { butt: [0.05, 1.52, 0.4], along: [-0.3, 0.85, -0.12], right: 0.32, left: 0.04 },
     strike: { butt: [0.05, 0.98, 0.36], along: [-0.1, -0.5, 0.86], right: 0.4, left: 0.05, lean: 0.34 },
+    // Sappers have no musket to ram, so these two are for chopping trees: the axe back over the right shoulder, and then into the side of the trunk.
+    ramUp: { butt: [-0.06, 1.22, 0.36], along: [-0.72, 0.6, -0.3], right: 0.34, left: 0.04, edge: [0.3, 0.1, 1] },
+    ramDown: { butt: [0.1, 1.04, 0.36], along: [-0.28, -0.16, 0.95], right: 0.34, left: 0.04, edge: [1, -0.25, 0.2], lean: 0.16 },
     charge: { ...across, lean: 0.16 }, cheer: { butt: [-0.34, 1.55, 0.2], along: [-0.05, 1, 0.05], right: 0.12, left: [0.36, 1.86, 0.1] },
     ...limp({ butt: [-0.24, 0.42, 0.14], along: [-0.03, 1, 0] }),
   };
@@ -398,16 +401,16 @@ export function withoutAxe(man: THREE.BufferGeometry): THREE.BufferGeometry {
   for (let i = 0; i < finish.count; i++) if (finish.getX(i) >= TAKEN_UP) position.setXYZ(i, 0, 1, 0);
   return man;
 }
-/** Each look has a tool of its own: a pickaxe, an axe, a sledgehammer or a shovel. The head stands in the plane of the blow. */
+/** Each look has a tool of its own: a pickaxe, an axe, a sledgehammer or a shovel. The head stands in the plane of the blow, and `edge` is where the blade of an axe faces, if not down and forward. */
 function sapperTool(hold: Hold, look: number): THREE.BufferGeometry[] {
-  const way = vec(hold.along).normalize(), side = vec([1, 0, 0]).addScaledVector(way, -way.x).normalize(), across = side.clone().cross(way), at = (d: number, out: number): V3 => vec(along(hold, d)).addScaledVector(across, out).toArray() as V3;
+  const way = vec(hold.along).normalize(), side = vec([1, 0, 0]).addScaledVector(way, -way.x).normalize(), across = side.clone().cross(way), edge = hold.edge ? vec(hold.edge).addScaledVector(way, -vec(hold.edge).dot(way)).normalize() : across, at = (d: number, out: number): V3 => vec(along(hold, d)).addScaledVector(across, out).toArray() as V3;
   /** A flat piece of steel, its corners given along the handle and out from it. */
   const plate = (corners: [number, number][], out: THREE.Vector3, thick: number) => paint(new THREE.ExtrudeGeometry(new THREE.Shape(corners.map(([d, o]) => new THREE.Vector2(d, o))), { depth: thick, bevelEnabled: false }).translate(0, 0, -thick / 2)
     .applyMatrix4(new THREE.Matrix4().makeBasis(way, out, way.clone().cross(out)).setPosition(...hold.butt)), GUN_STEEL);
   const metal = (points: [number, number][], radii: number[], flatten = 1) => limb(points.map(([d, out]) => at(d, out)), radii, GUN_STEEL, { sides: 8, rings: 9, flatten });
   const heads = [
     () => [metal([[0.8, -0.32], [0.89, -0.17], [0.92, 0], [0.89, 0.17], [0.8, 0.32]], [0.005, 0.02, 0.03, 0.022, 0.012])],
-    () => [metal([[0.9, 0.05], [0.9, -0.05]], [0.034, 0.03]), plate([[0.93, -0.04], [0.99, -0.2], [0.9, -0.225], [0.77, -0.2], [0.86, -0.04]], across, 0.014)],
+    () => [limb([-0.05, 0.05].map((out) => vec(along(hold, 0.9)).addScaledVector(edge, out).toArray() as V3), [0.034, 0.03], GUN_STEEL, { sides: 8, rings: 9 }), plate([[0.86, 0.04], [0.77, 0.2], [0.9, 0.225], [0.99, 0.2], [0.93, 0.04]], edge, 0.014)],
     () => [metal([[0.9, -0.13], [0.9, -0.125], [0.9, 0.125], [0.9, 0.13]], [0.035, 0.056, 0.056, 0.035])],
     () => [plate([[0.92, -0.09], [0.92, 0.09], [1.12, 0.095], [1.21, 0], [1.12, -0.095]], side, 0.012)],
   ], own = look % heads.length;

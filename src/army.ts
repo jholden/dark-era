@@ -58,11 +58,17 @@ const MARCH = poseSlot('march');
 /** How far a man at a wall goes down toward his knee, in each pose. */
 /** How much of that he does in each pose. */
 const LEAN: Record<number, number> = { [MARCH]: 0.4, [READY]: 0.8, [AIM]: 1 };
+const STEP = { up: 0.2, most: 0.34, reach: 1.25 }; // behind a wall that stands higher than he does: how far he steps up, and then tips his musket, which rests this far ahead
 const LEVEL = { barrel: 1.45, kneels: 0.44, clear: 0.035 }; // how high a man of ordinary size holds his musket when he aims, how much lower on one knee, and half its thickness
 /** How far a man has to go down on his knee for his musket to lie exactly on the wall before him. */
 function bendAtWall(x: number, z: number, heading: number, size: number): number {
   const top = wallTop({ x, z }, heading);
   return top === null ? 0.5 : Math.max(0, Math.min(1, (LEVEL.barrel * size - (top + LEVEL.clear - groundHeight(x, z))) / (LEVEL.kneels * size)));
+}
+/** How much he has to rise for his musket to clear the top of it, if he stands lower down the slope. */
+function stepAtWall(x: number, z: number, heading: number, size: number): number {
+  const top = wallTop({ x, z }, heading);
+  return top === null ? 0 : THREE.MathUtils.clamp(top + LEVEL.clear - groundHeight(x, z) - LEVEL.barrel * size, 0, STEP.most);
 }
 const LEAP_OVER = { high: 1.1, pitch: 0.3 }; // a fence
 const DUCKS = 0.3; // under the frame of a door
@@ -96,6 +102,7 @@ export interface Figure {
   routing: boolean;
   atWill: boolean;
   kneeling: boolean; // in the front rank of a square
+  step: number; // how much higher he stands at a wall that is too high for him, and how far he tips his musket up
   leaning: number; // how far he bends his knees at a wall, from 0 to 1, until his musket lies on top of it
   fence: number | null; // how far ahead of his horse one is, below 0 behind it
   atDoor: boolean; // the front door of a house: he goes through it, opens it or shuts it
@@ -120,6 +127,7 @@ export interface Figure {
   grip: number; // from 0 to 1, how firmly a crewman has taken hold of his gun
   rolled: number; // how far a gun has rolled forward
   loading: number; // seconds since he began to reload
+  slope: { pitch: number; roll: number }; // how a gun tilts with the ground under it
   lifted: number; // from 0 to 1, how far the crew has a gun's trail off the ground
   kick: number; // seconds left of a musket's kick
   ducking: number; // seconds left of flinching from a cannonball
@@ -225,6 +233,15 @@ const AT_REST: Pose[] = ['march', 'ready', 'empty'];
 const MOST_BALLS = 400, HOLDS_AT_GUN = 0.5, ROLLS_IN = 0.55; // seconds until he lets go of a ball at the muzzle, and until it is down the barrel
 const CHEST = { side: 1.5, ahead: 0.43, high: 0.52 }; // where it stands, beside and ahead of the gun
 const INTO_CANNON = [[1.045, 1.16], [1.02, 0.5]], INTO_MORTAR = [[1.4, 0.43], [1.12, 0.19]]; // height and distance ahead: the mouth of the barrel, and deep inside
+const GUN_STANDS = { ahead: 2, side: 0.8, most: 0.35 }; // how far around a gun the ground is felt, and how much it may tilt
+const tilt = (rise: number, across: number) => THREE.MathUtils.clamp(Math.atan2(rise, across), -GUN_STANDS.most, GUN_STANDS.most);
+const gunFacing = new THREE.Quaternion(), gunTip = new THREE.Quaternion(), atGun = new THREE.Vector3();
+/** Which way a gun stands on its slope. Gives the same object every time. */
+const gunTurn = ({ heading, slope }: Figure) => gunFacing.setFromAxisAngle(UP, heading).multiply(gunTip.setFromAxisAngle(SIDEWAYS, slope.pitch)).multiply(gunTip.setFromAxisAngle(FORWARD, slope.roll));
+/** A place beside, above and ahead of a gun, as it stands on its slope. */
+export const onGun = (gun: Figure, side: number, up: number, ahead: number, to: THREE.Vector3) => { const at = to.set(side, up, ahead).applyQuaternion(gunTurn(gun)); at.x += gun.x; at.y += gun.y; at.z += gun.z; return at; };
+/** How far the ground falls away where a sapper digs, as an angle. */
+const slopeAhead = ({ x, z, heading }: Figure) => THREE.MathUtils.clamp(Math.atan2(groundHeight(x, z) - groundHeight(x + Math.sin(heading) * 1.1, z + Math.cos(heading) * 1.1), 1.1), -0.25, 0.35);
 const TRAIL_UP = 0.2; // how far a gun tips when its crew lifts the trail
 function loadingStep(f: Figure): number {
   const { pour, ram } = loadOf(f.recruit);
@@ -430,9 +447,9 @@ export class Army {
     }
     this.figures.set(recruit.id, {
       recruit, nation, squad, slot: -1, mix, flag, x: NaN, y: 0, z: 0, heading: 0, toX: 0, toZ: 0, toHeading: 0, pose: 'march',
-      routing: false, atWill: false, kneeling: false, leaning: 0, fence: null, atDoor: false, ducks: false, floor: null, unseen: false, covering: false, visible: false, weights: new Float32Array(BLENDED),
+      routing: false, atWill: false, kneeling: false, leaning: 0, step: 0, fence: null, atDoor: false, ducks: false, floor: null, unseen: false, covering: false, visible: false, weights: new Float32Array(BLENDED),
       horse: squad.horse && { weights: new Float32Array(HORSE_WEIGHTS), motion: { cycle: (recruit.id * 0.37) % 1, rise: 0, pitch: 0 }, dent: 0, lean: 0 }, flagTurn: NaN, stride: recruit.id * 1.7, speed: 0,
-      deadFor: null, parry: 0, struck: false, fall: null, horseAt: null, settled: false, recoil: 0, grip: 0, rolled: 0, loading: 0, lifted: 0, kick: 0, ducking: 0, ball: null, emptyHanded: false, idle: 0, glance: 0, bow: 0, runaway: null,
+      deadFor: null, parry: 0, struck: false, fall: null, horseAt: null, settled: false, recoil: 0, grip: 0, rolled: 0, loading: 0, slope: { pitch: 0, roll: 0 }, lifted: 0, kick: 0, ducking: 0, ball: null, emptyHanded: false, idle: 0, glance: 0, bow: 0, runaway: null,
     });
   }
 
@@ -475,7 +492,7 @@ export class Army {
       const f = this.figures.get(id)!, room = f.horse ? horseRoom({ x: atX, z: atZ }, heading) : 0, x = atX + Math.sin(heading) * room, z = atZ + Math.cos(heading) * room;
       if (Number.isNaN(f.x) || Math.hypot(f.x - x, f.z - z) > 8) { f.x = x; f.z = z; f.heading = heading; }
       if ((duty === 7 && f.floor !== null) || (duty === 9 && f.pose === 'door' && f.ducks)) { f.x = x; f.z = z; } // nobody sees how he gets to the door
-      Object.assign(f, { toX: x, toZ: z, toHeading: heading, pose: POSES[pose], routing: routing === 1, atWill: atWill === 1, kneeling: duty === 1, covering: duty === 2, leaning: duty === 3 ? bendAtWall(x, z, heading, f.recruit.height) : 0, atDoor: duty >= 7, ducks: duty === 7, floor: duty === 5 ? 1 : duty === 4 || duty === 6 ? 0 : null, unseen: duty === 6, visible: true });
+      Object.assign(f, { toX: x, toZ: z, toHeading: heading, pose: POSES[pose], routing: routing === 1, atWill: atWill === 1, kneeling: duty === 1, covering: duty === 2, step: duty === 3 ? stepAtWall(x, z, heading, f.recruit.height) : 0, leaning: duty === 3 ? bendAtWall(x, z, heading, f.recruit.height) : 0, atDoor: duty >= 7, ducks: duty === 7, floor: duty === 5 ? 1 : duty === 4 || duty === 6 ? 0 : null, unseen: duty === 6, visible: true });
     }
   }
 
@@ -652,7 +669,12 @@ export class Army {
     f.parry = Math.max(0, f.parry - dt);
     f.ducking = Math.max(0, f.ducking - dt);
     f.bow += ((f.pose === 'stumble' ? TRIPPED_BOW : f.ducks ? DUCKS : f.ducking > 0 ? FLINCH.bow : loadingBow(f)) - f.bow) * (1 - Math.exp(-dt * 11));
-    if (f.recruit.role === 'gun') f.lifted += ((f.speed > 0.4 ? 1 : 0) - f.lifted) * (1 - Math.exp(-dt * 5));
+    if (f.recruit.role === 'gun') {
+      f.lifted += ((f.speed > 0.4 ? 1 : 0) - f.lifted) * (1 - Math.exp(-dt * 5));
+      const sin = Math.sin(f.heading), cos = Math.cos(f.heading), { ahead, side } = GUN_STANDS, height = (x: number, z: number) => groundHeight(f.x + cos * x + sin * z, f.z - sin * x + cos * z), settles = 1 - Math.exp(-dt * 6);
+      f.slope.pitch += (tilt(height(0, -ahead) - height(0, ahead), ahead * 2) - f.slope.pitch) * settles;
+      f.slope.roll += (tilt(height(side, 0) - height(-side, 0), side * 2) - f.slope.roll) * settles;
+    }
 
     this.idle(f, dt);
     if (f.horse) {
@@ -686,7 +708,7 @@ export class Army {
         const pace = f.recruit.role === 'drummer' ? 13 : 2.2;
         f.weights[i] = 0.5 + 0.5 * Math.sin(wind.time.value * pace + (f.recruit.role === 'drummer' ? 0 : f.recruit.id));
       } else if (cheers) f.weights[i] += ((i === CHEER ? 0.6 + 0.4 * cheer : 0) - f.weights[i]) * blend;
-      else if (works && f.deadFor === null && moving < 0.3) f.weights[i] = i === READY ? 1 - blow : i === STRIKE ? blow : f.weights[i] * (1 - blend);
+      else if (works && f.deadFor === null && moving < 0.3) f.weights[i] = i === (f.pose === 'chop' ? RAM_UP : READY) ? 1 - blow : i === (f.pose === 'chop' ? RAM_DOWN : STRIKE) ? blow : f.weights[i] * (1 - blend);
       else if (waved && (i === READY || i === AIM || i === POUR || i === KICK)) f.weights[i] += (Math.max(0, i === READY ? waved.sideways : i === AIM ? -waved.sideways : i === POUR ? waved.forward : -waved.forward) - f.weights[i]) * blend;
       else if (i === LEFT) f.weights[i] = Math.max(0, swing);
       else if (i === RIGHT) f.weights[i] = Math.max(0, -swing);
@@ -717,13 +739,16 @@ export class Army {
       const lunge = f.weights[STRIKE] * LUNGE;
       position.x += Math.sin(f.heading) * lunge; position.z += Math.cos(f.heading) * lunge;
     }
+    if (f.recruit.role === 'gun') turn.copy(gunTurn(f));
     if (f.grip > 0.01 && f.deadFor === null) this.holdOntoGun(f);
+    const raised = f.leaning || f.step ? f.step * (f.weights[AIM] + f.weights[READY] * 0.7) : 0;
+    position.y += Math.min(raised, STEP.up);
     let fallen = 0;
     if (f.deadFor === null) {
       const moving = Math.min(1, f.speed / 1.5);
       position.y += f.horse ? f.horse.motion.rise : Math.abs(Math.cos(f.stride)) * moving * walkOf(f.recruit).bob;
       // A man leans into a run. A horse rocks with the gallop and tilts with the slope.
-      const pitch = f.horse ? f.horse.motion.pitch + f.horse.lean : f.recruit.role === 'gun' ? f.lifted * TRAIL_UP : f.speed * 0.012 + f.bow + walkOf(f.recruit).lean * moving;
+      const pitch = f.horse ? f.horse.motion.pitch + f.horse.lean : f.recruit.role === 'gun' ? f.lifted * TRAIL_UP : f.speed * 0.012 + f.bow + walkOf(f.recruit).lean * moving - Math.max(0, raised - STEP.up) / STEP.reach + (f.pose === 'dig' ? f.weights[STRIKE] * slopeAhead(f) : 0);
       turn.multiply(tip.setFromAxisAngle(SIDEWAYS, pitch));
       if (!f.horse && f.recruit.role !== 'gun') turn.multiply(tip.setFromAxisAngle(FORWARD, Math.sin(f.stride) * walkOf(f.recruit).rock * moving)); // his weight goes from one leg to the other
       scale.setScalar(size);
@@ -784,11 +809,10 @@ export class Army {
     if (!gun || !task) return;
     const sin = Math.sin(gun.heading), cos = Math.cos(gun.heading), beside = (f.x - gun.x) * cos - (f.z - gun.z) * sin;
     const work = GUN_WORK.filter((w) => w.task === task && (w.mortar === undefined || w.mortar === (gun.recruit.type === 'mortars'))).reduce((a, b) => (Math.abs(b.place[0] - beside) < Math.abs(a.place[0] - beside) ? b : a));
-    const [side, ahead] = work.place, off = gun.heading + work.turn - f.heading;
-    position.x += (gun.x + sin * ahead + cos * side - f.x) * f.grip;
-    position.z += (gun.z + cos * ahead - sin * side - f.z) * f.grip;
-    position.y += THREE.MathUtils.clamp(gun.y - f.y, -0.15, 0.15) * f.grip; // on a slope he stretches or stoops a little
-    turn.setFromAxisAngle(UP, f.heading + Math.atan2(Math.sin(off), Math.cos(off)) * f.grip);
+    const [side, ahead] = work.place;
+    // He stands on the same slope as the gun, so his hands find it wherever it is.
+    position.lerp(onGun(gun, side, 0, ahead, atGun), f.grip);
+    turn.slerp(gunTurn(gun).multiply(tip.setFromAxisAngle(UP, work.turn)), f.grip);
   }
 
   /** Moves the ball he is loading: up from the pile, along in his hands, and then out of them down the barrel. */
@@ -804,7 +828,7 @@ export class Army {
       ball.from.copy(ballAt);
     } else {
       // Into the mouth of the barrel and on down it.
-      const mortar = gun.recruit.type === 'mortars', t = ball.rolls / ROLLS_IN, [mouth, deep] = (mortar ? INTO_MORTAR : INTO_CANNON).map(([y, ahead]) => new THREE.Vector3(gun.x + Math.sin(gun.heading) * ahead, gun.y + y, gun.z + Math.cos(gun.heading) * ahead));
+      const mortar = gun.recruit.type === 'mortars', t = ball.rolls / ROLLS_IN, [mouth, deep] = (mortar ? INTO_MORTAR : INTO_CANNON).map(([y, ahead]) => onGun(gun, 0, y, ahead, new THREE.Vector3()));
       if (t < 0.4) ballAt.lerpVectors(ball.from, mouth, THREE.MathUtils.smoothstep(t, 0, 0.4)); else ballAt.lerpVectors(mouth, deep, Math.min(1, (t - 0.4) / 0.6));
       if (t >= 1) { f.ball = null; return; }
     }
@@ -814,8 +838,8 @@ export class Army {
   /** An open chest of cannonballs beside every gun that stands still. One ball lies on top, unless a gunner has just taken it. */
   private placeChest(gun: Figure) {
     if (gun.speed > 0.15 || !gun.visible || Number.isNaN(gun.x)) return;
-    const { x, z, heading } = gun, sin = Math.sin(heading), cos = Math.cos(heading), at = (side: number, ahead: number, up: number) => ballAt.set(x + cos * (CHEST.side + side) + sin * (CHEST.ahead + ahead), gun.y + up, z - sin * (CHEST.side + side) + cos * (CHEST.ahead + ahead));
-    if (this.chests.count < this.chests.instanceMatrix.count) this.chests.setMatrixAt(this.chests.count++, ballMatrix.compose(at(0, 0, 0), turn.setFromAxisAngle(UP, heading), ONE));
+    const at = (side: number, ahead: number, up: number) => onGun(gun, CHEST.side + side, up, CHEST.ahead + ahead, ballAt);
+    if (this.chests.count < this.chests.instanceMatrix.count) this.chests.setMatrixAt(this.chests.count++, ballMatrix.compose(at(0, 0, 0), gunTurn(gun), ONE));
     for (const side of [-0.16, 0, 0.16]) for (const ahead of [-0.08, 0.08]) this.putBall(at(side, ahead, CHEST.high - 0.045));
     if (!this.taken.has(gun)) this.putBall(at(0, 0, BALL.inChest[1]));
   }
