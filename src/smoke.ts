@@ -2,10 +2,9 @@
 import * as THREE from 'three';
 import { wind } from './flags';
 import { randomFrom } from './map';
-import { SMOKE } from './powder';
 
 const MOST = 2600;
-const DRIFT = 2.4 * SMOKE.drift; // puffs slow down in the air by the first, so they settle at the same speed as the smoke men hide in
+const DRIFT = 1.92; // how fast the wind carries a puff, before the air slows it down
 interface Puff { x: number; y: number; z: number; vx: number; vy: number; vz: number; age: number; life: number; from: number; to: number; shade: number; strength: number; seed: number; lift?: number }
 
 export class Smoke {
@@ -21,7 +20,7 @@ export class Smoke {
   /** How brightly the sky lights the smoke. */
   set daylight(light: number) { this.material.uniforms.daylight.value = light; }
 
-  /** Draws only every third puff, a little larger to make up for it. How well men can see through the smoke stays the same. */
+  /** Draws only every third puff, a little larger to make up for it. */
   thin = false;
 
   constructor() {

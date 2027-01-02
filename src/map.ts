@@ -1,6 +1,5 @@
 // The ground men fight on: where it rises, what is in the way, and what can be seen. Shared by the server and the drawing code.
 import { Land } from './cover';
-import { SMOKE, sightThrough, type Cloud } from './powder';
 import { ACROSS, FORWARD, MAPS, generate, type Building, type Block, type Farm, type MapId, type MapSpec, type Oval, type Wall } from './battlefields';
 
 export interface Point { x: number; z: number }
@@ -672,12 +671,12 @@ export class Ground {
   sightTo(p: Point) { return this.inWoods(p) ? SIGHT_INTO_WOODS : this.isInHollow(p) ? HOLLOW.sight : SIGHT_OPEN; }
   /** Extra sight from high ground. It doesn't help to see into the woods. */
   outlook(observer: Point) { return this.rise(observer) * SIGHT_PER_RISE; }
-  isSeen(p: Point, observers: Point[], clarity = 1, clouds: Cloud[] = []): boolean {
+  isSeen(p: Point, observers: Point[], clarity = 1): boolean {
     const sight = this.sightTo(p), open = !this.inWoods(p);
     const high = this.isOnWall(p);
     return observers.some((o) => {
       const away = distance(o, p), reach = (sight + (open ? this.outlook(o) : 0)) * clarity;
-      return away <= reach && (!this.spec.siege || high || !this.isWalledOff(o, p) || this.isOnWall(o)) && (!clouds.length || away <= SMOKE.near || away <= reach * sightThrough(clouds, o, p));
+      return away <= reach && (!this.spec.siege || high || !this.isWalledOff(o, p) || this.isOnWall(o));
     });
   }
 

@@ -465,7 +465,7 @@ export const wind = {
   drift: { value: new THREE.Vector2() }, // how far the air has moved, for clouds and snow
 };
 let bearing = 0;
-/** The battle decides where the wind blows, because it carries the smoke that men hide in. */
+/** The battle decides where the wind blows, so that it is the same for both players. */
 export function turnWind(to: number) { bearing = to; }
 export function blow(time: number, dt: number) {
   wind.time.value = time;

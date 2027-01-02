@@ -3,7 +3,6 @@
 import { CLEAR, STORM, clarity, stormAt, stormKind, type NightEyes, type Weather } from './weather';
 import { formationSlots, type Formation, type Slot } from './formation';
 import type { MapId } from './battlefields';
-import { SMOKE, addSmoke, driftSmoke, type Cloud } from './powder';
 import { BANK, DOOR, TREE_CLICK, WALL_CLICK, RIVER, MAP, clampToMap, distance, groundOf, lookouts, randomFrom, type Ground, type Point, type Mark, type Post, type Tree } from './map';
 
 export type Side = 'west' | 'east';
@@ -103,7 +102,6 @@ export interface Battle {
   weather: Weather;
   night: boolean;
   wind: { bearing: number; next: number; shiftsAt: number };
-  smoke: Cloud[];
   draw: Draw;
   shells: (Point & { at: number; by: number })[]; // in the air, and when and where they come down
   surrender: { side: Side; at: number; reason: string } | null; // `at` is when it ends the battle
@@ -271,7 +269,7 @@ export const firstBanner = (seed: number) => seed % 997;
 export function emptyBattle(seed = 1, map: MapId = 'forest', mapSeed?: number): Battle {
   const bearing = (seed * 2.4) % (Math.PI * 2);
   return {
-    night: false, wind: { bearing, next: bearing, shiftsAt: 25 }, smoke: [], draw: { offer: null, next: 0, ends: null }, surrender: null, shells: [],
+    night: false, wind: { bearing, next: bearing, shiftsAt: 25 }, draw: { offer: null, next: 0, ends: null }, surrender: null, shells: [],
     weather: CLEAR, firstBanner: firstBanner(seed), casualties: { west: 0, east: 0 }, soldiers: [], lastId: 0, crowd: new Grid([]), fallenFlags: [], regiments: new Map(), houses: new Map(), seen: { west: new Set(), east: new Set() }, ground: groundOf(map, mapSeed).fresh(),
     reserves: { west: [], east: [] }, countdown: 0, time: 0, leaders: { west: [], east: [] }, oneNation: { west: false, east: false }, absent: { west: [], east: [] }, winner: null, reason: '', random: randomFrom(seed),
   };
@@ -1149,7 +1147,6 @@ export function step(battle: Battle, dt: number): Events {
   }
   battle.time += dt;
   turnWind(battle, dt);
-  battle.smoke = driftSmoke(battle.smoke, battle.wind.bearing, dt);
   if (battle.surrender && battle.time >= battle.surrender.at) { finish(battle, otherSide(battle.surrender.side), battle.surrender.reason); return events; }
   if (battle.draw.ends !== null && battle.time >= battle.draw.ends) { finish(battle, 'draw', DRAWN); return events; }
   const peace = atPeace(battle);
@@ -1335,7 +1332,6 @@ function workGun(battle: Battle, s: Soldier, dt: number, wound: (s: Soldier) => 
   const target = s.bombard ? null : findTarget(battle, s);
   if (target) s.heading = headingTo(s, target);
   s.firedAt = battle.time;
-  addSmoke(battle.smoke, { x: s.x + Math.sin(s.heading) * 2.5, z: s.z + Math.cos(s.heading) * 2.5 }, s.role === 'gun' ? SMOKE.cannon : SMOKE.musket);
   if (s.type === 'mortars') lobShell(battle, s, target, events);
   else if (s.role === 'gun') fireCannon(battle, s, target, wound, events);
   else {
@@ -1933,22 +1929,17 @@ function updateMorale(battle: Battle, dt: number, bands: (Point & { side: Side }
 const TORCH_EVERY = 5, TORCH_GLOW = 9; // one foot soldier in so many carries a torch at night, and it lights up everyone this near
 export const carriesTorch = ({ id, role, type }: Pick<Soldier, 'id' | 'role' | 'type'>) => role === 'soldier' && isMusketeer(type) && id % TORCH_EVERY === 0;
 function updateSight(battle: Battle) {
-  const { ground, smoke, night } = battle, eyes = (by?: NightEyes) => clarity(stormKind(ground.spec), stormNow(battle), by), byDay = eyes(), dark = eyes('dark'), torch = eyes('torch'), lit = eyes('lit');
+  const { ground, night } = battle, eyes = (by?: NightEyes) => clarity(stormKind(ground.spec), stormNow(battle), by), byDay = eyes(), dark = eyes('dark'), torch = eyes('torch'), lit = eyes('lit');
   const bearers = night ? battle.soldiers.filter(carriesTorch) : [], glows = lookouts(bearers);
   for (const side of ['west', 'east'] as const) {
     const observers = lookouts(battle.soldiers.filter((s) => s.side === side && s.role !== 'gun')), withTorch = lookouts(bearers.filter((s) => s.side === side));
-    const known = new Map<string, boolean>(); // looking through smoke takes time, so men who stand together are looked at once
     battle.seen[side] = new Set(battle.soldiers.filter((s) => {
       if (s.side === side) return false;
       const quiet = battle.time - s.firedAt, flashed = !night || quiet < FLASH_SEEN, isLit = !flashed && glows.some((t) => distance(t, s) < TORCH_GLOW), light = flashed ? byDay : isLit ? lit : dark;
       const hides = s.type === 'mercenaries' && !s.charging && quiet > HIDING.shown && ground.inWoods(s);
       // `plain`: how easily he is seen. In the dark, a man with a torch sees farther than the others.
       const share = (of: number) => (hides ? Math.max(Math.min(of, HIDING.least), of * HIDING.share) : of), plain = share(light);
-      const look = () => ground.isSeen(s, observers, plain, smoke) || (!flashed && !isLit && ground.isSeen(s, withTorch, share(torch), smoke));
-      if (!smoke.length) return look();
-      const spot = `${Math.round(s.x / 2)},${Math.round(s.z / 2)},${plain}`;
-      if (!known.has(spot)) known.set(spot, look());
-      return known.get(spot);
+      return ground.isSeen(s, observers, plain) || (!flashed && !isLit && ground.isSeen(s, withTorch, share(torch)));
     }).map((s) => s.id));
   }
 }
