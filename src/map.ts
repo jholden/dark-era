@@ -342,6 +342,13 @@ export class Ground {
       this.walls.push({ from: at(along(a, w), s * d), to: at(along(b, w), s * d) }, { from: at(s * w, along(a, d)), to: at(s * w, along(b, d)) });
     }
   }
+  /** The farm whose yard, walls included, this is in. `wider` may be below zero for the ground well within. */
+  yardAt(p: Point, wider = 0.8): Farm | null {
+    return this.spec.farms.find(({ x, z, turn }) => {
+      const dx = p.x - x, dz = p.z - z;
+      return Math.abs(dx * Math.cos(turn) - dz * Math.sin(turn)) < YARD.halfWidth + wider && Math.abs(dx * Math.sin(turn) + dz * Math.cos(turn)) < YARD.halfDepth + wider;
+    }) ?? null;
+  }
   private nearFarm(p: Point) { return this.spec.farms.some((farm) => distance(farm, p) < FARM_REACH); }
 
   /** Finds room for a few hollows on open, level ground. Each has a twin on the other side of the map, so they favor nobody. */
@@ -588,11 +595,14 @@ export class Ground {
   /** Walls one can shoot over, within `reach` of `p`. */
   lowWalls(p: Point, reach: number): Wall[] { return this.walls.filter((w) => !w.rampart && !w.stakes && distanceToLine(p, w.from, w.to) < reach); }
   /** Places for men to lean on the low walls within `reach` of `p`, on the side away from `enemy`. City walls have a bank to stand on instead. The wall at `p` will do whichever way it runs. */
-  wallPlaces(p: Point, reach: number, enemy: Point): (Point & { heading: number })[] {
+  wallPlaces(p: Point, reach: number, threat: Point, inside: boolean | null = null): (Point & { heading: number })[] {
+    const farm = inside === null ? null : this.yardAt(p);
     return this.lowWalls(p, reach).flatMap(({ from, to, earth }) => {
+      // Around a farmyard they face out if they are inside, and in if they are outside, wherever the enemy is.
+      const yard = farm && this.yardAt(midpoint(from, to)) === farm, enemy = !yard ? threat : inside ? { x: from.x + to.x - farm.x, z: from.z + to.z - farm.z } : farm;
       const length = distance(from, to), along = { x: (to.x - from.x) / length, z: (to.z - from.z) / length }, beyond = (enemy.x - from.x) * -along.z + (enemy.z - from.z) * along.x > 0 ? 1 : -1;
       const out = { x: -along.z * beyond, z: along.x * beyond }, off = distance(enemy, from) || 1;
-      if (((enemy.x - from.x) * out.x + (enemy.z - from.z) * out.z) / off < 0.4 && distanceToLine(p, from, to) > 1.5) return []; // it runs toward him, and hides nobody
+      if (!yard && ((enemy.x - from.x) * out.x + (enemy.z - from.z) * out.z) / off < 0.4 && distanceToLine(p, from, to) > 1.5) return []; // it runs toward him, and hides nobody
       // The parts of an earth wall join up, so nobody has to keep clear of their ends.
       const room = Math.floor((length - (earth ? 0 : 0.4)) / LEANING.apart);
       return Array.from({ length: room }, (_, i) => {

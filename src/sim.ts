@@ -59,6 +59,7 @@ export interface Soldier extends Point {
   house: number | null; // the house he goes into or holds, by its place among the buildings of the map
   within: number | null; // the house he is in
   window: number | null; // the one he stands at
+  station: number | null; // the window he was told to keep
   doorway: { house: number; out: boolean; ahead: number | null } | null; // the door he is going through, and how far outside it he is; null until he has reached it
   shutting: boolean; // the door behind him
   bombard: Point | null; // the spot on a city wall that a gun is breaking down
@@ -84,6 +85,7 @@ export type Command =
   | { kind: 'enter'; x: number; z: number } // foot soldiers go into the house there
   | { kind: 'break' | 'bridge' | 'chop'; x: number; z: number } // sappers break down the wall there, or lay a bridge over the river
   | { kind: 'dig'; x: number; z: number; heading: number; stakes: boolean } // sappers throw up an earth wall there, with its ditch on that side, or plant a row of stakes that point that way
+  | { kind: 'window'; window: number } // one man in a house keeps to that window
   | { kind: 'crew'; gun: number } // foot soldiers take over a cannon that has lost its men
   | { kind: 'form'; formation: Formation }
   | { kind: 'atWill'; on: boolean }
@@ -377,7 +379,7 @@ export function addRegiment(
     height: role === 'gun' || role === 'crew' ? 1 : // gunners all fit their gun
       0.91 + battle.random() * 0.18,
     pace: role === 'gun' ? 1 : 0.88 + battle.random() * 0.24,
-    hp: role === 'leader' ? LEADER_HP : STATS[type].hp, formation: 'line', rank: 0, house: null, within: null, window: null, doorway: null, shutting: false, bombard: null, digs: null, goal: null, onward: null, chase: null, attacking: false, charging: false, sweep: 0, route: null, arriving: false, through: null, momentum: 0, mans: null, serves: null, task: null,
+    hp: role === 'leader' ? LEADER_HP : STATS[type].hp, formation: 'line', rank: 0, house: null, within: null, window: null, station: null, doorway: null, shutting: false, bombard: null, digs: null, goal: null, onward: null, chase: null, attacking: false, charging: false, sweep: 0, route: null, arriving: false, through: null, momentum: 0, mans: null, serves: null, task: null,
     drill: 'march', wanted: 'march', stageLeft: 0, fireIn: null, atWill: false,
     loaded: true, reloadLeft: 0, strikeLeft: 0, striking: 0, post: null, glance: 0, stumble: 0, fatigue: 0, firedAt: -Infinity, heard: null,
   }));
@@ -423,6 +425,8 @@ export function command(battle: Battle, side: Side, ids: number[], order: Comman
   if (order.kind === 'attack') {
     const target = battle.soldiers.filter((s) => s.regiment === order.regiment && battle.seen[side].has(s.id));
     if (target.length) attack(battle, attackers, order.regiment, middle(target));
+  } else if (order.kind === 'window') {
+    keepWindow(battle, men[0], order.window);
   } else if (order.kind === 'crew') {
     sendCrew(battle, men, order.gun);
   } else if (order.kind === 'bombard') {
@@ -638,12 +642,12 @@ function faceEnemy(battle: Battle, side: Side, men: Soldier[]) {
 
 const WALL_REACH = 24; // how far men go to find a wall
 const RESTED_AIM = 1.2; // a musket resting on a wall doesn't waver
-/** Every legion on foot spreads out along the low walls around the one it is sent to, on the side away from the enemy. Those who find no room stand behind the others. */
+/** Every legion on foot spreads out along the low walls around the one it is sent to, on the side away from the enemy. At a farmyard it stays on the side where it is, in or out. Those who find no room stand behind the others. */
 function lineWalls(battle: Battle, side: Side, men: Soldier[], at: Point) {
   const ordered = new Set(men), taken: Point[] = battle.soldiers.filter((s) => s.side === side && !ordered.has(s)).map((s) => s.goal ?? s);
   for (const group of byRegiment(men.filter((s) => isMusketeer(s.type)))) {
-    const way = headingTo(middle(group), at), beyond = { x: at.x + Math.sin(way) * 40, z: at.z + Math.cos(way) * 40 };
-    const free = battle.ground.wallPlaces(at, WALL_REACH, nearestSeen(battle, side, at) ?? beyond).filter((spot) => taken.every((t) => distance(t, spot) > 0.6)).sort((a, b) => distance(a, at) - distance(b, at));
+    const way = headingTo(middle(group), at), beyond = { x: at.x + Math.sin(way) * 40, z: at.z + Math.cos(way) * 40 }, farm = battle.ground.yardAt(at), inside = farm && group.filter((s) => battle.ground.yardAt(s, -0.3) === farm).length > group.length / 2;
+    const free = battle.ground.wallPlaces(at, WALL_REACH, nearestSeen(battle, side, at) ?? beyond, inside).filter((spot) => taken.every((t) => distance(t, spot) > 0.6)).sort((a, b) => distance(a, at) - distance(b, at));
     const soldiers = group.filter((s) => s.role === 'soldier'), front = free.slice(0, soldiers.length);
     if (!front.length) continue; // no wall here
     const willing = group.map((s) => s.atWill);
@@ -808,7 +812,7 @@ function useDoor(battle: Battle, s: Soldier, dt: number): boolean {
     }
     held.busy = battle.time + DOORWAY.turn + (held.door < 1 ? DOORWAY.swing : 0);
     s.doorway = { house, out: leaves, ahead: leaves ? DOORWAY.waits : null };
-    s.within = s.window = s.post = null;
+    s.within = s.window = s.station = s.post = null;
     s.shutting = false;
   }
   const way = s.doorway, step = DOORWAY.pace * dt;
@@ -837,10 +841,16 @@ function useDoor(battle: Battle, s: Soldier, dt: number): boolean {
 function isIndoors(battle: Battle, s: Soldier): boolean {
   if (s.within === null) return false;
   if (!isRouting(battle, s)) return true;
-  Object.assign(s, { ...battle.ground.outside(s, 0.6), within: null, window: null, post: null, house: null, shutting: false } satisfies Partial<Soldier>);
+  Object.assign(s, { ...battle.ground.outside(s, 0.6), within: null, window: null, station: null, post: null, house: null, shutting: false } satisfies Partial<Soldier>);
   return false;
 }
 /** He shoots from a window, steps back to load, and lets the next man have it. */
+/** One man in a house goes to a window and keeps to it. Whoever has it takes his. */
+function keepWindow(battle: Battle, man: Soldier | undefined, window: number) {
+  if (!man || man.within === null || !battle.ground.postsIn(battle.ground.buildings[man.within])[window]) return;
+  for (const s of battle.soldiers) if (s !== man && s.within === man.within && (s.window === window || s.station === window)) { s.station = s.station === window ? man.station : s.station; s.window = null; }
+  man.station = man.window = window;
+}
 function holdHouse(battle: Battle, s: Soldier, dt: number, wound: (s: Soldier) => void, events: Events) {
   const { ground } = battle, building = ground.buildings[s.within!], posts = ground.postsIn(building), held = heldAt(battle, s.within!);
   s.shutting = held.last === s.id && held.door > 0 && !battle.soldiers.some((m) => m.doorway?.house === s.within || (m.house === s.within && m.within === null));
@@ -853,8 +863,9 @@ function holdHouse(battle: Battle, s: Soldier, dt: number, wound: (s: Soldier) =
   }
   const sees = (post: Post) => findTarget(battle, { ...s, ...post });
   if (!s.loaded || s.reloadLeft > 0) { if (battle.time - (s.firedAt ?? 0) > HOUSE.lingers) s.window = null; }
+  else if (s.station !== null) s.window = s.station;
   else if (s.window === null || battle.random() < dt * 0.8) {
-    const free = posts.map((_, i) => i).filter((i) => i === s.window || !battle.soldiers.some((m) => m.within === s.within && m.window === i));
+    const free = posts.map((_, i) => i).filter((i) => i === s.window || !battle.soldiers.some((m) => m.within === s.within && (m.window === i || m.station === i)));
     if (s.window === null || !sees(posts[s.window])) {
       const best = free.map((i) => ({ i, foe: sees(posts[i]) })).filter(({ foe }) => foe).sort((a, b) => distance(posts[a.i], a.foe!) - distance(posts[b.i], b.foe!))[0];
       s.window = best?.i ?? s.window ?? (free.length ? free[Math.floor(battle.random() * free.length)] : null);
@@ -890,7 +901,7 @@ function stormHouses(battle: Battle, dt: number) {
 }
 function driveOut(battle: Battle, garrison: Soldier[]) {
   release(garrison);
-  for (const s of garrison) Object.assign(s, { ...battle.ground.outside(s, 0.6), within: null, window: null, post: null, shutting: false } satisfies Partial<Soldier>);
+  for (const s of garrison) Object.assign(s, { ...battle.ground.outside(s, 0.6), within: null, window: null, station: null, post: null, shutting: false } satisfies Partial<Soldier>);
   for (const s of garrison) s.stumble = battle.random() * 0.8;
   for (const id of new Set(garrison.map((s) => s.regiment))) battle.regiments.get(id)!.morale -= HOUSE.driven;
 }

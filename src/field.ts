@@ -715,6 +715,12 @@ export class Field {
     const house = this.under(screenX, screenY, 6, (p) => this.ground.houseNear(p, 0));
     return house === null ? null : this.ground.buildings[house];
   }
+  /** Everyone in the house under the pointer, from any window of it. */
+  garrisonAt(screenX: number, screenY: number): Figure[] {
+    const inHouse = (f: Figure) => (f.floor === null ? null : this.ground.houseNear(f, 0));
+    const man = this.figureAt(screenX, screenY), house = man ? inHouse(man) : this.under(screenX, screenY, 6, (p) => this.ground.houseNear(p, 0));
+    return house === null ? [] : this.living().filter((f) => inHouse(f) === house);
+  }
   /** The low wall under the pointer, or the city wall. */
   wallAt(screenX: number, screenY: number): (Point & { rampart: boolean; stakes: boolean }) | null {
     const wallNear = (rampart: boolean) => (p: Point) => { const wall = this.ground.nearestWall(p, WALL_CLICK); return wall?.rampart === rampart ? wall : null; };

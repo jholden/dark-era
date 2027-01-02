@@ -1065,7 +1065,7 @@ canvas.addEventListener('pointerdown', (event) => {
     dragStart = { x: event.clientX, y: event.clientY };
     canvas.setPointerCapture(event.pointerId);
   } else if (event.button === 2 && selected.size) {
-    const target = field.figureAt(event.clientX, event.clientY);
+    const target = field.figureAt(event.clientX, event.clientY) ?? field.garrisonAt(event.clientX, event.clientY).find((f) => f.recruit.side !== side); // a house full of enemies stands for them
     if (target && target.recruit.side !== side) {
       orderSelected({ kind: 'attack', regiment: target.recruit.regiment });
       if (chosen().some((f) => isMounted(f.recruit.type) || f.recruit.type === 'mercenaries' || f.recruit.type === 'sappers')) soundCharge(); else field.sound.order('march', ownNation());
@@ -1112,8 +1112,9 @@ addEventListener('pointerup', (event) => {
   } else {
     const man = field.figureAt(event.clientX, event.clientY);
     const own = man && field.obeys(man.recruit) && !man.routing ? man : null;
-    // A flag stands for its legion, so clicking it selects everyone.
-    men = own?.recruit.role === 'flag' ? field.mine(side).filter((f) => f.recruit.regiment === own.recruit.regiment) : own ? [own] : [];
+    // A flag stands for its legion, so clicking it selects everyone. So does a house for the men in it.
+    const garrison = field.garrisonAt(event.clientX, event.clientY).filter((f) => field.obeys(f.recruit));
+    men = garrison.length ? garrison : own?.recruit.role === 'flag' ? field.mine(side).filter((f) => f.recruit.regiment === own.recruit.regiment) : own ? [own] : [];
   }
   if (!event.shiftKey) selected.clear();
   for (const man of men) selected.add(man.recruit.id);

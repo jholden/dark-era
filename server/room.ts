@@ -354,6 +354,7 @@ function isValidCommand(value: unknown): value is Command {
   if (c.kind === 'move' || c.kind === 'bombard' || c.kind === 'enter' || c.kind === 'man' || c.kind === 'break' || c.kind === 'bridge' || c.kind === 'chop') return Number.isFinite(c.x) && Number.isFinite(c.z);
   if (c.kind === 'dig') return [c.x, c.z, c.heading].every(Number.isFinite) && typeof c.stakes === 'boolean';
   if (c.kind === 'attack') return Number.isInteger(c.regiment);
+  if (c.kind === 'window') return Number.isInteger(c.window);
   if (c.kind === 'crew') return Number.isInteger(c.gun);
   if (c.kind === 'form') return FORMATIONS.includes(c.formation);
   if (c.kind === 'atWill') return typeof c.on === 'boolean';
